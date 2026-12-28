@@ -128,6 +128,8 @@ dist\VerseSquawk\versesquawk-server.exe --cloudflare --address https://squawk.ex
   this computer (the tunnel) nor from one of Cloudflare's own addresses, so that nobody can claim another address.
 - With the normal proxy instead of a tunnel, use a port that Cloudflare supports (such as 443 or 8443 for HTTPS) and the
   mode "Full". "Full (strict)" does not accept the self-signed certificate.
+- With another proxy between Cloudflare and the server, such as Caddy or nginx, that proxy has to run on the same computer
+  or in the same container network namespace, pass on `CF-Connecting-IP`, and let only Cloudflare's addresses in itself.
 - **Cloudflare cannot read along.** Inside the WebSocket runs the server's own TLS, and clients check its self-signed
   certificate as before. Cloudflare sees internet addresses, times and amounts of data.
 
@@ -313,7 +315,7 @@ These builds have no window. Add it with `--features window`.
 - Nobody outside has reviewed the encryption. OpenMLS had an outside audit, the `spake2` library
   did not. The combination is ours.
 - The consent text names no contact for support and privacy yet, which the SDK's licence asks for.
-- Not tested: with the real Cloudflare, between two computers, on Linux, sharing from the real game, and through its long
+- Not tested: between clients on two computers, the clients on Linux, sharing from the real game, and through its long
   loading screens.
 
 ## Tests

@@ -145,7 +145,7 @@ Client and server have to speak the same protocol. If they do not, the client sa
 
 ## Not tested yet
 
-A CDN in front of the server, two separate computers, Linux, and sharing from the running game. So far everything ran on one computer with recorded telemetry.
+Clients on two separate computers, the clients on Linux, and sharing from the running game. The server was tested on Linux behind Cloudflare, with two clients on one computer and recorded telemetry.
 
 ## Licence and credits
 
