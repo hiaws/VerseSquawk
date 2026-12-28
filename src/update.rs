@@ -2,9 +2,10 @@
 //! that of The Star Parable.
 //!
 //! GitHub answers the address of the latest release with the one that has its version in it. Nothing
-//! else is read. The programs of a release are then downloaded next to the old ones, compared with the
-//! list of checksums in the release, and started once to see that they work. Only then do they change
-//! places. The old ones stay in the folder `old-version`.
+//! else is read. The list of checksums in a release has to be signed by its authors, see `signed.rs`.
+//! The programs are then downloaded next to the old ones, compared with that list, and started once to
+//! see that they work. Only then do they change places. The old ones stay in the folder `old-version`.
+use crate::signed;
 use sha2::{Digest, Sha256};
 use std::future::Future;
 use std::io::{Error, ErrorKind, Write};
@@ -27,6 +28,8 @@ const RELEASES: &str = "/hiaws/VerseSquawk/releases";
 /// Where GitHub keeps the files of releases.
 const STORE: &str = ".githubusercontent.com";
 const SUMS: &str = "SHA256SUMS";
+/// The signature for it.
+const PROOF: &str = "SHA256SUMS.sig";
 /// The programs of a player. Those that are there are updated together, as they have to fit.
 const CLIENTS: [&str; 3] = ["versesquawk", "versesquawk-terminal", "versesquawk-board"];
 const WORKPLACE: &str = "update-in-progress";
@@ -39,15 +42,17 @@ struct Site {
     host: String,
     /// Without TLS, only for tests on this computer.
     port: Option<u16>,
+    /// Who may sign.
+    keys: String,
 }
 
 impl Site {
     fn new() -> Site {
         #[cfg(debug_assertions)]
         if let Some(port) = std::env::var("VERSESQUAWK_TEST_RELEASES").ok().and_then(|port| port.parse().ok()) {
-            return Site { host: "127.0.0.1".into(), port: Some(port) };
+            return Site { host: "127.0.0.1".into(), port: Some(port), keys: std::env::var("VERSESQUAWK_TEST_KEYS").unwrap_or_default() };
         }
-        Site { host: "github.com".into(), port: None }
+        Site { host: "github.com".into(), port: None, keys: signed::KEYS.into() }
     }
 
     fn page(&self) -> String {
@@ -239,6 +244,11 @@ impl Package {
         wait(async {
             let mut list = Vec::new();
             fetch(site, &self.version, SUMS, 64 << 10, |piece| { list.extend_from_slice(piece); Ok(()) }).await?;
+            let mut proof = Vec::new();
+            fetch(site, &self.version, PROOF, 8 << 10, |piece| { proof.extend_from_slice(piece); Ok(()) }).await?;
+            if !signed::is_from_us(&site.keys, &self.version, &list, &String::from_utf8_lossy(&proof)) {
+                return Err("The release is not signed by the authors of VerseSquawk. Nothing was installed.".into());
+            }
             let list = String::from_utf8_lossy(&list).into_owned();
             // All of them are checked before the first is loaded.
             let sums: Vec<String> = wanted.iter().map(|(asset, _)| checksum(&list, asset).ok_or(format!("The release has no {asset}."))).collect::<Result<_, _>>()?;
@@ -372,7 +382,7 @@ mod tests {
 
     #[test]
     fn only_newer_versions_count() {
-        let page = Site { host: "github.com".into(), port: None }.page();
+        let page = Site { host: "github.com".into(), port: None, keys: String::new() }.page();
         for (latest, expected) in [
             ("0.5.1", Some("0.5.1")), ("0.10.0", Some("0.10.0")), ("1.0.0", Some("1.0.0")), ("0.5.0", None), ("0.4.9", None),
             ("0.6", None), ("0.6.0-beta", None), ("0.6.0/../../evil", None), ("+1.0.0", None), ("99999999999.0.0", None), ("", None),
@@ -385,7 +395,7 @@ mod tests {
 
     #[test]
     fn downloads_only_come_from_github() {
-        let site = Site { host: "github.com".into(), port: None };
+        let site = Site { host: "github.com".into(), port: None, keys: String::new() };
         assert_eq!(site.store("https://release-assets.githubusercontent.com/a/b?c=d"), Some(("release-assets.githubusercontent.com".into(), "/a/b?c=d".into())));
         for bad in ["http://release-assets.githubusercontent.com/a", "https://example.com/a", "https://example.com/.githubusercontent.com/a", "https://example.com#.githubusercontent.com/a",
             "https://someone@example.com:1.githubusercontent.com/a", "https://release-assets.githubusercontent.com", "https://githubusercontent.com.example.com/a", "https://a.githubusercontent.com/a\r\nb", ""] {
@@ -398,7 +408,7 @@ mod tests {
     #[test]
     #[ignore]
     fn the_real_github_answers_as_expected() {
-        let site = Site { host: "github.com".into(), port: None };
+        let site = Site { host: "github.com".into(), port: None, keys: String::new() };
         wait(async {
             let head = get("github.com", None, "/hiaws/star-parable/releases/latest", 0, |_| Ok(())).await.unwrap();
             let page = head.location.unwrap();
@@ -436,7 +446,7 @@ mod tests {
             };
             let _ = stream.write_all(&answer);
         });
-        Site { host: "127.0.0.1".into(), port: Some(port) }
+        Site { host: "127.0.0.1".into(), port: Some(port), keys: signed::pretend::key(1, true).2 }
     }
 
     fn package(name: &str) -> (Package, Vec<(String, String)>) {
@@ -456,13 +466,21 @@ mod tests {
 
     #[test]
     fn a_damaged_or_missing_file_changes_nothing() {
-        let sums = format!("{}  one\n{}  two\n", sum(b"new one"), sum(b"new two"));
+        let sums = format!("{}  one\n{}  two\n", sum(b"new one"), sum(b"new two")).into_bytes();
+        let short = format!("{}  one", sum(b"new one")).into_bytes();
+        let sign = |seed, version, list: &[u8]| ("SHA256SUMS.sig", signed::pretend::sign(seed, Some(5), version, list).into_bytes());
+        let (list, one, two) = (("SHA256SUMS", sums.clone()), ("one", b"new one".to_vec()), ("two", b"new two".to_vec()));
+        let good = sign(1, "9.0.0", &sums);
         for (what, files, problem) in [
-            ("damaged", vec![("SHA256SUMS", sums.clone().into_bytes()), ("one", b"new 0ne".to_vec()), ("two", b"new two".to_vec())], "one is damaged"),
-            ("missing", vec![("SHA256SUMS", sums.clone().into_bytes()), ("one", b"new one".to_vec())], "no two"),
-            ("unlisted", vec![("SHA256SUMS", format!("{}  one", sum(b"new one")).into_bytes()), ("one", b"new one".to_vec()), ("two", b"new two".to_vec())], "no two"),
-            ("unsigned", vec![("one", b"new one".to_vec())], "no SHA256SUMS"),
-            ("no program", vec![("SHA256SUMS", sums.clone().into_bytes()), ("one", b"new one".to_vec()), ("two", b"new two".to_vec())], "does not start"),
+            ("damaged", vec![list.clone(), good.clone(), ("one", b"new 0ne".to_vec()), two.clone()], "one is damaged"),
+            ("missing", vec![list.clone(), good.clone(), one.clone()], "no two"),
+            ("unlisted", vec![("SHA256SUMS", short.clone()), sign(1, "9.0.0", &short), one.clone(), two.clone()], "no two"),
+            ("no list", vec![good.clone(), one.clone()], "no SHA256SUMS"),
+            ("unsigned", vec![list.clone(), one.clone(), two.clone()], "no SHA256SUMS.sig"),
+            ("stranger", vec![list.clone(), sign(2, "9.0.0", &sums), one.clone(), two.clone()], "not signed by"),
+            ("old one", vec![list.clone(), sign(1, "8.0.0", &sums), one.clone(), two.clone()], "not signed by"),
+            ("other list", vec![list.clone(), sign(1, "9.0.0", &short), one.clone(), two.clone()], "not signed by"),
+            ("no program", vec![list, good, one, two], "does not start"),
         ] {
             let (package, wanted) = package(what);
             let why = package.fill(&site(files), &wanted, &AtomicBool::new(false), |_| {}).unwrap_err();
@@ -478,7 +496,8 @@ mod tests {
     fn a_cancelled_one_ends() {
         let (package, wanted) = package("cancelled");
         let sums = format!("{}  one\n{}  two\n", sum(b"new one"), sum(b"new two")).into_bytes();
-        let site = site(vec![("SHA256SUMS", sums), ("one", b"new one".to_vec()), ("two", b"new two".to_vec())]);
+        let proof = signed::pretend::sign(1, Some(1), "9.0.0", &sums).into_bytes();
+        let site = site(vec![("SHA256SUMS", sums), ("SHA256SUMS.sig", proof), ("one", b"new one".to_vec()), ("two", b"new two".to_vec())]);
         assert_eq!(package.fill(&site, &wanted, &AtomicBool::new(true), |_| {}).unwrap_err(), CANCELLED);
         std::fs::remove_dir_all(&package.folder).unwrap();
     }

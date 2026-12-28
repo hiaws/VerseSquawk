@@ -135,7 +135,7 @@ dist\VerseSquawk\versesquawk-server.exe --cloudflare --address https://squawk.ex
 most 4 from one address. Too many knocks at a squad or too much data are refused as well.
 
 **Updates:** `versesquawk-server update` gets the newest version from GitHub. The server says when there is one, but never
-installs it itself. All squads end when it restarts. If the clients need another version too, they say so.
+installs it itself. It takes only versions that are signed with the project's own security key. All squads end when it restarts. If the clients need another version too, they say so.
 
 ## The window
 

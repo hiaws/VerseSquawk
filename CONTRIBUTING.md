@@ -14,14 +14,29 @@
 3. Run `build.ps1` and try `dist\VerseSquawk`.
 4. Commit, then push a tag with the same version, such as `v0.5.0`. The Release workflow builds everything and makes a
    draft release.
-5. Read the draft on GitHub and publish it as the latest release, or push a tag such as `publish-v0.5.0`. From then on,
-   everybody is told about it.
+5. Read the draft on GitHub. Then sign and publish it, with your security key plugged in:
+   `powershell -ExecutionPolicy Bypass -File tools\publish.ps1 0.5.0`. From then on, everybody is told about it.
+   Do not publish it on GitHub's page: without the signature, nobody can install it.
 
 Only a public repository can offer updates: the programs ask GitHub without signing in.
 
 Versions that people already have install the new one, so some things must never change:
 
 - the tag `vX.Y.Z`, and that the latest release is the newest one
-- the files `SHA256SUMS`, `versesquawk.exe`, `versesquawk-terminal.exe`, `versesquawk-board.exe` and
+- the files `SHA256SUMS` and `SHA256SUMS.sig`, and that the signature has the namespace `versesquawk-release-X.Y.Z`
+- the files `versesquawk.exe`, `versesquawk-terminal.exe`, `versesquawk-board.exe` and
   `versesquawk-server.exe`, and `versesquawk-server-linux-x86_64` and `versesquawk-terminal-linux-x86_64`
+- at least one of the keys in `release-keys.pub`, until everybody has a version with a newer one
 - that each program answers `--version` with its name and version, and exits
+
+## The keys for releases
+
+*Update now* installs only what was signed with a key in `release-keys.pub`. GitHub has none of these keys, so nobody can
+send out a program with the account alone. There are two: one for everyday use, and a spare one kept somewhere else.
+
+A new key, in a FIDO2 security key:
+
+    ssh-keygen -t ed25519-sk -O application=ssh:versesquawk -O verify-required -C release -f %USERPROFILE%\.ssh\versesquawk-release
+
+The line in the `.pub` file goes into `release-keys.pub`. If a key is lost or stolen, take it out, and sign the next release
+with the other one. Versions from before still accept the old key until they are updated.

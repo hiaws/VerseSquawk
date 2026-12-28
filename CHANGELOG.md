@@ -8,7 +8,7 @@ All programs have to be updated together: this version does not talk to older on
 - **Far less traffic.** A message goes out when something changes, and otherwise every 15 seconds. Alerts go out at once.
 - **Mirror.** Your own telemetry for other programs on this computer, exactly as the game sends it.
 - **Board.** A second window that shows everybody at once, for up to 100 people.
-- **Updates.** The client and the server say when there is a new version, and install it if you want.
+- **Updates.** The client and the server say when there is a new version, and install it if you want. Only releases signed with our security key are installed.
 - **Take somebody out of the squad.** And whenever somebody goes, the squad gets a new code by itself.
 - The squad code is covered until you click it.
 - Another choice of what you share no longer costs you your place in the squad.

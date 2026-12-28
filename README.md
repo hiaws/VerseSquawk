@@ -135,7 +135,7 @@ For a server that others can reach, the terminal client and the API, see the [ma
 
 The client asks GitHub every 15 minutes whether there is a newer version, and the server every 6 hours. GitHub sees your internet address then, and nothing else about you. You can switch it off: in the client under *Mirror and updates*, for the server with `--no-update-check`.
 
-Nothing is installed by itself. In the client you click *Update now*, for the server you run:
+Nothing is installed by itself, and nothing without the signature of the project's own security key. So the GitHub account alone is not enough to send you a program. In the client you click *Update now*, for the server you run:
 
 ```powershell
 versesquawk-server.exe update

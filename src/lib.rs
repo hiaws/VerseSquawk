@@ -21,6 +21,7 @@ pub mod official;
 pub mod roster;
 pub mod share;
 pub mod sighting;
+pub mod signed;
 pub mod squad;
 pub mod update;
 pub mod vault;

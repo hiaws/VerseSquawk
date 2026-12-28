@@ -1,5 +1,5 @@
-# Push a tag such as v0.5.0 to get a draft release. It is public only once you publish the draft on
-# GitHub, or push the tag publish-v0.5.0.
+# Push a tag such as v0.5.0 to get a draft release. Nobody is told about it before you sign and
+# publish it with tools/publish.ps1. GitHub cannot do that by itself, on purpose.
 name: Release
 
 on:
@@ -21,6 +21,9 @@ jobs:
           if (-not (Select-String -Path Cargo.toml -SimpleMatch "version = `"$($env:GITHUB_REF_NAME.Substring(1))`"")) {
             throw "Cargo.toml has another version than $env:GITHUB_REF_NAME"
           }
+      - name: Check that somebody can sign updates
+        run: |
+          if (-not (Select-String -Path release-keys.pub -Pattern '^(sk-)?ssh-ed25519' -Quiet)) { throw 'release-keys.pub has no key' }
       - run: powershell -ExecutionPolicy Bypass -File build.ps1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
