@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.1
+
+It works together with 0.5.0, so not everybody has to update at the same time.
+
+- **Licence.** VerseSquawk is under the MIT licence now. The file `LICENSE` is in the download.
+- The manual says how to run the server behind Cloudflare and another proxy, and what has been tested by now.
+
 ## 0.5.0
 
 All programs have to be updated together: this version does not talk to older ones.
