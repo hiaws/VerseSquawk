@@ -48,6 +48,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read # to fetch what the other two jobs built, while the repository is private
     steps:
       - name: Make a draft release
         env:
