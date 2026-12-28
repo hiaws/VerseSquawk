@@ -4,6 +4,7 @@ version = "0.5.0"
 edition = "2021"
 rust-version = "1.94"
 description = "Shows everybody whom VerseSquawk receives, for up to a hundred people. Read only. Unofficial prototype."
+license = "MIT"
 publish = false
 
 # It does not use VerseSquawk's code on purpose: what it can do, any program can do with the local API.

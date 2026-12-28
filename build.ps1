@@ -21,7 +21,7 @@ if (Test-Path dist) { Remove-Item dist -Recurse -Force }
 $folder = New-Item -ItemType Directory dist/VerseSquawk
 $programs = @('target/release/versesquawk.exe', 'target/release/versesquawk-terminal.exe', 'target/release/versesquawk-server.exe', 'board/target/release/versesquawk-board.exe')
 Copy-Item $programs $folder
-Copy-Item docs/MANUAL.md, CHANGELOG.md, LICENSE-star-parable, src/window/oxanium-licence.txt $folder
+Copy-Item docs/MANUAL.md, CHANGELOG.md, LICENSE, LICENSE-star-parable, src/window/oxanium-licence.txt $folder
 Invoke-Tool python tools/licences.py "$folder/THIRD-PARTY-LICENCES.txt" Cargo.toml board/Cargo.toml
 
 # For people there is the .zip. The programs themselves update from the single files.

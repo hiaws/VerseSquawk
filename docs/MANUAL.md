@@ -2,8 +2,6 @@
 
 What is not in the [README](../README.md): every net in detail, a server for others, the mirror and the API.
 
-**Until Cloud Imperium has agreed in writing, use it only with your own test clients.**
-
 ## Try it
 
 ```powershell

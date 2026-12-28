@@ -5,7 +5,7 @@
 VerseSquawk reads Star Citizen's own telemetry and shows your squad live what you fly, how you are doing and, if you want, where you are. Everything is end-to-end encrypted: the server in between passes your messages on, but cannot read them.
 
 > [!IMPORTANT]
-> **This is a prototype for demonstration. Do not use it with other players yet.** The Star Citizen developer terms keep telemetry on your own device unless a transfer is expressly permitted. Until Cloud Imperium has agreed to this one, run it only with test clients of your own.
+> **This is a prototype.** What has not been tested yet is listed [below](#not-tested-yet).
 >
 > This project is unofficial and independent. It is neither endorsed nor supported by Roberts Space Industries or Cloud Imperium Games.
 
@@ -149,7 +149,7 @@ Clients on two separate computers, the clients on Linux, and sharing from the ru
 
 ## Licence and credits
 
-No licence has been chosen for this project yet.
+VerseSquawk is under the [MIT licence](LICENSE). These parts come from others and keep their own terms:
 
 - `src/http2.rs`, `src/hpack.rs` and part of `src/game.rs`, and the idea of the updates, come from The Star Parable (MIT, see `LICENSE-star-parable`).
 - `src/telemetry.json` is derived from the Star Citizen SDK and falls under its Developer Terms and Licence.
