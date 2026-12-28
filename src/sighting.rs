@@ -1,0 +1,618 @@
+//! What the transponder reads from the game's telemetry. Nothing else is decoded: not the player's
+//! money, crimes, contracts, hunger, thirst or heart rate.
+//!
+//! The field numbers are those of TelemetryStreamResponse in the Star Citizen SDK 5.0.4. A game
+//! patch can change them.
+use crate::{http2, port};
+use crate::model::{Alert, Beacon, Choice, Condition, Craft, Mode, Net, Role, Status, System, Words, MAX_ETA};
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+use tokio::sync::watch;
+use zeroize::Zeroizing;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Sighting {
+    in_game: bool,
+    ship: String,
+    class: String,
+    place: String,
+    vehicle: bool,
+    spaceship: bool,
+    landed: bool,
+    quantum: bool,
+    locomotion: u64,
+    handle: String,
+    role: u64,
+    /// Now and at most.
+    health: Option<(f32, f32)>,
+    hull: Option<f32>,
+    shields: Vec<f32>,
+    hydrogen: Option<f32>,
+    quantum_fuel: Option<f32>,
+    mode: u64,
+    /// The warning lights, by their field number.
+    lights: [u64; 11],
+    decoys: Option<u64>,
+    noise: Option<u64>,
+    destination: String,
+    eta: Option<f32>,
+    events: Vec<u64>,
+    /// Which shard of the game it is. The game says it only with "Game Telemetry Debug Info" on.
+    shard: String,
+    // What follows from the frames before, see `Tracker`.
+    downed: bool,
+    alert: Option<Alert>,
+}
+
+const HIT: usize = 9;
+const MISSILE: usize = 10;
+const SYSTEMS: [System; 7] = [System::Power, System::Weapons, System::Thrusters, System::Shields, System::Cooling, System::Quantum, System::Radar];
+
+impl Sighting {
+    /// None if it is not a telemetry frame.
+    pub fn from_frame(data: &[u8]) -> Option<Sighting> {
+        let mut s = Sighting::default();
+        fields(data, |n, v| match n {
+            3 => {
+                s.vehicle = true;
+                child(v, |n, v| if n == 2 { child(v, |n, v| s.vehicle_field(n, v)) } else { Some(()) })
+            }
+            4 => child(v, |n, v| if n == 5 { s.countermeasure(v) } else { Some(()) }),
+            5 => child(v, |n, v| if n == 1 { child(v, |n, v| { if n == 1 { s.events.push(v.number()?) } Some(()) }) } else { Some(()) }),
+            6 => child(v, |n, v| match n {
+                1 => child(v, |n, v| if n == 1 { s.health = Some(gauge(v)?); Some(()) } else { Some(()) }),
+                2 => child(v, |n, v| s.actor_field(n, v)),
+                _ => Some(()),
+            }),
+            9 => child(v, |n, v| match n {
+                1 => { s.in_game = v.number()? == 3; Some(()) }
+                5 => child(v, |n, v| if n == 10 { text(v, &mut s.shard) } else { Some(()) }),
+                _ => Some(()),
+            }),
+            _ => Some(()),
+        })?;
+        Some(s)
+    }
+
+    fn vehicle_field(&mut self, n: u64, v: Value) -> Option<()> {
+        match n {
+            1 => text(v, &mut self.ship)?,
+            2 => text(v, &mut self.class)?, // only colours the window, see share::own_vehicle
+            4 => self.spaceship = v.number()? == 1,
+            7 => child(v, |n, v| {
+                if let Some(light) = self.lights.get_mut(n as usize) { *light = v.number()? }
+                Some(())
+            })?,
+            8 => child(v, |n, v| match n {
+                1 => child(v, |n, v| { if n == 1 { self.landed = v.number()? != 0 } Some(()) }),
+                3 => {
+                    self.hydrogen = Some(0.0); // the format leaves out a zero
+                    child(v, |n, v| {
+                        match n {
+                            2 => self.hydrogen = Some(v.float()?),
+                            3 => self.quantum_fuel = Some(v.float()?),
+                            _ => {}
+                        }
+                        Some(())
+                    })
+                }
+                _ => Some(()),
+            })?,
+            10 => {
+                let mut level = 0.0;
+                child(v, |n, v| {
+                    match (n, v) {
+                        (1, v) => level = v.float()?,
+                        (2, Value::Bytes(packed)) => self.shields = packed.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect(),
+                        (2, v) => self.shields.push(v.float()?),
+                        _ => {}
+                    }
+                    Some(())
+                })?;
+                if self.shields.is_empty() { self.shields.push(level) }
+            }
+            11 => self.hull = Some(v.float()?),
+            12 => child(v, |n, v| { if n == 1 { self.mode = v.number()? } Some(()) })?,
+            13 => child(v, |n, v| {
+                match n {
+                    1 => self.quantum = v.number()? == 4,
+                    4 => child(v, |n, v| if n == 2 { text(v, &mut self.destination) } else { Some(()) })?,
+                    5 => self.eta = Some(v.float()?),
+                    _ => {}
+                }
+                Some(())
+            })?,
+            _ => {}
+        }
+        Some(())
+    }
+
+    fn actor_field(&mut self, n: u64, v: Value) -> Option<()> {
+        match n {
+            1 => self.locomotion = v.number()?,
+            2 => self.role = v.number()?,
+            // The names from the star map, outermost first: Stanton > Hurston > Lorville.
+            6 => child(v, |n, v| if n == 1 { child(v, |n, v| if n == 2 {
+                let mut name = String::new();
+                text(v, &mut name)?;
+                if !self.place.is_empty() { self.place.push_str(" > ") }
+                self.place.push_str(&name);
+                Some(())
+            } else { Some(()) }) } else { Some(()) })?,
+            9 => text(v, &mut self.handle)?,
+            _ => {}
+        }
+        Some(())
+    }
+
+    fn countermeasure(&mut self, v: Value) -> Option<()> {
+        let (mut kind, mut amount) = (0, 0);
+        child(v, |n, v| {
+            match n {
+                1 => kind = v.number()?,
+                2 => amount = v.number()?,
+                _ => {}
+            }
+            Some(())
+        })?;
+        let sum = match kind {
+            1 => &mut self.decoys,
+            2 => &mut self.noise,
+            _ => return Some(()),
+        };
+        *sum = Some(sum.unwrap_or(0).saturating_add(amount));
+        Some(())
+    }
+
+    /// The class and the name of the vehicle that the player controls. The class stays on this computer.
+    pub fn own_vehicle(&self) -> Option<(&str, &str)> {
+        (self.in_game && self.vehicle).then_some((self.class.as_str(), self.ship.as_str()))
+    }
+
+    /// Not sent as it is, see `Group::stations`.
+    pub fn shard(&self) -> Option<&str> {
+        Some(self.shard.trim()).filter(|shard| self.in_game && !shard.is_empty() && shard.len() <= 200)
+    }
+
+    fn hp(&self) -> Option<f32> {
+        self.health.filter(|(_, most)| *most > 0.0).map(|(now, most)| now / most)
+    }
+
+    fn lit(&self, light: usize) -> bool {
+        self.lights[light] >= 3 // 1 is normal, 2 is off, and the rest are warnings
+    }
+
+    pub fn status(&self) -> Status {
+        match (self.in_game, self.vehicle, self.locomotion) {
+            (false, ..) => Status::NotInGame,
+            _ if self.hp() == Some(0.0) => Status::Dead,
+            _ if self.downed => Status::Downed,
+            (_, true, _) if self.quantum => Status::Quantum,
+            (_, true, _) if self.landed => Status::Landed,
+            (_, true, _) if self.spaceship => Status::Flying,
+            (_, true, _) => Status::Driving,
+            (.., 1) => Status::OnFoot,
+            (.., 2) => Status::Eva,
+            (.., 3) => Status::Seated,
+            _ => Status::Unknown,
+        }
+    }
+
+    fn condition(&self, place: bool) -> Condition {
+        let count = |c: Option<u64>| c.map(|c| c.min(u16::MAX.into()) as u16);
+        Condition {
+            hp: self.hp().and_then(percent),
+            role: match self.role { 1 => Some(Role::Pilot), 2 => Some(Role::Gunner), 3 => Some(Role::Crew), _ => None },
+            alert: self.alert,
+            craft: self.vehicle.then(|| Craft {
+                hull: self.hull.and_then(percent),
+                shields: self.shields.iter().filter_map(|s| percent(*s)).collect(),
+                hydrogen: self.hydrogen.and_then(percent),
+                quantum: self.quantum_fuel.and_then(percent),
+                mode: match self.mode { 1 => Some(Mode::Nav), 2 => Some(Mode::Scm), 3 => Some(Mode::Stealth), _ => None },
+                decoys: count(self.decoys),
+                noise: count(self.noise),
+                warnings: SYSTEMS.iter().enumerate().filter(|(at, _)| self.lit(at + 1)).map(|(_, system)| *system).collect(),
+                // It says where the player is going, so it goes with the location.
+                destination: Some(self.destination.clone()).filter(|_| place),
+                eta_s: self.eta.filter(|eta| place && eta.is_finite() && *eta > 0.0).map(|eta| eta.ceil().min(MAX_ETA as f32) as u32),
+            }),
+        }
+    }
+}
+
+/// Something above nothing never shows as nothing.
+fn percent(part: f32) -> Option<u8> {
+    let percent = (part.clamp(0.0, 1.0) * 100.0).round() as u8;
+    part.is_finite().then_some(if part > 0.0 { percent.max(1) } else { percent })
+}
+
+/// The only way from a frame to something that is sent. Outside the game, and while the game is
+/// silent, the ship, the place and the condition are left out.
+pub fn words(seen: Option<&Sighting>, net: Net, callsign: &str, choice: Choice) -> Words {
+    let choice = choice.on(net);
+    let playing = seen.filter(|s| s.in_game);
+    let handle = seen.map(|s| s.handle.clone()).filter(|handle| !handle.is_empty());
+    let beacon = Beacon {
+        callsign: if choice.callsign { callsign.into() } else { String::new() },
+        handle: handle.clone().filter(|_| choice.handle),
+        ship: playing.filter(|_| choice.ship).map(|s| s.ship.clone()),
+        place: playing.filter(|_| choice.place).map(|s| s.place.clone()),
+        status: None,
+        condition: None,
+    };
+    match net {
+        Net::Iff => Words { friends: Some(beacon.tidied()), ..Words::default() },
+        Net::Stations => Words { all: beacon.tidied(), ..Words::default() },
+        Net::Tacnet => Words {
+            friends: handle.filter(|_| choice.friends).map(|handle| Beacon { handle: Some(handle), ..Beacon::default() }.tidied()),
+            all: Beacon {
+                status: Some(seen.map_or(Status::NoSignal, Sighting::status)),
+                condition: playing.map(|s| s.condition(choice.place)),
+                ..beacon
+            }
+            .tidied(),
+            also: None,
+        },
+    }
+}
+
+/// How long an alert stays after what caused it.
+const ALERT: Duration = Duration::from_secs(10);
+/// A smaller loss is no hit: shields and engines move a little by themselves.
+const LOSS: f32 = 0.02;
+
+/// Remembers what a single frame does not say: whether the player is down, and whether they are
+/// being hit. The game has no value for "in combat", so nothing here claims that.
+#[derive(Default)]
+struct Tracker {
+    downed: Option<f32>, // the health at that moment
+    alert: Option<(Alert, Instant)>,
+    class: String,
+    hp: Option<f32>,
+    hull: Option<f32>,
+    shields: Vec<f32>,
+}
+
+impl Tracker {
+    fn add_to(&mut self, s: &mut Sighting, now: Instant) {
+        let hp = s.hp();
+        for event in &s.events {
+            match event {
+                6 => self.downed = Some(hp.unwrap_or(0.0)),
+                1..=5 => self.downed = None, // spawned, died, sat down, stood up
+                _ => {}
+            }
+        }
+        // The game does not say when somebody is up again. Then their health has gone up.
+        if self.downed.is_some_and(|then| hp.is_some_and(|hp| hp > then + LOSS)) {
+            self.downed = None;
+        }
+        if self.class != s.class || !s.in_game { // other values belong to another vehicle
+            self.class.clone_from(&s.class);
+            (self.hull, self.shields) = (None, Vec::new());
+        }
+        let mut hurt = fell(&mut self.hp, hp);
+        hurt |= fell(&mut self.hull, s.hull);
+        // Shields that are switched off or lose a side fall as well. Only running ones count.
+        if self.shields.len() == s.shields.len() && s.lights[4] != 2 {
+            for (before, after) in self.shields.iter_mut().zip(&s.shields) {
+                let mut known = Some(*before);
+                hurt |= fell(&mut known, Some(*after));
+                *before = known.unwrap_or(*after);
+            }
+        } else {
+            self.shields.clone_from(&s.shields);
+        }
+        let seen = if s.lit(MISSILE) { Some(Alert::Missile) } else if s.lit(HIT) { Some(Alert::Fire) } else { hurt.then_some(Alert::Damage) };
+        self.alert = self.alert.filter(|(_, at)| s.in_game && now.saturating_duration_since(*at) < ALERT);
+        if let Some(new) = seen {
+            // Damage does not hide what is known to cause it.
+            let kept = self.alert.map(|(old, _)| old).filter(|old| new == Alert::Damage && *old != Alert::Damage);
+            self.alert = Some((kept.unwrap_or(new), now));
+        }
+        s.downed = self.downed.is_some();
+        s.alert = self.alert.map(|(alert, _)| alert).filter(|_| hp != Some(0.0));
+    }
+}
+
+/// Whether a value lost enough since its last peak or hit.
+fn fell(before: &mut Option<f32>, after: Option<f32>) -> bool {
+    let lost = matches!((*before, after), (Some(before), Some(after)) if before - after >= LOSS);
+    if lost || after.is_none() || *before < after {
+        *before = after;
+    }
+    lost
+}
+
+enum Value<'a> {
+    Number(u64),
+    Float(f32),
+    Bytes(&'a [u8]),
+    Other,
+}
+
+impl Value<'_> {
+    fn number(&self) -> Option<u64> {
+        match self {
+            Value::Number(n) => Some(*n),
+            _ => None,
+        }
+    }
+
+    fn float(&self) -> Option<f32> {
+        match self {
+            Value::Float(f) => Some(*f),
+            _ => None,
+        }
+    }
+}
+
+/// A value and its maximum.
+fn gauge(value: Value) -> Option<(f32, f32)> {
+    let mut gauge = (0.0, 0.0);
+    child(value, |n, v| {
+        match n {
+            1 => gauge.0 = v.float()?,
+            2 => gauge.1 = v.float()?,
+            _ => {}
+        }
+        Some(())
+    })?;
+    Some(gauge)
+}
+
+fn child(value: Value, each: impl FnMut(u64, Value) -> Option<()>) -> Option<()> {
+    match value {
+        Value::Bytes(data) => fields(data, each),
+        _ => None,
+    }
+}
+
+fn text(value: Value, into: &mut String) -> Option<()> {
+    let Value::Bytes(data) = value else { return None };
+    *into = std::str::from_utf8(data).ok()?.to_string();
+    Some(())
+}
+
+/// Goes through the fields of a protobuf message.
+fn fields(mut data: &[u8], mut each: impl FnMut(u64, Value) -> Option<()>) -> Option<()> {
+    while !data.is_empty() {
+        let key = varint(&mut data)?;
+        let mut take = |count: usize| {
+            let (part, rest) = data.split_at_checked(count)?;
+            data = rest;
+            Some(part)
+        };
+        let value = match key & 7 {
+            0 => Value::Number(varint(&mut data)?),
+            1 => take(8).map(|_| Value::Other)?,
+            5 => Value::Float(f32::from_le_bytes(*take(4)?.first_chunk()?)),
+            2 => {
+                let length = varint(&mut data)?.try_into().ok()?;
+                let (part, rest) = data.split_at_checked(length)?;
+                data = rest;
+                Value::Bytes(part)
+            }
+            _ => return None,
+        };
+        each(key >> 3, value)?;
+    }
+    Some(())
+}
+
+fn varint(data: &mut &[u8]) -> Option<u64> {
+    let mut value = 0;
+    for shift in (0..64).step_by(7) {
+        let (byte, rest) = data.split_first()?;
+        *data = rest;
+        value |= u64::from(byte & 0x7f) << shift;
+        if byte & 0x80 == 0 {
+            return Some(value);
+        }
+    }
+    None
+}
+
+/// What the game says at the moment.
+#[derive(Clone)]
+pub enum Game {
+    Starting,
+    Playing(Sighting, Instant),
+    Ended(Ending),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ending {
+    WrongPassphrase,
+    NotRunning,
+    Closed,
+    Unreadable,
+    NotTheGame,
+}
+
+impl Ending {
+    pub fn text(self) -> &'static str {
+        match self {
+            Ending::WrongPassphrase => "The game refused the telemetry passphrase.",
+            Ending::NotRunning => "The game does not answer. Is it running, with Game Telemetry set to Yes in Options > Comms, FOIP, VR & Head Tracking?",
+            Ending::Closed => "The game ended the telemetry.",
+            Ending::NotTheGame => "Another program listens on the port of the game's telemetry. It did not get your passphrase.",
+            Ending::Unreadable => "The game sent something that this version cannot read.",
+        }
+    }
+}
+
+/// Where the game's telemetry is, and the way in.
+#[derive(Clone)]
+pub struct Source {
+    pub port: u16,
+    pub passphrase: Zeroizing<String>,
+    /// The game's folder, if the passphrase was read there and not typed. Then only the program from
+    /// this folder may get it.
+    pub folder: Option<PathBuf>,
+}
+
+impl Source {
+    pub(crate) fn call(&self, method: &str, asked: &[u8]) -> Result<http2::Stream, Ending> {
+        if self.folder.as_ref().is_some_and(|folder| !port::is_the_games(self.port, folder)) {
+            return Err(Ending::NotTheGame);
+        }
+        http2::Stream::call(self.port, Some(&self.passphrase), method, asked).map_err(|_| Ending::NotRunning)
+    }
+}
+
+/// Listens to the game in a thread of its own, until the game ends it or nobody wants to know.
+pub fn listen(source: Source) -> watch::Receiver<Game> {
+    let (tell, hear) = watch::channel(Game::Starting);
+    std::thread::spawn(move || {
+        let ending = follow(&source, &tell);
+        tell.send_replace(Game::Ended(ending));
+    });
+    hear
+}
+
+fn follow(source: &Source, tell: &watch::Sender<Game>) -> Ending {
+    let mut heard = false;
+    let mut tracker = Tracker::default();
+    let ending = |status: http2::Status, heard: bool| match status {
+        http2::Status::UNAUTHENTICATED => Ending::WrongPassphrase,
+        http2::Status::INTERNAL => Ending::Unreadable,
+        _ if heard => Ending::Closed,
+        _ => Ending::NotRunning,
+    };
+    let mut stream = match source.call(http2::STREAM, &[]) {
+        Ok(stream) => stream,
+        Err(ending) => return ending,
+    };
+    while !tell.is_closed() {
+        match stream.next(Duration::from_millis(500)) {
+            Ok(None) => {}
+            Ok(Some(frame)) => {
+                heard = true;
+                let Some(mut sighting) = Sighting::from_frame(&frame) else { return Ending::Unreadable };
+                tracker.add_to(&mut sighting, Instant::now());
+                tell.send_replace(Game::Playing(sighting, Instant::now()));
+            }
+            Err(status) => return ending(status, heard),
+        }
+    }
+    Ending::Closed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn part(n: u8, body: &[u8]) -> Vec<u8> {
+        [&[n << 3 | 2, body.len() as u8], body].concat()
+    }
+
+    fn float(n: u8, value: f32) -> Vec<u8> {
+        [&[n << 3 | 5], &value.to_le_bytes()[..]].concat()
+    }
+
+    fn frame() -> Vec<u8> {
+        let faces: Vec<u8> = [1.0f32, 0.5].iter().flat_map(|f| f.to_le_bytes()).collect();
+        let flight = part(8, &[part(1, &[1 << 3, 0]), part(3, &[float(2, 0.4), float(3, 1.0)].concat())].concat());
+        let quantum = part(13, &[vec![1 << 3, 4], part(4, &part(2, b"Crusader")), float(5, 41.0)].concat());
+        let vehicle = [part(1, b"Cutlass"), part(2, b"DRAK_Cutlass_Black"), vec![4 << 3, 1], part(7, &[1 << 3, 5, 4 << 3, 1]), flight,
+            part(10, &[float(1, 0.7), part(2, &faces)].concat()), float(11, 0.9), part(12, &[1 << 3, 1]), quantum].concat();
+        let place = |name: &[u8]| part(1, &part(2, name));
+        let actor = [vec![1 << 3, 3, 2 << 3, 1, 4 << 3, 99], part(6, &[place(b"Stanton"), place(b"Hurston")].concat()), vec![8 << 3, 5], part(9, b"Ada_L")].concat();
+        let vitals = part(1, &[float(1, 82.0), float(2, 100.0)].concat());
+        let pods = [part(5, &[1 << 3, 1, 2 << 3, 25]), part(5, &[1 << 3, 1, 2 << 3, 25]), part(5, &[1 << 3, 2, 2 << 3, 10])].concat();
+        [part(1, b"\x0a\x04Name"), part(3, &part(2, &vehicle)), part(4, &pods), part(6, &[part(1, &vitals), part(2, &actor)].concat()), part(9, &[vec![1 << 3, 3], part(5, &[1 << 3, 1])].concat())].concat()
+    }
+
+    fn json(words: &Words) -> (String, Option<String>) {
+        let json = |b: &Beacon| serde_json::to_string(b).unwrap();
+        (json(&words.all), words.friends.as_ref().map(json))
+    }
+
+    const NOTHING: Choice = Choice { callsign: false, handle: false, ship: false, place: false, friends: false };
+    const ALL: Choice = Choice { callsign: true, handle: true, ship: true, place: true, friends: true };
+
+    #[test]
+    fn the_tacnet_gets_what_belongs_to_it_and_what_was_chosen() {
+        let s = Sighting::from_frame(&frame()).unwrap();
+        let craft = r#"{"hull":90,"shields":[100,50],"hydrogen":40,"quantum":100,"mode":"NAV","decoys":50,"noise":10,"warnings":["power"]"#;
+        let least = format!(r#"{{"callsign":"Ada","ship":"Cutlass","status":"quantum travel","condition":{{"hp":82,"role":"pilot","craft":{craft}}}}}}}"#);
+        // Friends always get the handle, and nobody else does.
+        assert_eq!(json(&words(Some(&s), Net::Tacnet, "Ada", NOTHING)), (least, Some(r#"{"handle":"Ada_L"}"#.into())));
+        let most = format!(r#"{{"callsign":"Ada","handle":"Ada_L","ship":"Cutlass","place":"Stanton > Hurston","status":"quantum travel","condition":{{"hp":82,"role":"pilot","craft":{craft},"destination":"Crusader","eta_s":41}}}}}}"#);
+        assert_eq!(json(&words(Some(&s), Net::Tacnet, "Ada", ALL)).0, most);
+        assert!(!most.contains("DRAK"), "the class name is never sent");
+        assert_eq!(s.own_vehicle(), Some(("DRAK_Cutlass_Black", "Cutlass")));
+    }
+
+    #[test]
+    fn all_stations_get_the_callsign_and_the_place_and_nothing_else() {
+        let s = Sighting::from_frame(&frame()).unwrap();
+        assert_eq!(json(&words(Some(&s), Net::Stations, "Ada", NOTHING)), ("{}".into(), None));
+        assert_eq!(json(&words(Some(&s), Net::Stations, "Ada", ALL)), (r#"{"callsign":"Ada","place":"Stanton > Hurston"}"#.into(), None));
+    }
+
+    #[test]
+    fn the_shard_is_only_known_if_the_game_says_it() {
+        assert_eq!(Sighting::from_frame(&frame()).unwrap().shard(), None);
+        let debug = |shard: &[u8], state| [frame(), part(9, &[vec![1 << 3, state], part(5, &[part(10, shard), part(11, b"Name")].concat())].concat())].concat();
+        assert_eq!(Sighting::from_frame(&debug(b"pub_1", 3)).unwrap().shard(), Some("pub_1"));
+        assert_eq!(Sighting::from_frame(&debug(b" ", 3)).unwrap().shard(), None);
+        assert_eq!(Sighting::from_frame(&debug(b"pub_1", 1)).unwrap().shard(), None, "not in the game");
+    }
+
+    #[test]
+    fn iff_says_nothing_to_strangers() {
+        let s = Sighting::from_frame(&frame()).unwrap();
+        assert_eq!(json(&words(Some(&s), Net::Iff, "Ada", NOTHING)), ("{}".into(), Some(r#"{"handle":"Ada_L"}"#.into())));
+        let all = r#"{"callsign":"Ada","handle":"Ada_L","ship":"Cutlass","place":"Stanton > Hurston"}"#;
+        assert_eq!(json(&words(Some(&s), Net::Iff, "Ada", ALL)), ("{}".into(), Some(all.into())));
+    }
+
+    #[test]
+    fn outside_the_game_only_the_status_is_left() {
+        let away = Sighting { in_game: false, handle: String::new(), ..Sighting::from_frame(&frame()).unwrap() };
+        assert_eq!(json(&words(Some(&away), Net::Tacnet, "Ada", ALL)), (r#"{"callsign":"Ada","status":"not in game"}"#.into(), None));
+        assert_eq!(json(&words(None, Net::Tacnet, "Ada", ALL)), (r#"{"callsign":"Ada","status":"no signal"}"#.into(), None));
+        assert_eq!(json(&words(None, Net::Iff, "Ada", ALL)), ("{}".into(), Some(r#"{"callsign":"Ada"}"#.into())));
+    }
+
+    #[test]
+    fn hits_are_noticed_and_other_changes_are_not() {
+        let (mut tracker, start) = (Tracker::default(), Instant::now());
+        let whole = Sighting { health: Some((100.0, 100.0)), hull: Some(1.0), shields: vec![1.0, 1.0], lights: [1; 11], ..Sighting::from_frame(&frame()).unwrap() };
+        let mut see = |s: Sighting, seconds: u64| { let mut s = s; tracker.add_to(&mut s, start + Duration::from_secs(seconds)); (s.alert, s.status()) };
+        let flying = Status::Quantum;
+        assert_eq!(see(whole.clone(), 0), (None, flying));
+        assert_eq!(see(Sighting { shields: vec![0.99, 1.0], ..whole.clone() }, 1), (None, flying));
+        assert_eq!(see(Sighting { shields: vec![0.9, 1.0], ..whole.clone() }, 2), (Some(Alert::Damage), flying));
+        assert_eq!(see(whole.clone(), 11), (Some(Alert::Damage), flying));
+        assert_eq!(see(whole.clone(), 12), (None, flying));
+        let lit = |light: usize| { let mut s = whole.clone(); s.lights[light] = 5; s };
+        assert_eq!(see(lit(MISSILE), 13).0, Some(Alert::Missile));
+        assert_eq!(see(Sighting { hull: Some(0.5), ..whole.clone() }, 14).0, Some(Alert::Missile));
+        assert_eq!(see(Sighting { class: "OTHER".into(), hull: Some(0.1), shields: vec![0.0], ..whole.clone() }, 40), (None, flying));
+        let mut off = whole.clone();
+        (off.lights[4], off.shields) = (2, vec![0.0, 0.0]);
+        see(whole.clone(), 41);
+        assert_eq!(see(off, 42).0, None, "switched off");
+        // Down, helped up, down again, dead, and back.
+        let hurt = |hp, events: &[u64]| Sighting { health: Some((hp, 100.0)), events: events.to_vec(), ..whole.clone() };
+        assert_eq!(see(hurt(10.0, &[6]), 60).1, Status::Downed);
+        assert_eq!(see(hurt(9.0, &[]), 61).1, Status::Downed);
+        assert_eq!(see(hurt(30.0, &[]), 62).1, flying);
+        assert_eq!(see(hurt(5.0, &[6]), 63).1, Status::Downed);
+        assert_eq!(see(hurt(0.0, &[2]), 64), (None, Status::Dead));
+        assert_eq!(see(hurt(100.0, &[5]), 90), (None, flying));
+    }
+
+    #[test]
+    fn a_cut_frame_does_no_harm() {
+        let whole = frame();
+        for end in 0..whole.len() {
+            let _ = Sighting::from_frame(&whole[..end]);
+        }
+        assert!(Sighting::from_frame(b"\xff\xff\xff").is_none());
+    }
+}

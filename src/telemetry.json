@@ -1,0 +1,296 @@
+{
+ "header": {
+  "sequence": null,
+  "game_time_unix_ms": null
+ },
+ "vehicle": {
+  "state": {
+   "name": null,
+   "class_name": null,
+   "manufacturer": null,
+   "type": "VEHICLE_TYPE_UNSPECIFIED",
+   "lights_enabled": null,
+   "doors": {
+    "open_state": "DOOR_OPEN_STATE_UNSPECIFIED",
+    "lock_state": "DOOR_LOCK_STATE_UNSPECIFIED"
+   },
+   "annunciators": {
+    "pwr": "ANNUNCIATOR_STATE_UNSPECIFIED",
+    "wpn": "ANNUNCIATOR_STATE_UNSPECIFIED",
+    "thr": "ANNUNCIATOR_STATE_UNSPECIFIED",
+    "shld": "ANNUNCIATOR_STATE_UNSPECIFIED",
+    "cool": "ANNUNCIATOR_STATE_UNSPECIFIED",
+    "qdrv": "ANNUNCIATOR_STATE_UNSPECIFIED",
+    "radr": "ANNUNCIATOR_STATE_UNSPECIFIED",
+    "prox": "ANNUNCIATOR_STATE_UNSPECIFIED",
+    "hit": "ANNUNCIATOR_STATE_UNSPECIFIED",
+    "misl": "ANNUNCIATOR_STATE_UNSPECIFIED"
+   },
+   "flight": {
+    "state": {
+     "is_landed": null,
+     "gear": "VEHICLE_COMPONENT_DEPLOYMENT_STATE_UNSPECIFIED",
+     "vtol": "VEHICLE_COMPONENT_DEPLOYMENT_STATE_UNSPECIFIED",
+     "transformation": "VEHICLE_COMPONENT_DEPLOYMENT_STATE_UNSPECIFIED"
+    },
+    "settings": {
+     "ifcs_coupled": {
+      "enabled": null,
+      "active": null
+     },
+     "ifcs_esp": {
+      "enabled": null,
+      "active": null
+     },
+     "ifcs_gravity_compensation": {
+      "enabled": null,
+      "active": null
+     },
+     "ifcs_g_safe": {
+      "enabled": null,
+      "active": null
+     },
+     "ifcs_cruise_mode": {
+      "enabled": null,
+      "active": null
+     },
+     "ifcs_spacebreak_enables_boost": null,
+     "ifcs_speed_limiter": {
+      "enabled": null,
+      "active": null
+     },
+     "ifcs_proximity_assist": {
+      "enabled": null,
+      "active": null
+     },
+     "ifcs_proximity_assist_landing": {
+      "enabled": null,
+      "active": null
+     },
+     "ifcs_stability": {
+      "enabled": null,
+      "active": null
+     },
+     "ifcs_core": {
+      "enabled": null,
+      "active": null
+     },
+     "advanced_hud_enabled_scm": null,
+     "advanced_hud_enabled_nav": null,
+     "advanced_hud_labels": null,
+     "course_prediction": null,
+     "ifcs_wind_compensation": {
+      "enabled": null,
+      "active": null
+     },
+     "ifcs_g_safe_disabled_by_boost": null,
+     "ifcs_command_behaviour": {
+      "enabled": null,
+      "active": null
+     },
+     "flight_light_amplification": null
+    },
+    "instruments": {
+     "speed": null,
+     "hydrogen_fuel": null,
+     "quantum_fuel": null,
+     "g_meter": {
+      "current": null,
+      "max": null
+     },
+     "boost": {
+      "engaged": null,
+      "output": null,
+      "reserves": null,
+      "critical": null
+     },
+     "altitude": null,
+     "radar_altitude": null,
+     "vertical_speed_indicator": null,
+     "atmospheric_density": null,
+     "heading": null
+    }
+   },
+   "power": {
+    "powerplants": null,
+    "engines": null,
+    "weapons": null,
+    "coolers": null,
+    "life_support": null,
+    "gravity_generators": null,
+    "sensors": null,
+    "shield_generators": null,
+    "shield_emitters": null
+   },
+   "shields": {
+    "level": null,
+    "faces": null
+   },
+   "health": null,
+   "master_mode": {
+    "mode": "VEHICLE_MASTER_MODE_UNSPECIFIED",
+    "spooled": null
+   },
+   "quantum_travel": {
+    "state": "QUANTUM_TRAVEL_STATE_UNSPECIFIED",
+    "spool_ratio": null,
+    "calibration_ratio": null,
+    "destination": {
+     "id": null,
+     "display_name": null
+    },
+    "eta_seconds": null,
+    "remaining_distance_m": null
+   }
+  }
+ },
+ "weapons": {
+  "settings": {
+   "fallback_convergence_distance": null,
+   "magnified_ui": null,
+   "precision_lines": null,
+   "staggered_fire": null,
+   "use_lag_pips": null,
+   "use_single_pips": null,
+   "use_fading_pips": null,
+   "gimbals_locked": null
+  },
+  "preset_index": null,
+  "preset_name": null,
+  "weapons": null,
+  "countermeasures": null
+ },
+ "events": {
+  "events": null
+ },
+ "actor": {
+  "vitals": {
+   "health": {
+    "current": null,
+    "max": null
+   },
+   "oxygen": {
+    "current": null,
+    "max": null
+   },
+   "hunger": {
+    "current": null,
+    "max": null
+   },
+   "thirst": {
+    "current": null,
+    "max": null
+   },
+   "body_temperature": {
+    "current": null,
+    "max": null
+   },
+   "heart_rate": null,
+   "gravity": null,
+   "pressure": null,
+   "intoxication_level": null
+  },
+  "state": {
+   "locomotion": "ACTOR_LOCOMOTION_STATE_UNSPECIFIED",
+   "crew_role": "ACTOR_CREW_ROLE_UNSPECIFIED",
+   "seat_name": null,
+   "uec_balance": null,
+   "operator_mode": "ACTOR_OPERATOR_MODE_UNSPECIFIED",
+   "location": {
+    "hierarchy": null,
+    "jurisdiction": {
+     "id": null,
+     "display_name": null
+    },
+    "armistice_zone": null
+   },
+   "tracked_contract": {
+    "revision": null,
+    "details": {
+     "contract_id": null,
+     "title": null,
+     "giver_name": null,
+     "current_objective": {
+      "text": null
+     },
+     "objectives_completed": null,
+     "objectives_total": null,
+     "ends_at_unix_ms": null
+    }
+   },
+   "crime_stat": null,
+   "player_name": null
+  },
+  "environment": {
+   "external_temperature": null,
+   "ambient_radiation_rate": null,
+   "breathable_atmosphere": null
+  }
+ },
+ "force_feedback": {
+  "angular": {
+   "x": {
+    "resistance": null,
+    "damping": null
+   },
+   "y": {
+    "resistance": null,
+    "damping": null
+   },
+   "z": {
+    "resistance": null,
+    "damping": null
+   }
+  },
+  "linear": {
+   "x": {
+    "resistance": null,
+    "damping": null
+   },
+   "y": {
+    "resistance": null,
+    "damping": null
+   },
+   "z": {
+    "resistance": null,
+    "damping": null
+   }
+  },
+  "gunfire": null,
+  "stick_shaker": null
+ },
+ "turret": {
+  "light_amplification": null
+ },
+ "game": {
+  "state": "GAME_STATE_UNSPECIFIED",
+  "menu_open": null,
+  "game_mode": null,
+  "debug": {
+   "fps": null,
+   "frame_time_ms": null,
+   "main_thread_ms": null,
+   "render_thread_ms": null,
+   "gpu_ms": null,
+   "vram": {
+    "used_mb": null,
+    "budget_mb": null
+   },
+   "network": {
+    "ping_ms": null,
+    "packet_loss_percent": null,
+    "bits_per_second_in": null,
+    "bits_per_second_out": null
+   },
+   "server": {
+    "fps": null,
+    "min_frame_time_ms": null,
+    "max_frame_time_ms": null,
+    "hitch_count": null
+   },
+   "universe_time_unix_ms": null,
+   "shard_id": null,
+   "shard_name": null
+  }
+ }
+}

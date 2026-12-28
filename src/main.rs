@@ -1,0 +1,471 @@
+//! The client. A person at the keyboard decides what is shared, with whom, and for how long.
+use std::io::{IsTerminal, Write};
+use std::path::{Path, PathBuf};
+use tokio::sync::{mpsc, watch};
+use versesquawk::backup::{self, Backup};
+use versesquawk::codes::{fingerprint_text, read_short, Code, Server};
+use versesquawk::api::{self, Board};
+use versesquawk::comms::{self, Controls, Event};
+use versesquawk::friends::{befriend, Identity};
+use versesquawk::model::{tidy, Choice, Net, MAX_CALLSIGN};
+use versesquawk::knock::Secret;
+use versesquawk::mirror::Mirror;
+use versesquawk::share::{self, Entry, Found, Orders, Plan, Trust};
+use versesquawk::sighting::{Ending, Game, Source};
+use versesquawk::vault::{self, Profile};
+use versesquawk::{update, FRIENDS};
+use zeroize::Zeroizing;
+
+const USAGE: &str = "usage:
+  versesquawk-terminal [options]                 share with a squad, your friends or your shard
+  versesquawk-terminal id                        show your friend code
+  versesquawk-terminal id --reroll               get a new permanent id, and lose your friends
+  versesquawk-terminal friends                   list your friends
+  versesquawk-terminal friends add NAME CODE     add a friend, or give one a new code
+  versesquawk-terminal friends remove NAME
+  versesquawk-terminal friends backup FILE       write your id and friends to a file with a password
+  versesquawk-terminal friends restore FILE      replace your id and friends with those of such a file
+  versesquawk-terminal servers                   list the servers that you trust
+  versesquawk-terminal servers forget ADDRESS
+  versesquawk-terminal mirror                    pass your own telemetry on to programs on this computer
+  versesquawk-terminal mirror --actions          the same, and let them press actions in the game
+  versesquawk-terminal update                    get the newest version from GitHub
+
+options:
+  --game FOLDER      the game's folder, such as D:\\StarCitizen\\LIVE
+  --game-port 2942   the port of the game's telemetry
+  --api-port 8480    the port of the group's page and API on this computer
+  --no-api           without them
+  --mirror-port 2943 the port of the mirror
+  --home FOLDER      where to keep your id, friends and trusted servers";
+
+const NO_FRIENDS: &str = "This build has no permanent id and no friends list.";
+
+fn main() {
+    versesquawk::hear_ctrl_c();
+    if let Err(why) = run(std::env::args().skip(1).collect()) {
+        eprintln!("{why}");
+        std::process::exit(1);
+    }
+}
+
+#[derive(Default)]
+struct Options {
+    game: Option<PathBuf>,
+    game_port: Option<u16>,
+    api_port: Option<u16>,
+    no_api: bool,
+    mirror_port: Option<u16>,
+    home: Option<PathBuf>,
+    words: Vec<String>,
+}
+
+impl Options {
+    fn read(args: Vec<String>) -> Result<Options, String> {
+        let mut o = Options::default();
+        let mut args = args.into_iter();
+        while let Some(arg) = args.next() {
+            let mut value = || args.next().ok_or(USAGE);
+            match arg.as_str() {
+                "--game" => o.game = Some(value()?.into()),
+                "--game-port" => o.game_port = Some(value()?.parse().map_err(|_| USAGE)?),
+                "--api-port" => o.api_port = Some(value()?.parse().map_err(|_| USAGE)?),
+                "--no-api" => o.no_api = true,
+                "--mirror-port" => o.mirror_port = Some(value()?.parse().map_err(|_| USAGE)?),
+                "--home" => o.home = Some(value()?.into()),
+                "--version" if o.words.is_empty() => o.words.push(arg),
+                "--reroll" if o.words == ["id"] => o.words.push(arg),
+                "--actions" if o.words == ["mirror"] => o.words.push(arg),
+                _ if arg.starts_with('-') => return Err(USAGE.into()),
+                _ => o.words.push(arg),
+            }
+        }
+        Ok(o)
+    }
+}
+
+fn run(args: Vec<String>) -> Result<(), String> {
+    let o = Options::read(args)?;
+    let home = o.home.clone().map_or_else(|| vault::home("VerseSquawk", "Transponder"), Ok)?;
+    let file = home.join("profile");
+    let words: Vec<&str> = o.words.iter().map(String::as_str).collect();
+    match words[..] {
+        ["--version"] => Ok(update::say_version("versesquawk-terminal")),
+        ["update"] => update::in_terminal("versesquawk-terminal"),
+        [] => share_with_group(&o, &home, &file),
+        ["id"] => show_id(&file),
+        ["id", "--reroll"] => reroll(&file),
+        ["friends"] => list_friends(&file),
+        ["friends", "add", name, code] => add_friend(&file, name, code),
+        ["friends", "remove", name] => remove_friend(&file, name),
+        ["friends", "backup", to] => write_backup(&file, Path::new(to)),
+        ["friends", "restore", from] => restore(&file, Path::new(from)),
+        ["servers"] => list_servers(&file),
+        ["servers", "forget", address] => forget_server(&file, address),
+        ["mirror"] => mirror(&o, false),
+        ["mirror", "--actions"] => mirror(&o, true),
+        _ => Err(USAGE.into()),
+    }
+}
+
+/// The player's own telemetry for other programs here, until Ctrl+C. No server is asked for anything.
+fn mirror(o: &Options, actions: bool) -> Result<(), String> {
+    let (port, folder) = (o.game_port, o.game.clone());
+    if share::source(port, folder.as_deref()).is_none() {
+        return Err("The game's telemetry passphrase cannot be read from its settings. Start the game once with telemetry switched on, or name its folder with --game.".into());
+    }
+    let mirror = Mirror::open(o.mirror_port, actions, Box::new(move || share::source(port, folder.as_deref())))?;
+    println!("Your telemetry is at 127.0.0.1:{}, for programs on this computer that have the game's passphrase.", mirror.port);
+    println!("It is the game's own service, byte by byte, with everything in it, also your money and CrimeStat.");
+    println!("{}", if actions { "These programs can also press actions in the game." } else { "Actions in the game are refused. To allow them: versesquawk-terminal mirror --actions" });
+    println!("Ctrl+C stops it.");
+    tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?.block_on(stop());
+    Ok(())
+}
+
+// ---- the permanent id, friends and servers
+
+/// The profile. It is made and saved at the first use.
+fn profile(file: &Path) -> Result<Profile, String> {
+    if let Some(profile) = vault::load(file)? {
+        return Ok(profile);
+    }
+    let new = Profile::default();
+    vault::save(file, &new)?;
+    Ok(new)
+}
+
+fn identity(profile: &Profile) -> Result<Identity, String> {
+    profile.secret.filter(|_| FRIENDS).map(Identity::new).ok_or_else(|| NO_FRIENDS.into())
+}
+
+fn show_id(file: &Path) -> Result<(), String> {
+    let me = identity(&profile(file)?)?;
+    println!("Your friend code:\n\n{}\n", Code::Friend(me.id()).write());
+    println!("Give it to friends only, and add theirs. Then you recognise each other, and IFF works between you.");
+    println!("Whoever has it cannot find you or read anything. They also need you to add them.");
+    println!("If you want a new one: versesquawk-terminal id --reroll");
+    Ok(())
+}
+
+fn reroll(file: &Path) -> Result<(), String> {
+    needs_person()?;
+    let mut profile = profile(file)?;
+    identity(&profile)?;
+    println!("You get a new permanent id. Your {} friends are deleted here and no longer recognise you.", profile.friends.len());
+    println!("This cannot be undone.");
+    if ask("Type REROLL to go on: ")? != "REROLL" {
+        return Err("Nothing was changed.".into());
+    }
+    profile.reroll();
+    vault::save(file, &profile)?;
+    show_id(file)
+}
+
+fn list_friends(file: &Path) -> Result<(), String> {
+    let profile = profile(file)?;
+    identity(&profile)?;
+    if profile.friends.is_empty() {
+        println!("You have no friends here yet. Add one: versesquawk-terminal friends add NAME CODE");
+    }
+    for friend in &profile.friends {
+        println!("{:<24} {}", friend.name, Code::Friend(friend.id).write());
+    }
+    Ok(())
+}
+
+fn add_friend(file: &Path, name: &str, code: &str) -> Result<(), String> {
+    let mut profile = profile(file)?;
+    let me = identity(&profile)?;
+    let name = befriend(&me, &mut profile.friends, name, code)?;
+    vault::save(file, &profile)?;
+    println!("{name} is added. {name} must also add your code: versesquawk-terminal id");
+    Ok(())
+}
+
+fn remove_friend(file: &Path, name: &str) -> Result<(), String> {
+    let mut profile = profile(file)?;
+    identity(&profile)?;
+    let before = profile.friends.len();
+    profile.friends.retain(|friend| friend.name != name);
+    if profile.friends.len() == before {
+        return Err(format!("There is no friend with the name {name}."));
+    }
+    vault::save(file, &profile)?;
+    println!("{name} is removed, and no longer recognises you.");
+    Ok(())
+}
+
+fn ask_password(question: &str) -> Result<Zeroizing<String>, String> {
+    rpassword::prompt_password(question).map(Zeroizing::new).map_err(|_| "Nothing was changed.".into())
+}
+
+fn write_backup(file: &Path, to: &Path) -> Result<(), String> {
+    needs_person()?;
+    let profile = profile(file)?;
+    let secret = profile.secret.filter(|_| FRIENDS).ok_or(NO_FRIENDS)?;
+    let password = ask_password("A password for the backup, at least 10 characters: ")?;
+    if *password != *ask_password("The same again: ")? {
+        return Err("These were not the same. Nothing was written.".into());
+    }
+    let bytes = backup::write(&Backup { secret, friends: profile.friends.clone() }, &password)?;
+    if to.exists() {
+        return Err(format!("{} exists already. Nothing was written.", to.display()));
+    }
+    vault::write_private(to, &bytes).map_err(|e| format!("{} cannot be written: {e}", to.display()))?;
+    println!("Written to {}. Whoever has the file and the password can pretend to be you to your friends.", to.display());
+    Ok(())
+}
+
+fn restore(file: &Path, from: &Path) -> Result<(), String> {
+    needs_person()?;
+    let mut profile = profile(file)?;
+    identity(&profile)?;
+    let bytes = std::fs::read(from).map_err(|e| format!("{} cannot be read: {e}", from.display()))?;
+    let backup = backup::read(&bytes, &ask_password("The password of the backup: ")?)?;
+    println!("This replaces your permanent id and your {} friends here with those of the backup ({} friends).", profile.friends.len(), backup.friends.len());
+    if !yes("Go on?")? {
+        return Err("Nothing was changed.".into());
+    }
+    (profile.secret, profile.friends) = (Some(backup.secret), backup.friends.clone());
+    vault::save(file, &profile)?;
+    println!("Restored.");
+    Ok(())
+}
+
+fn list_servers(file: &Path) -> Result<(), String> {
+    let profile = profile(file)?;
+    if profile.servers.is_empty() {
+        println!("You have not trusted any server yet.");
+    }
+    for (address, fingerprint) in &profile.servers {
+        println!("{address}\n  {}", fingerprint_text(fingerprint));
+    }
+    Ok(())
+}
+
+fn forget_server(file: &Path, address: &str) -> Result<(), String> {
+    let mut profile = profile(file)?;
+    profile.servers.remove(address).ok_or("You have not trusted a server with this address.")?;
+    vault::save(file, &profile)?;
+    println!("{address} is forgotten. You are asked again before it is used.");
+    Ok(())
+}
+
+// ---- questions
+
+fn needs_person() -> Result<(), String> {
+    match std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
+        true => Ok(()),
+        false => Err("Start this in a window. Only a person can agree to this.".into()),
+    }
+}
+
+fn ask(question: &str) -> Result<String, String> {
+    print!("{question}");
+    let mut line = String::new();
+    let read = std::io::stdout().flush().and_then(|()| std::io::stdin().read_line(&mut line));
+    match read {
+        Ok(count) if count > 0 => Ok(line.trim().to_string()),
+        _ => Err("\nStopped. Nothing is shared.".into()),
+    }
+}
+
+fn yes(question: &str) -> Result<bool, String> {
+    loop {
+        match ask(&format!("{question} [y/n] "))?.to_lowercase().as_str() {
+            "y" | "yes" => return Ok(true),
+            "n" | "no" => return Ok(false),
+            _ => println!("Please type y or n."),
+        }
+    }
+}
+
+fn ask_passphrase() -> Result<Zeroizing<String>, String> {
+    let typed = rpassword::prompt_password("Game Telemetry Passphrase (hidden, stays on this computer): ");
+    typed.map(|t| Zeroizing::new(t.trim().to_string())).map_err(|_| "Stopped. Nothing is shared.".into())
+}
+
+/// Whether the player trusts this server. Every server is asked about once.
+fn trust(file: &Path, profile: &mut Profile, server: &Server) -> Result<(), String> {
+    if let Trust::Known = share::trust(profile, server)? {
+        return Ok(());
+    }
+    println!("\nYou have not used this server before.\n  address      {}\n  certificate  {}", server.address, fingerprint_text(&server.fingerprint));
+    println!("Its owner sees the same certificate in the server's window. The server cannot read what you share,");
+    println!("but it sees your internet address, when you are connected, and who is in a squad together.");
+    println!("If a service such as Cloudflare is in front of it, that one sees your address and the times too.");
+    if !yes("Trust this server from now on?")? {
+        return Err("Nothing was shared.".into());
+    }
+    profile.trust(server);
+    vault::save(file, profile)
+}
+
+/// Listens to the game. The passphrase comes from the game's own settings if possible, else from the player.
+fn find_game(o: &Options) -> Result<watch::Receiver<Game>, String> {
+    match share::find_game(o.game_port, o.game.as_deref(), |line| println!("{line}"))? {
+        (_, Found::Game(game, _)) => Ok(game),
+        (port, Found::Ask(why)) => {
+            why.iter().for_each(|why| println!("{why}"));
+            share::listen_with(Source { port, passphrase: ask_passphrase()?, folder: None }).map_err(|ending| ending.text().into())
+        }
+    }
+}
+
+// ---- sharing
+
+fn show_terms(terms: &[share::Term]) {
+    let line = "-".repeat(60);
+    println!("{line}\nPLEASE READ. Nothing has been sent yet.\n");
+    for (head, lines) in terms {
+        for (n, text) in lines.iter().enumerate() {
+            println!("{:<15}{text}", if n == 0 { head } else { "" });
+        }
+    }
+    println!("{line}");
+}
+
+/// The net, and whether it can be used at all.
+fn ask_net(profile: &Profile) -> Result<Net, String> {
+    println!("Which net?\n");
+    let nets: Vec<Net> = Net::ALL.into_iter().filter(|net| FRIENDS || *net != Net::Iff).collect();
+    for net in &nets {
+        println!("  {}  {:<14}{}\n                   {}", &net.name()[..1], net.name(), net.meaning()[0], net.meaning()[1]);
+    }
+    let letters = if FRIENDS { "T, I or A" } else { "T or A" };
+    loop {
+        match ask(&format!("\n{letters}: "))?.to_lowercase().as_str() {
+            "t" | "tacnet" => return Ok(Net::Tacnet),
+            "a" | "all stations" => return Ok(Net::Stations),
+            "i" | "iff" if !FRIENDS => println!("{NO_FRIENDS}"),
+            "i" | "iff" if profile.friends.is_empty() => println!("You have no friends here yet. Add one first: versesquawk-terminal friends add NAME CODE"),
+            "i" | "iff" => return Ok(Net::Iff),
+            _ => println!("Please type {letters}."),
+        }
+    }
+}
+
+fn ask_choice(net: Net, callsign: &str) -> Result<Choice, String> {
+    let mut choice = Choice { callsign: !callsign.is_empty(), ..Choice::default() };
+    if net == Net::Stations {
+        println!("Strangers on your shard get this. Nothing else about you is sent, also if you want it.");
+        choice.place = yes("Share your location with them?")?;
+        return Ok(choice);
+    }
+    if net == Net::Iff {
+        println!("Your friends always see your in-game handle.");
+        choice.ship = yes("Share your ship?")?;
+    } else {
+        println!("The Tacnet always shows your callsign, ship, status and condition. Your friends in the squad also get your handle.");
+    }
+    choice.place = yes("Share your location?")?;
+    if net == Net::Tacnet {
+        choice.handle = yes("Show everybody your in-game handle?")?;
+    }
+    Ok(choice)
+}
+
+fn share_with_group(o: &Options, home: &Path, file: &Path) -> Result<(), String> {
+    needs_person()?;
+    let mut profile = profile(file)?;
+    println!("VerseSquawk, prototype.\n");
+    let net = ask_net(&profile)?;
+    println!("\n{}", if net == Net::Iff { "Paste the code of the server where your friends are." } else if net == Net::Stations { "Paste the code of a server." } else { "Type a squad's code such as K7M2Q-83TF, paste an invite, or paste a server code to start a new squad." });
+    let typed = ask("Code: ")?;
+    let (server, entry) = match read_short(&typed).filter(|_| net == Net::Tacnet) {
+        Some((squad, secret)) => {
+            let known = profile.last.as_ref().and_then(|last| profile.server(last));
+            let server = match known {
+                Some(server) if yes(&format!("On the server {}?", server.address))? => server,
+                _ => match Code::read(&ask("The code of the server: ")?)? { Code::Server(server) => server, _ => return Err("This is not a server code.".into()) },
+            };
+            (server, Entry::Code { squad, secret: Secret::Short(secret) })
+        }
+        None => match Code::read(&typed)? {
+            Code::Invite(server, squad, secret) => (server, Entry::Code { squad, secret: Secret::Long(secret) }),
+            Code::Server(server) => (server, Entry::New),
+            Code::Friend(_) => return Err("This is a friend code. Add it with: versesquawk-terminal friends add NAME CODE".into()),
+        },
+    };
+    trust(file, &mut profile, &server)?;
+    let optional = if net != Net::Tacnet { " Leave it empty for none" } else { "" };
+    let callsign = tidy(&ask(&format!("\nCallsign, the name to show. It does not have to be your account name.{optional}: "))?, MAX_CALLSIGN);
+    let choice = ask_choice(net, &callsign)?;
+    let plan = Plan::new(net, server, entry, callsign, choice, &profile)?;
+    let door = (!o.no_api).then(|| api::open_door(o.api_port)).transpose()?;
+    let game = find_game(o)?;
+    let first = share::now_words(&game, &plan).map_err(Ending::text)?;
+    if net == Net::Stations && share::shard(&game).is_none() {
+        return Err(share::SHARD_HINT.into());
+    }
+    show_terms(&share::terms(&plan, door.as_ref().map(|(port, _)| *port), &first, &[], "Here it starts as soon as you agree.", "Press Ctrl+C or close this window. You are asked again next time."));
+    if ask("Type SHARE to start. Anything else ends this: ")? != "SHARE" {
+        return Err("Nothing was shared.".into());
+    }
+    const TERMS: u64 = 1; // there is only one agreement in a run of this program
+    let mut orders = Orders::default();
+    orders.transmit(TERMS);
+    let (give, take) = watch::channel(orders);
+    std::thread::spawn(move || {
+        if let Ok(runtime) = tokio::runtime::Builder::new_current_thread().enable_all().build() {
+            runtime.block_on(stop());
+        }
+        give.send_modify(|orders| orders.disconnect(TERMS));
+    });
+    let tell = Box::new(move |event| if let Some(line) = line(&event, net) { println!("{line}") });
+    let (_acts, none) = mpsc::unbounded_channel();
+    let board = Board::default();
+    let local = door.map(|door| api::open(&home.join("api.json"), door, board.clone())).transpose()?;
+    if let Some(local) = &local {
+        println!("\nWho is there, on this computer only:\n\n{}\n", local.url);
+    }
+    let (_friends, news) = watch::channel(profile.friends.clone());
+    let server = plan.server.clone();
+    let (end, den) = comms::run(plan, &profile, game, &board, Controls { orders: take, acts: none, friends: news, terms: TERMS, den: None }, tell);
+    drop(local);
+    if let Some(den) = den { comms::give_up(&server, den) }
+    println!("\n{}", end?);
+    Ok(())
+}
+
+/// What the terminal says about it, if anything.
+fn line(event: &Event, net: Net) -> Option<String> {
+    Some(match event {
+        Event::Ready => "Connected. Every change that is sent is shown here. Ctrl+C stops.\n".into(),
+        Event::Sent { words, changed: true, .. } => format!("sent  {}", words.text(net)),
+        Event::Lost => "The connection is lost. Trying again.".into(),
+        Event::Back => "The server is back.".into(),
+        Event::ClocksDiffer => "Somebody's messages are refused because the clocks differ. Set both with Windows' Settings > Time > Sync now.".into(),
+        Event::Here(name) => format!("{name} is here."),
+        Event::Faded(name) => format!("The signal of {name} is lost."),
+        Event::Gone { name, dropped: false } => format!("{name} is gone."),
+        Event::Gone { name, .. } => format!("{name} is gone, after some minutes without a signal."),
+        Event::Door { closed: true, .. } => "Too many wrong codes were tried. The short code opens nothing until somebody makes a new one in the window. The invite still works.".into(),
+        Event::Door { code, invite, .. } => format!("\nThe squad's code, to read out:  {code}\nThe same as an invite, with the server in it:\n\n{invite}\n"),
+        Event::Entered => "Somebody came in with the code.".into(),
+        Event::Wrong => "Somebody tried a wrong code.".into(),
+        Event::Note(note) => note.clone(),
+        Event::NoShard => share::SHARD_HINT.into(),
+        Event::Retuned => "You are on another shard now, so the transmission is over. Start again if you want to transmit there.".into(),
+        Event::Sent { .. } | Event::Cut | Event::NotSent | Event::Shard(_) | Event::Group(_) | Event::Crew(_) | Event::Ally { .. } | Event::Friend(_) => return None,
+    })
+}
+
+/// Ends when the player wants to stop: Ctrl+C, a closed window, or Windows shutting down.
+async fn stop() {
+    #[cfg(windows)]
+    {
+        use tokio::signal::windows::{ctrl_break, ctrl_close, ctrl_shutdown};
+        if let (Ok(mut pause), Ok(mut close), Ok(mut shutdown)) = (ctrl_break(), ctrl_close(), ctrl_shutdown()) {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = pause.recv() => {}
+                _ = close.recv() => {}
+                _ = shutdown.recv() => {}
+            }
+            return;
+        }
+    }
+    let _ = tokio::signal::ctrl_c().await;
+}

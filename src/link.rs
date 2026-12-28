@@ -1,0 +1,170 @@
+//! The client's connection to a server. It talks only to a server with the one certificate that
+//! the player trusts. No authority and no name can stand in for it.
+use crate::codes::{Address, Key, Server};
+use crate::crypto::Session;
+use crate::relay::{fingerprint, frame, kind, provider, read_frame, ALPN};
+use crate::web;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncWriteExt, ReadHalf, WriteHalf};
+use tokio::sync::mpsc;
+use tokio::time::timeout;
+use tokio_rustls::client::TlsStream;
+use tokio_rustls::rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use tokio_rustls::rustls::crypto::{verify_tls13_signature, CryptoProvider};
+use tokio_rustls::rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+use tokio_rustls::rustls::{self, CertificateError, DigitallySignedStruct, SignatureScheme};
+use tokio_rustls::TlsConnector;
+
+/// Sent instead of the real name, so that nobody on the way learns it from us.
+pub const SERVER_NAME: &str = "transponder.invalid";
+const PATIENCE: Duration = Duration::from_secs(10);
+
+#[derive(Debug)]
+struct Pinned {
+    fingerprint: Key,
+    provider: Arc<CryptoProvider>,
+    /// Set if the server showed another certificate.
+    mismatch: Arc<Mutex<bool>>,
+}
+
+impl ServerCertVerifier for Pinned {
+    fn verify_server_cert(&self, certificate: &CertificateDer<'_>, _: &[CertificateDer<'_>], _: &ServerName<'_>, _: &[u8], _: UnixTime) -> Result<ServerCertVerified, rustls::Error> {
+        if fingerprint(certificate) == self.fingerprint {
+            return Ok(ServerCertVerified::assertion());
+        }
+        if let Ok(mut mismatch) = self.mismatch.lock() {
+            *mismatch = true;
+        }
+        Err(CertificateError::ApplicationVerificationFailure.into())
+    }
+
+    fn verify_tls12_signature(&self, _: &[u8], _: &CertificateDer<'_>, _: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, rustls::Error> {
+        Err(rustls::Error::General("only TLS 1.3 is used".into()))
+    }
+
+    /// Shows that the server also has the key to the certificate, and not just a copy of it.
+    fn verify_tls13_signature(&self, message: &[u8], certificate: &CertificateDer<'_>, signature: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, rustls::Error> {
+        verify_tls13_signature(message, certificate, signature, &self.provider.signature_verification_algorithms)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.provider.signature_verification_algorithms.supported_schemes()
+    }
+}
+
+#[derive(Debug)]
+pub enum Failure {
+    /// The certificate is not the one that the player trusts. Trying again is no use.
+    NotTrusted,
+    /// It speaks another protocol, so one of the two is of another version.
+    OtherVersion,
+    Unreachable,
+}
+
+type Stream = TlsStream<Box<dyn web::Stream>>;
+
+/// A connection. It is in no group until it joins one.
+pub struct Link {
+    to: WriteHalf<Stream>,
+    server: Key,
+    challenge: Key,
+    /// Frames from the server. None when the connection has ended.
+    pub from: mpsc::Receiver<(u8, Vec<u8>)>,
+    /// When we last sent anything.
+    pub wrote: Instant,
+}
+
+impl Link {
+    pub async fn open(server: &Server) -> Result<Link, Failure> {
+        Link::open_as(server, ALPN).await
+    }
+
+    /// As a client of another version would. Only tests need that.
+    #[doc(hidden)]
+    pub async fn open_as(server: &Server, protocol: &[u8]) -> Result<Link, Failure> {
+        timeout(PATIENCE, connect(server, protocol)).await.unwrap_or(Err(Failure::Unreachable))
+    }
+
+    /// Into a room: JOIN, TUNE, FOUND, KNOCK or RESUME.
+    pub async fn enter(&mut self, kind: u8, session: &Session, room: &Key, more: &[u8]) -> std::io::Result<()> {
+        let signature = session.join(&self.server, &self.challenge, room);
+        self.write(kind, &[room, &session.id(), &signature, more]).await
+    }
+
+    pub async fn send(&mut self, sealed: &[u8]) -> std::io::Result<()> {
+        self.write(kind::MESSAGE, &[sealed]).await
+    }
+
+    /// Asks for a change of the squad's key, and lets `newcomer` in with it. Without one, `way_in` is
+    /// the ids of those who are out from then on.
+    pub async fn change(&mut self, number: u64, newcomer: Option<&Key>, change: &[u8], way_in: &[u8]) -> std::io::Result<()> {
+        self.write(kind::CHANGE, &[&number.to_be_bytes(), newcomer.unwrap_or(&[0; 32]), &(change.len() as u32).to_be_bytes(), change, way_in]).await
+    }
+
+    pub async fn leave(&mut self) -> std::io::Result<()> {
+        self.write(kind::LEAVE, &[]).await
+    }
+
+    /// Tells the server that we are still here.
+    pub async fn wait(&mut self) -> std::io::Result<()> {
+        self.write(kind::WAIT, &[]).await
+    }
+
+    pub async fn write(&mut self, kind: u8, parts: &[&[u8]]) -> std::io::Result<()> {
+        self.wrote = Instant::now();
+        timeout(PATIENCE, async {
+            self.to.write_all(&frame(kind, parts)).await?;
+            self.to.flush().await
+        })
+        .await?
+    }
+}
+
+async fn connect(server: &Server, protocol: &[u8]) -> Result<Link, Failure> {
+    let gone = |_: std::io::Error| Failure::Unreachable;
+    let address = Address::read(&server.address).map_err(|_| Failure::Unreachable)?;
+    let outside = web::connect(&address, server.fingerprint).await.map_err(|e| match e.kind() {
+        std::io::ErrorKind::PermissionDenied => Failure::NotTrusted,
+        _ => Failure::Unreachable,
+    })?;
+    let provider = provider();
+    let mismatch = Arc::new(Mutex::new(false));
+    let pinned = Pinned { fingerprint: server.fingerprint, provider: provider.clone(), mismatch: mismatch.clone() };
+    let mut config = rustls::ClientConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .map_err(|_| Failure::Unreachable)?
+        .dangerous() // the name of the function: we check the certificate ourselves, more strictly
+        .with_custom_certificate_verifier(Arc::new(pinned))
+        .with_no_client_auth();
+    config.alpn_protocols = vec![protocol.to_vec()];
+    config.resumption = rustls::client::Resumption::disabled();
+    let name = ServerName::try_from(SERVER_NAME).map_err(|_| Failure::Unreachable)?;
+    let tls = TlsConnector::from(Arc::new(config)).connect(name, outside).await;
+    let tls = tls.map_err(|e| match e.get_ref().and_then(|e| e.downcast_ref()) {
+        _ if mismatch.lock().is_ok_and(|m| *m) => Failure::NotTrusted,
+        Some(rustls::Error::AlertReceived(rustls::AlertDescription::NoApplicationProtocol)) => Failure::OtherVersion,
+        _ => Failure::Unreachable,
+    })?;
+    let (mut from, to) = tokio::io::split(tls);
+    let (first, challenge) = read_frame(&mut from).await.map_err(gone)?;
+    let challenge: Key = challenge.try_into().map_err(|_| Failure::Unreachable)?;
+    if first != kind::CHALLENGE {
+        return Err(Failure::Unreachable);
+    }
+    let (pass_on, frames) = mpsc::channel(64);
+    tokio::spawn(receive(from, pass_on));
+    Ok(Link { to, server: server.fingerprint, challenge, from: frames, wrote: Instant::now() })
+}
+
+async fn receive(mut from: ReadHalf<Stream>, pass_on: mpsc::Sender<(u8, Vec<u8>)>) {
+    loop {
+        tokio::select! {
+            frame = read_frame(&mut from) => match frame {
+                Ok(frame) => if pass_on.send(frame).await.is_err() { return },
+                Err(_) => return,
+            },
+            () = pass_on.closed() => return,
+        }
+    }
+}

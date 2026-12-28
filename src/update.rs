@@ -1,0 +1,504 @@
+//! Whether there is a newer release, and its download, but only once somebody wants it. The idea is
+//! that of The Star Parable.
+//!
+//! GitHub answers the address of the latest release with the one that has its version in it. Nothing
+//! else is read. The programs of a release are then downloaded next to the old ones, compared with the
+//! list of checksums in the release, and started once to see that they work. Only then do they change
+//! places. The old ones stay in the folder `old-version`.
+use sha2::{Digest, Sha256};
+use std::future::Future;
+use std::io::{Error, ErrorKind, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
+use tokio::time::timeout;
+use tokio_rustls::rustls::pki_types::ServerName;
+use tokio_rustls::rustls::{self, RootCertStore};
+use tokio_rustls::TlsConnector;
+
+pub const MINE: &str = env!("CARGO_PKG_VERSION");
+/// For the browser.
+pub const PAGE: &str = "https://github.com/hiaws/VerseSquawk/releases/latest";
+const RELEASES: &str = "/hiaws/VerseSquawk/releases";
+/// Where GitHub keeps the files of releases.
+const STORE: &str = ".githubusercontent.com";
+const SUMS: &str = "SHA256SUMS";
+/// The programs of a player. Those that are there are updated together, as they have to fit.
+const CLIENTS: [&str; 3] = ["versesquawk", "versesquawk-terminal", "versesquawk-board"];
+const WORKPLACE: &str = "update-in-progress";
+const OLD: &str = "old-version";
+const PATIENCE: Duration = Duration::from_secs(20);
+const MAX_FILE: u64 = 200 << 20;
+
+/// Where the releases are. In a debug build, tests can put another place there.
+struct Site {
+    host: String,
+    /// Without TLS, only for tests on this computer.
+    port: Option<u16>,
+}
+
+impl Site {
+    fn new() -> Site {
+        #[cfg(debug_assertions)]
+        if let Some(port) = std::env::var("VERSESQUAWK_TEST_RELEASES").ok().and_then(|port| port.parse().ok()) {
+            return Site { host: "127.0.0.1".into(), port: Some(port) };
+        }
+        Site { host: "github.com".into(), port: None }
+    }
+
+    fn page(&self) -> String {
+        match self.port { Some(port) => format!("http://{}:{port}{RELEASES}", self.host), None => format!("https://{}{RELEASES}", self.host) }
+    }
+
+    /// The host and the path of a file, from the address where GitHub sends us.
+    fn store(&self, address: &str) -> Option<(String, String)> {
+        let start = match self.port { Some(port) => format!("http://127.0.0.1:{port}/"), None => "https://".into() };
+        let rest = address.strip_prefix(&start)?;
+        if self.port.is_some() { return Some((self.host.clone(), format!("/{rest}"))) }
+        let (host, path) = rest.split_at(rest.find('/')?);
+        let plain = |letter: char| letter.is_ascii_alphanumeric() || letter == '-';
+        (host.strip_suffix(STORE)?.chars().all(plain) && !path.contains(|c: char| c.is_ascii_control() || c == ' ')).then(|| (host.into(), path.into()))
+    }
+}
+
+// ---- the version
+
+type Version = [u32; 3];
+
+fn numbers(version: &str) -> Option<Version> {
+    let parts: Option<Vec<u32>> = version.split('.').map(|part| part.parse().ok().filter(|_| part.bytes().all(|b| b.is_ascii_digit()))).collect();
+    parts?.try_into().ok()
+}
+
+fn in_words([major, minor, patch]: Version) -> String {
+    format!("{major}.{minor}.{patch}")
+}
+
+/// The version in the address of a release, if it is newer than `known`.
+fn newer(page: &str, address: &str, known: &str) -> Option<String> {
+    let version = numbers(address.strip_prefix(page)?.strip_prefix("/tag/v")?)?;
+    (version > numbers(known)?).then(|| in_words(version))
+}
+
+/// Asks GitHub. None if there is nothing newer than this program.
+pub fn look() -> Result<Option<String>, String> {
+    let site = Site::new();
+    let head = wait(async { get(&site.host, site.port, &format!("{RELEASES}/latest"), 0, |_| Ok(())).await })?;
+    match head {
+        Ok(Head { status: 301..=308, location: Some(address), .. }) => Ok(newer(&site.page(), &address, MINE)),
+        Ok(_) => Err("GitHub names no release of VerseSquawk.".into()),
+        Err(_) => Err("GitHub could not be reached.".into()),
+    }
+}
+
+// ---- the download
+
+fn wait<T>(work: impl Future<Output = T>) -> Result<T, String> {
+    Ok(tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?.block_on(work))
+}
+
+struct Head {
+    status: u16,
+    location: Option<String>,
+    length: Option<u64>,
+}
+
+trait Both: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin {}
+impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin> Both for T {}
+
+/// GitHub's store has several addresses, and some of them drop a connection now and then.
+async fn open(host: &str, port: Option<u16>) -> std::io::Result<Box<dyn Both>> {
+    let roots = RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
+    let config = rustls::ClientConfig::builder_with_provider(crate::relay::provider())
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .map_err(Error::other)?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    let tls = TlsConnector::from(Arc::new(config));
+    let mut last = Error::from(ErrorKind::NotConnected);
+    for round in 0..3 {
+        for address in tokio::net::lookup_host((host, port.unwrap_or(443))).await?.take(8) {
+            let connect = async {
+                let socket = TcpStream::connect(address).await?;
+                if port.is_some() { return Ok(Box::new(socket) as Box<dyn Both>) }
+                let name = ServerName::try_from(host.to_string()).map_err(Error::other)?;
+                Ok::<_, Error>(Box::new(tls.connect(name, socket).await?) as Box<dyn Both>)
+            };
+            match timeout(Duration::from_secs(8), connect).await.unwrap_or(Err(ErrorKind::TimedOut.into())) {
+                Ok(stream) => return Ok(stream),
+                Err(why) => last = why,
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(300 * (round + 1))).await;
+    }
+    Err(last)
+}
+
+/// One question over HTTPS. The body is taken piece by piece, if it is a file of at most `most` bytes.
+async fn get(host: &str, port: Option<u16>, path: &str, most: u64, mut take: impl FnMut(&[u8]) -> std::io::Result<()>) -> std::io::Result<Head> {
+    let wrong = || Error::from(ErrorKind::InvalidData);
+    let mut stream = open(host, port).await?;
+    // GitHub wants a name. This one says nothing about the player.
+    stream.write_all(format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: VerseSquawk\r\nAccept: */*\r\nConnection: close\r\n\r\n").as_bytes()).await?;
+    stream.flush().await?;
+    let (mut bytes, mut piece) = (Vec::new(), vec![0; 64 << 10]);
+    let (head, start) = loop {
+        let n = timeout(PATIENCE, stream.read(&mut piece)).await??;
+        if n == 0 || bytes.len() > 64 << 10 { return Err(wrong()) }
+        bytes.extend_from_slice(&piece[..n]);
+        let mut headers = [httparse::EMPTY_HEADER; 100];
+        let mut answer = httparse::Response::new(&mut headers);
+        if let httparse::Status::Complete(start) = answer.parse(&bytes).map_err(|_| wrong())? {
+            let text = |name: &str| answer.headers.iter().find(|h| h.name.eq_ignore_ascii_case(name)).and_then(|h| std::str::from_utf8(h.value).ok());
+            break (Head { status: answer.code.unwrap_or(0), location: text("location").map(String::from), length: text("content-length").and_then(|n| n.parse().ok()) }, start);
+        }
+    };
+    if head.status != 200 || most == 0 { return Ok(head) }
+    let length = head.length.filter(|length| *length <= most).ok_or_else(wrong)?;
+    let mut left = length;
+    let mut first = bytes.split_off(start);
+    first.truncate(left.min(usize::MAX as u64) as usize);
+    left -= first.len() as u64;
+    take(&first)?;
+    while left > 0 {
+        let n = timeout(PATIENCE, stream.read(&mut piece)).await??;
+        if n == 0 { return Err(ErrorKind::UnexpectedEof.into()) }
+        let n = n.min(left.min(1 << 20) as usize);
+        take(&piece[..n])?;
+        left -= n as u64;
+    }
+    Ok(head)
+}
+
+/// One file of a release. GitHub sends us on to its store, and only there do we go.
+async fn fetch(site: &Site, version: &str, file: &str, most: u64, take: impl FnMut(&[u8]) -> std::io::Result<()>) -> Result<(), String> {
+    let lost = |e: Error| if e.kind() == ErrorKind::Interrupted { CANCELLED.to_string() } else { format!("{file} could not be downloaded.") };
+    let head = get(&site.host, site.port, &format!("{RELEASES}/download/v{version}/{file}"), 0, |_| Ok(())).await.map_err(lost)?;
+    let address = head.location.filter(|_| (301..=308).contains(&head.status)).ok_or_else(|| format!("The release has no {file}."))?;
+    let (host, path) = site.store(&address).ok_or("GitHub sends us to an unknown place.")?;
+    match get(&host, site.port, &path, most, take).await.map_err(lost)?.status {
+        200 => Ok(()),
+        _ => Err(format!("{file} could not be downloaded.")),
+    }
+}
+
+pub const CANCELLED: &str = "The update was cancelled. Nothing has changed.";
+
+/// The name of a program in the release, and in the folder.
+fn asset(program: &str) -> String {
+    if cfg!(windows) { format!("{program}.exe") } else { format!("{program}-{}-{}", std::env::consts::OS, std::env::consts::ARCH) }
+}
+
+fn local(program: &str) -> String {
+    format!("{program}{}", std::env::consts::EXE_SUFFIX)
+}
+
+fn checksum(list: &str, file: &str) -> Option<String> {
+    list.lines().find_map(|line| {
+        let (sum, name) = line.split_once(char::is_whitespace)?;
+        (name.trim_start_matches([' ', '*']).trim_end() == file && sum.len() == 64).then(|| sum.to_ascii_lowercase())
+    })
+}
+
+/// A new version that is ready to go to its place.
+pub struct Package {
+    folder: PathBuf,
+    /// The names in the folder. The first is the program that runs.
+    files: Vec<String>,
+    pub version: String,
+}
+
+/// Downloads this version of `program`, which is the one that runs, and of those that belong to it.
+/// `say` gets the share that is done, in percent.
+pub fn prepare(program: &str, version: &str, cancel: &AtomicBool, say: impl FnMut(u64)) -> Result<Package, String> {
+    let me = std::env::current_exe().map_err(|e| e.to_string())?;
+    let folder = me.parent().ok_or("The program is in no folder.")?.to_path_buf();
+    let mine = me.file_name().and_then(|name| name.to_str()).ok_or("The program has a strange name.")?.to_string();
+    let mut wanted = vec![(asset(program), mine)];
+    if CLIENTS.contains(&program) {
+        wanted.extend(CLIENTS.iter().filter(|other| **other != program && folder.join(local(other)).is_file()).map(|other| (asset(other), local(other))));
+    }
+    let package = Package { folder, files: wanted.iter().map(|(_, name)| name.clone()).collect(), version: version.into() };
+    let done = package.fill(&Site::new(), &wanted, cancel, say);
+    if done.is_err() { package.forget() }
+    done.map(|()| package)
+}
+
+impl Package {
+    fn workplace(&self) -> PathBuf {
+        self.folder.join(WORKPLACE)
+    }
+
+    fn fill(&self, site: &Site, wanted: &[(String, String)], cancel: &AtomicBool, mut say: impl FnMut(u64)) -> Result<(), String> {
+        self.forget();
+        std::fs::create_dir(self.workplace()).map_err(|e| format!("The program may not write to its folder: {e}"))?;
+        wait(async {
+            let mut list = Vec::new();
+            fetch(site, &self.version, SUMS, 64 << 10, |piece| { list.extend_from_slice(piece); Ok(()) }).await?;
+            let list = String::from_utf8_lossy(&list).into_owned();
+            // All of them are checked before the first is loaded.
+            let sums: Vec<String> = wanted.iter().map(|(asset, _)| checksum(&list, asset).ok_or(format!("The release has no {asset}."))).collect::<Result<_, _>>()?;
+            for (n, ((asset, name), sum)) in wanted.iter().zip(sums).enumerate() {
+                let mut file = std::fs::File::create(self.workplace().join(name)).map_err(|e| e.to_string())?;
+                let (mut hash, mut loaded) = (Sha256::new(), 0);
+                fetch(site, &self.version, asset, MAX_FILE, |piece| {
+                    if cancel.load(Ordering::SeqCst) { return Err(ErrorKind::Interrupted.into()) }
+                    hash.update(piece);
+                    loaded += piece.len() as u64;
+                    // The size of one is not known before it comes, and they are all about the same.
+                    say((n as u64 * 100 + (loaded >> 17).min(99)) / wanted.len() as u64);
+                    file.write_all(piece)
+                }).await?;
+                file.sync_all().map_err(|e| e.to_string())?;
+                if data_encoding::HEXLOWER.encode(&hash.finalize()) != sum {
+                    return Err(format!("{asset} is damaged. Try again."));
+                }
+            }
+            Ok(())
+        })??;
+        for (_, name) in wanted {
+            try_out(&self.workplace().join(name), &self.version)?;
+        }
+        if cancel.load(Ordering::SeqCst) { return Err(CANCELLED.into()) }
+        Ok(())
+    }
+
+    /// Puts the new programs in the place of the old ones, or changes nothing. Windows and Linux both
+    /// allow it while the old ones run.
+    pub fn install(self) -> Result<PathBuf, String> {
+        let (old, new) = (self.folder.join(OLD), self.workplace());
+        let done = self.swap(&old, &new);
+        self.forget();
+        done.map(|()| self.folder.join(&self.files[0]))
+    }
+
+    fn swap(&self, old: &Path, new: &Path) -> Result<(), String> {
+        if old.exists() {
+            for name in &self.files {
+                match std::fs::remove_file(old.join(name)) {
+                    Err(e) if e.kind() != ErrorKind::NotFound => return Err(format!("A program of the version before still runs, or {} cannot be written. Close it and try again.", old.display())),
+                    _ => {}
+                }
+            }
+        } else {
+            std::fs::create_dir(old).map_err(|e| e.to_string())?;
+        }
+        let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
+        for name in &self.files {
+            for (from, to) in [(self.folder.join(name), old.join(name)), (new.join(name), self.folder.join(name))] {
+                if let Err(why) = rename(&from, &to) {
+                    // Back to where they were, the last one first.
+                    let back = moved.iter().rev().all(|(from, to)| rename(to, from).is_ok());
+                    return Err(match back {
+                        true => format!("The new version could not be put in its place: {why}. Nothing has changed."),
+                        false => format!("The update failed halfway: {why}. The version before is in {}.", old.display()),
+                    });
+                }
+                moved.push((from, to));
+            }
+        }
+        Ok(())
+    }
+
+    /// Nobody wants it any more.
+    pub fn forget(&self) {
+        let _ = std::fs::remove_dir_all(self.workplace());
+    }
+}
+
+/// A virus scanner may still look at a new file.
+fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
+    for _ in 0..15 {
+        match std::fs::rename(from, to) {
+            Err(e) if e.kind() == ErrorKind::PermissionDenied => std::thread::sleep(Duration::from_millis(200)),
+            done => return done,
+        }
+    }
+    std::fs::rename(from, to)
+}
+
+/// Whether it starts on this computer, and is what it should be.
+fn try_out(program: &Path, version: &str) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(program, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+    }
+    let mut command = Command::new(program);
+    command.arg("--version").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000); // no window
+    let failed = || "The new version does not start on this computer. Nothing has changed.".to_string();
+    let mut child = command.spawn().map_err(|_| failed())?;
+    for _ in 0..200 {
+        if child.try_wait().map_err(|_| failed())?.is_some() {
+            let said = child.wait_with_output().map_err(|_| failed())?;
+            return String::from_utf8_lossy(&said.stdout).trim_end().ends_with(&format!(" {version}")).then_some(()).ok_or_else(failed);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    Err(failed())
+}
+
+/// For `--version`, by which the version before checks this one. It must stay the last word.
+pub fn say_version(program: &str) {
+    let _ = writeln!(std::io::stdout(), "{program} {MINE}");
+}
+
+/// The command `update` of the programs in a terminal.
+pub fn in_terminal(program: &str) -> Result<(), String> {
+    let Some(version) = look()? else {
+        println!("Version {MINE} is the newest one.");
+        return Ok(());
+    };
+    println!("Version {version} is out, and this is {MINE}. Downloading it from GitHub.");
+    let mut shown = 0;
+    let package = prepare(program, &version, &AtomicBool::new(false), |percent| if percent >= shown + 20 { shown = percent; println!("{percent} %") })?;
+    package.install()?;
+    println!("Version {version} is installed. It runs from the next start on. The one before is in the folder {OLD}.");
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read;
+
+    #[test]
+    fn only_newer_versions_count() {
+        let page = Site { host: "github.com".into(), port: None }.page();
+        for (latest, expected) in [
+            ("0.5.1", Some("0.5.1")), ("0.10.0", Some("0.10.0")), ("1.0.0", Some("1.0.0")), ("0.5.0", None), ("0.4.9", None),
+            ("0.6", None), ("0.6.0-beta", None), ("0.6.0/../../evil", None), ("+1.0.0", None), ("99999999999.0.0", None), ("", None),
+        ] {
+            assert_eq!(newer(&page, &format!("https://github.com/hiaws/VerseSquawk/releases/tag/v{latest}"), "0.5.0").as_deref(), expected, "{latest}");
+        }
+        assert_eq!(newer(&page, "https://example.com/hiaws/VerseSquawk/releases/tag/v9.0.0", "0.5.0"), None);
+        assert!(numbers(MINE).is_some());
+    }
+
+    #[test]
+    fn downloads_only_come_from_github() {
+        let site = Site { host: "github.com".into(), port: None };
+        assert_eq!(site.store("https://release-assets.githubusercontent.com/a/b?c=d"), Some(("release-assets.githubusercontent.com".into(), "/a/b?c=d".into())));
+        for bad in ["http://release-assets.githubusercontent.com/a", "https://example.com/a", "https://example.com/.githubusercontent.com/a", "https://example.com#.githubusercontent.com/a",
+            "https://someone@example.com:1.githubusercontent.com/a", "https://release-assets.githubusercontent.com", "https://githubusercontent.com.example.com/a", "https://a.githubusercontent.com/a\r\nb", ""] {
+            assert_eq!(site.store(bad), None, "{bad}");
+        }
+    }
+
+    /// Not run by itself, because it asks the real GitHub, for the program where this comes from:
+    /// cargo test real_github -- --ignored
+    #[test]
+    #[ignore]
+    fn the_real_github_answers_as_expected() {
+        let site = Site { host: "github.com".into(), port: None };
+        wait(async {
+            let head = get("github.com", None, "/hiaws/star-parable/releases/latest", 0, |_| Ok(())).await.unwrap();
+            let page = head.location.unwrap();
+            let version = newer("https://github.com/hiaws/star-parable/releases", &page, "0.0.1").unwrap();
+            let head = get("github.com", None, &format!("/hiaws/star-parable/releases/download/v{version}/StarParable.zip"), 0, |_| Ok(())).await.unwrap();
+            let (host, path) = site.store(&head.location.unwrap()).unwrap();
+            let (mut bytes, mut start) = (0, Vec::new());
+            let head = get(&host, None, &path, MAX_FILE, |piece| { bytes += piece.len() as u64; if start.is_empty() { start = piece.to_vec() } Ok(()) }).await.unwrap();
+            assert_eq!((head.status, head.length), (200, Some(bytes)));
+            assert!(start.starts_with(b"PK"));
+        }).unwrap();
+    }
+
+    #[test]
+    fn a_checksum_belongs_to_one_file() {
+        let list = format!("{}  versesquawk.exe\n{} *versesquawk-server.exe\nshort  other\n", "A".repeat(64), "b".repeat(64));
+        assert_eq!(checksum(&list, "versesquawk.exe"), Some("a".repeat(64)));
+        assert_eq!(checksum(&list, "versesquawk-server.exe"), Some("b".repeat(64)));
+        assert_eq!((checksum(&list, "squawk.exe"), checksum(&list, "other")), (None, None));
+    }
+
+    /// A stand-in for GitHub, for so many questions.
+    fn site(files: Vec<(&'static str, Vec<u8>)>) -> Site {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || for stream in listener.incoming() {
+            let (mut stream, mut asked) = (stream.unwrap(), [0; 2000]);
+            let n = stream.read(&mut asked).unwrap();
+            let path = String::from_utf8_lossy(&asked[..n]).split(' ').nth(1).unwrap().to_string();
+            let name = path.rsplit('/').next().unwrap();
+            let answer = match files.iter().find(|(file, _)| *file == name) {
+                Some(_) if path.starts_with(RELEASES) => format!("HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{port}/store/{name}\r\nContent-Length: 0\r\n\r\n").into_bytes(),
+                Some((_, bytes)) => [format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", bytes.len()).as_bytes(), bytes].concat(),
+                None => b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_vec(),
+            };
+            let _ = stream.write_all(&answer);
+        });
+        Site { host: "127.0.0.1".into(), port: Some(port) }
+    }
+
+    fn package(name: &str) -> (Package, Vec<(String, String)>) {
+        let folder = std::env::temp_dir().join(format!("versesquawk-update-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("one"), "old one").unwrap();
+        std::fs::write(folder.join("two"), "old two").unwrap();
+        let files = vec!["one".to_string(), "two".to_string()];
+        let wanted = files.iter().map(|file| (file.clone(), file.clone())).collect();
+        (Package { folder, files, version: "9.0.0".into() }, wanted)
+    }
+
+    fn sum(bytes: &[u8]) -> String {
+        data_encoding::HEXLOWER.encode(&Sha256::digest(bytes))
+    }
+
+    #[test]
+    fn a_damaged_or_missing_file_changes_nothing() {
+        let sums = format!("{}  one\n{}  two\n", sum(b"new one"), sum(b"new two"));
+        for (what, files, problem) in [
+            ("damaged", vec![("SHA256SUMS", sums.clone().into_bytes()), ("one", b"new 0ne".to_vec()), ("two", b"new two".to_vec())], "one is damaged"),
+            ("missing", vec![("SHA256SUMS", sums.clone().into_bytes()), ("one", b"new one".to_vec())], "no two"),
+            ("unlisted", vec![("SHA256SUMS", format!("{}  one", sum(b"new one")).into_bytes()), ("one", b"new one".to_vec()), ("two", b"new two".to_vec())], "no two"),
+            ("unsigned", vec![("one", b"new one".to_vec())], "no SHA256SUMS"),
+            ("no program", vec![("SHA256SUMS", sums.clone().into_bytes()), ("one", b"new one".to_vec()), ("two", b"new two".to_vec())], "does not start"),
+        ] {
+            let (package, wanted) = package(what);
+            let why = package.fill(&site(files), &wanted, &AtomicBool::new(false), |_| {}).unwrap_err();
+            assert!(why.contains(problem), "{what}: {why}");
+            package.forget();
+            assert_eq!(std::fs::read_to_string(package.folder.join("one")).unwrap(), "old one");
+            assert_eq!(std::fs::read_dir(&package.folder).unwrap().count(), 2, "{what}");
+            std::fs::remove_dir_all(&package.folder).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_cancelled_one_ends() {
+        let (package, wanted) = package("cancelled");
+        let sums = format!("{}  one\n{}  two\n", sum(b"new one"), sum(b"new two")).into_bytes();
+        let site = site(vec![("SHA256SUMS", sums), ("one", b"new one".to_vec()), ("two", b"new two".to_vec())]);
+        assert_eq!(package.fill(&site, &wanted, &AtomicBool::new(true), |_| {}).unwrap_err(), CANCELLED);
+        std::fs::remove_dir_all(&package.folder).unwrap();
+    }
+
+    #[test]
+    fn both_change_places_or_none() {
+        let (package, _) = package("swap");
+        let folder = package.folder.clone();
+        let read = |path: &str| std::fs::read_to_string(folder.join(path)).unwrap();
+        // The second new one is missing: the first goes back.
+        std::fs::create_dir(package.workplace()).unwrap();
+        std::fs::write(package.workplace().join("one"), "new one").unwrap();
+        let (old, new) = (folder.join(OLD), package.workplace());
+        assert!(package.swap(&old, &new).unwrap_err().contains("Nothing has changed"));
+        assert_eq!((read("one"), read("two")), ("old one".into(), "old two".into()));
+        std::fs::write(new.join("two"), "new two").unwrap();
+        assert_eq!(package.install().unwrap(), folder.join("one"));
+        assert_eq!((read("one"), read("two")), ("new one".into(), "new two".into()));
+        assert_eq!((read("old-version/one"), read("old-version/two")), ("old one".into(), "old two".into()));
+        assert!(!new.exists());
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+}

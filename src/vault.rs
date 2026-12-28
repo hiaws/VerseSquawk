@@ -1,0 +1,207 @@
+//! What stays on the disk. On Windows it is encrypted for this Windows user, so that a copied
+//! file is worth nothing on another computer.
+use crate::codes::{Key, Server};
+use crate::crypto::random;
+use crate::friends::Friend;
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use zeroize::{Zeroize, Zeroizing};
+
+/// What the client keeps: never a ship, a place, a group, or a player who is not a friend.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Profile {
+    /// The permanent id. A build without friends has none.
+    pub secret: Option<Key>,
+    pub friends: Vec<Friend>,
+    /// The servers that the player trusts, and their certificates.
+    pub servers: BTreeMap<String, Key>,
+    /// The address of the server that was used last.
+    #[serde(default)]
+    pub last: Option<String>,
+}
+
+impl Drop for Profile {
+    fn drop(&mut self) {
+        self.secret.zeroize();
+    }
+}
+
+impl Default for Profile {
+    fn default() -> Profile {
+        Profile { secret: crate::FRIENDS.then(random), friends: Vec::new(), servers: BTreeMap::new(), last: None }
+    }
+}
+
+impl Profile {
+    pub fn server(&self, address: &str) -> Option<Server> {
+        self.servers.get(address).map(|fingerprint| Server { address: address.into(), fingerprint: *fingerprint })
+    }
+
+    pub fn trust(&mut self, server: &Server) {
+        self.servers.insert(server.address.clone(), server.fingerprint);
+        self.last = Some(server.address.clone());
+    }
+
+    /// A new permanent id. The friends go, because none of them would recognise it.
+    pub fn reroll(&mut self) {
+        self.secret = crate::FRIENDS.then(random);
+        self.friends.clear();
+    }
+}
+
+/// None if there is no such file. A file that cannot be read is an error, never a fresh start:
+/// it may hold the player's friends.
+pub fn load<T: DeserializeOwned>(file: &Path) -> Result<Option<T>, String> {
+    let bytes = match std::fs::read(file) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("{} cannot be read: {e}", file.display())),
+    };
+    let plain = unprotect(&bytes).map(Zeroizing::new);
+    let bad = || format!("{} is damaged, or belongs to another Windows user. Delete it to start over.", file.display());
+    serde_json::from_slice(&plain.ok_or_else(bad)?).map(Some).map_err(|_| bad())
+}
+
+pub fn save<T: Serialize>(file: &Path, value: &T) -> Result<(), String> {
+    let failed = |e: std::io::Error| format!("{} cannot be written: {e}", file.display());
+    let plain = Zeroizing::new(serde_json::to_vec(value).map_err(|e| e.to_string())?);
+    let bytes = protect(&plain).ok_or("Windows could not encrypt the settings.")?;
+    if let Some(folder) = file.parent() {
+        std::fs::create_dir_all(folder).map_err(failed)?;
+    }
+    let new = file.with_extension("new"); // then a crash cannot leave half a file
+    write_private(&new, &bytes).and_then(|()| std::fs::rename(&new, file)).map_err(failed)
+}
+
+/// Writes a file that other users of this computer cannot read.
+pub fn write_private(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let _ = std::fs::remove_file(file);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    std::io::Write::write_all(&mut options.open(file)?, bytes)
+}
+
+/// The folder for the settings of `name`. On Windows, only this user can read it. A folder from
+/// before the program got this name is taken over, with the player's id, friends and servers.
+pub fn home(name: &str, before: &str) -> Result<PathBuf, String> {
+    let base = if cfg!(windows) {
+        std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+    } else {
+        std::env::var_os("HOME").map(|home| Path::new(&home).join(".local/share"))
+    };
+    let base = base.ok_or("There is no folder for settings. Name one with --home.")?;
+    Ok(take_over(&base.join(name), base.join(before)))
+}
+
+fn take_over(new: &Path, old: PathBuf) -> PathBuf {
+    match !new.exists() && old.exists() && std::fs::rename(&old, new).is_err() {
+        true => old, // such as while the old program still runs
+        false => new.into(),
+    }
+}
+
+#[cfg(not(windows))]
+fn protect(plain: &[u8]) -> Option<Vec<u8>> {
+    Some(plain.to_vec())
+}
+
+#[cfg(not(windows))]
+fn unprotect(bytes: &[u8]) -> Option<Vec<u8>> {
+    Some(bytes.to_vec())
+}
+
+#[cfg(windows)]
+use dpapi::{protect, unprotect};
+
+#[cfg(windows)]
+mod dpapi {
+    use std::ffi::c_void;
+    use std::ptr::{null, null_mut};
+
+    #[repr(C)]
+    struct Blob {
+        length: u32,
+        data: *mut u8,
+    }
+
+    #[link(name = "crypt32")]
+    extern "system" {
+        fn CryptProtectData(data: *const Blob, name: *const u16, extra: *const Blob, r: *const c_void, p: *const c_void, flags: u32, out: *mut Blob) -> i32;
+        fn CryptUnprotectData(data: *const Blob, name: *mut *mut u16, extra: *const Blob, r: *const c_void, p: *const c_void, flags: u32, out: *mut Blob) -> i32;
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn LocalFree(memory: *mut c_void) -> *mut c_void;
+    }
+
+    const NO_WINDOW: u32 = 1;
+
+    fn run(input: &[u8], call: impl Fn(*const Blob, *mut Blob) -> i32) -> Option<Vec<u8>> {
+        let data = Blob { length: input.len().try_into().ok()?, data: input.as_ptr().cast_mut() };
+        let mut out = Blob { length: 0, data: null_mut() };
+        // SAFETY: both blobs live until the call returns. Windows only reads the first one. After
+        // a success, the second one points to `length` bytes that are ours until LocalFree.
+        unsafe {
+            if call(&data, &mut out) == 0 || out.data.is_null() {
+                return None;
+            }
+            let memory = std::slice::from_raw_parts_mut(out.data, out.length as usize);
+            let copy = memory.to_vec();
+            zeroize::Zeroize::zeroize(memory);
+            LocalFree(out.data.cast());
+            Some(copy)
+        }
+    }
+
+    pub fn protect(plain: &[u8]) -> Option<Vec<u8>> {
+        // SAFETY: see `run`. The other parameters may be null.
+        run(plain, |data, out| unsafe { CryptProtectData(data, null(), null(), null(), null(), NO_WINDOW, out) })
+    }
+
+    pub fn unprotect(bytes: &[u8]) -> Option<Vec<u8>> {
+        // SAFETY: see `run`. The other parameters may be null.
+        run(bytes, |data, out| unsafe { CryptUnprotectData(data, null_mut(), null(), null(), null(), NO_WINDOW, out) })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_old_folder_is_taken_over_once() {
+        let base = std::env::temp_dir().join(format!("transponder-move-{}", std::process::id()));
+        let (new, old) = (base.join("new"), base.join("old"));
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("profile"), "a").unwrap();
+        assert_eq!(take_over(&new, old.clone()), new);
+        assert_eq!(std::fs::read(new.join("profile")).unwrap(), b"a");
+        std::fs::create_dir_all(&old).unwrap();
+        assert!(take_over(&new, old.clone()) == new && old.exists() && new.join("profile").exists());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn a_profile_is_kept_and_never_lies_open() {
+        let folder = std::env::temp_dir().join(format!("transponder-vault-{}", std::process::id()));
+        let file = folder.join("profile");
+        assert!(load::<Profile>(&file).unwrap().is_none());
+        let mut profile = Profile::default();
+        profile.friends.push(Friend { name: "Somebody".into(), id: [5; 32] });
+        save(&file, &profile).unwrap();
+        save(&file, &profile).unwrap();
+        let back: Profile = load(&file).unwrap().unwrap();
+        assert!(back.secret == profile.secret && back.friends[0].name == "Somebody");
+        let raw = std::fs::read(&file).unwrap();
+        assert!(!cfg!(windows) || !raw.windows(8).any(|part| part == b"Somebody"));
+        std::fs::write(&file, &raw[..raw.len() / 2]).unwrap();
+        assert!(load::<Profile>(&file).is_err());
+        profile.reroll();
+        assert!(profile.friends.is_empty() && profile.secret.is_some() == crate::FRIENDS);
+        assert!(profile.secret != back.secret || !crate::FRIENDS);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+}

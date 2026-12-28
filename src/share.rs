@@ -1,0 +1,381 @@
+//! What the player sets up and agrees to, before the comms module does it, see `comms`. The terminal
+//! and the window both use this, so that they cannot differ in what is sent.
+//!
+//! The player agrees once for a connection to a server. Every transmission needs an order of its own.
+use crate::codes::{fingerprint_text, Address, Name, Server};
+use crate::knock::Secret;
+use crate::model::{Choice, Net, Words};
+use crate::sighting::{listen, words, Ending, Game, Source};
+use crate::vault::Profile;
+use crate::{game, FRIENDS, REMOTE_SERVERS};
+use std::path::Path;
+use std::time::{Duration, Instant};
+use tokio::sync::watch;
+
+pub const GAME_SILENT: Duration = Duration::from_secs(5);
+
+/// How the player comes into a squad.
+#[derive(Clone)]
+pub enum Entry {
+    New,
+    Code { squad: Name, secret: Secret },
+    /// The squad of the last connection, where our place still is. See `comms::Den`.
+    Back(Name),
+}
+
+/// What the player has set up. Nothing is sent before they agree to its terms.
+#[derive(Clone)]
+pub struct Plan {
+    pub net: Net,
+    pub server: Server,
+    /// Only the Tacnet uses it.
+    pub entry: Entry,
+    pub callsign: String,
+    /// Always with what belongs to the net, see `Plan::new`.
+    pub choice: Choice,
+}
+
+impl Plan {
+    /// Fails if the net cannot work like this.
+    pub fn new(net: Net, server: Server, entry: Entry, callsign: String, choice: Choice, profile: &Profile) -> Result<Plan, String> {
+        let mut plan = Plan { net, server, entry, callsign, choice };
+        plan.choose(net, choice, profile)?;
+        Ok(plan)
+    }
+
+    pub fn choose(&mut self, net: Net, choice: Choice, profile: &Profile) -> Result<(), String> {
+        let friends = FRIENDS && !profile.friends.is_empty();
+        if net == Net::Iff && !friends {
+            return Err("IFF reaches only your friends, and you have none here yet. Add one first.".into());
+        }
+        if net == Net::Tacnet && self.callsign.is_empty() {
+            return Err("On the Tacnet you need a callsign. It does not have to be your account name.".into());
+        }
+        let on = choice.on(net);
+        self.choice = Choice { callsign: on.callsign && !self.callsign.is_empty(), ..on };
+        self.net = net;
+        Ok(())
+    }
+}
+
+// ---- the server
+
+pub enum Trust {
+    Known,
+    New,
+}
+
+/// Whether the player trusts this server already. Another certificate than before is an error.
+pub fn trust(profile: &Profile, server: &Server) -> Result<Trust, String> {
+    let address = &server.address;
+    if !REMOTE_SERVERS && !Address::read(address)?.is_this_computer() {
+        return Err(format!("This build works with a server on this computer only, not with {address}."));
+    }
+    match profile.servers.get(address) {
+        Some(known) if *known == server.fingerprint => Ok(Trust::Known),
+        Some(known) => Err(format!(
+            "STOP. {address} has another certificate than before, so this may be somebody else's server.\n  before  {}\n  now     {}\n\
+             Nothing was sent. If its owner confirms the new one: versesquawk-terminal servers forget {address}",
+            fingerprint_text(known), fingerprint_text(&server.fingerprint))),
+        None => Ok(Trust::New),
+    }
+}
+
+// ---- the game
+
+pub enum Found {
+    Game(watch::Receiver<Game>, Source),
+    /// Only the player knows the passphrase. This is why, if there is something to say.
+    Ask(Option<String>),
+}
+
+/// Listens to the game with the passphrase from its own settings, if they can be read.
+/// Returns the port too, for the case that the player has to type the passphrase.
+pub fn find_game(port: Option<u16>, folder: Option<&Path>, say: impl Fn(&str)) -> Result<(u16, Found), String> {
+    // Another port may be another program. It must not get the real passphrase by accident.
+    let found = match (port, folder) {
+        (Some(_), None) => Err(None),
+        _ => game::settings(folder).map_err(Some),
+    };
+    let by_hand = port.is_some();
+    let port = port.or(found.as_ref().ok().map(|s| s.port)).unwrap_or(game::DEFAULT_PORT);
+    match found {
+        Ok(s) if !s.enabled => Err("Game Telemetry is off. Set it to Yes in Options > Comms, FOIP, VR & Head Tracking.".into()),
+        Ok(s) => {
+            say(&format!("Telemetry settings read from {}", s.folder.display()));
+            let source = Source { port, passphrase: s.passphrase, folder: Some(s.folder).filter(|_| !by_hand) };
+            let game = listen(source.clone());
+            match first_words(&game) {
+                Ok(()) => Ok((port, Found::Game(game, source))),
+                Err(Ending::WrongPassphrase) => Ok((port, Found::Ask(Some("The game refused the passphrase from its settings. It may have a new one.".into())))),
+                Err(ending) => Err(ending.text().into()),
+            }
+        }
+        Err(why) => Ok((port, Found::Ask(why))),
+    }
+}
+
+/// Where the telemetry is now, from the game's settings. For the mirror, which has to notice a new
+/// passphrase.
+pub fn source(port: Option<u16>, folder: Option<&Path>) -> Option<Source> {
+    let s = game::settings(folder).ok()?;
+    Some(Source { port: port.unwrap_or(s.port), passphrase: s.passphrase, folder: Some(s.folder).filter(|_| port.is_none()) })
+}
+
+/// What the player has to do so that the game says which shard it is.
+pub const SHARD_HINT: &str = "The game does not say which shard you are on. In the game, switch on \"Game Telemetry Debug Info\" under Options > Comms, FOIP, VR & Head Tracking.";
+
+pub fn listen_with(source: Source) -> Result<watch::Receiver<Game>, Ending> {
+    let game = listen(source);
+    first_words(&game).map(|()| game)
+}
+
+/// Waits until the game has said something. If it says nothing at all, that is no error: it may be loading.
+fn first_words(game: &watch::Receiver<Game>) -> Result<(), Ending> {
+    let start = Instant::now();
+    while start.elapsed() < GAME_SILENT {
+        match &*game.borrow() {
+            Game::Starting => {}
+            Game::Playing(..) => return Ok(()),
+            Game::Ended(ending) => return Err(*ending),
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    Ok(())
+}
+
+/// What a message would say now.
+pub fn now_words(game: &watch::Receiver<Game>, plan: &Plan) -> Result<Words, Ending> {
+    let say = |seen| words(seen, plan.net, &plan.callsign, plan.choice);
+    match &*game.borrow() {
+        Game::Ended(ending) => Err(*ending),
+        Game::Playing(seen, at) if at.elapsed() < GAME_SILENT => Ok(say(Some(seen))),
+        _ => Ok(say(None)),
+    }
+}
+
+/// The shard that the player is on, if the game says it.
+pub fn shard(game: &watch::Receiver<Game>) -> Option<String> {
+    match &*game.borrow() {
+        Game::Playing(seen, at) if at.elapsed() < GAME_SILENT => seen.shard().map(str::to_string),
+        _ => None,
+    }
+}
+
+/// The class of the vehicle that the player controls, such as DRAK_Cutlass_Black, and its name.
+/// This is for the player's own window. The class is never sent.
+pub fn own_vehicle(game: &watch::Receiver<Game>) -> Option<(String, String)> {
+    match &*game.borrow() {
+        Game::Playing(seen, at) if at.elapsed() < GAME_SILENT => seen.own_vehicle().map(|(class, name)| (class.into(), name.into())),
+        _ => None,
+    }
+}
+
+// ---- the terms
+
+/// One heading of the terms, and its lines.
+pub type Term = (&'static str, Vec<String>);
+
+const BRIDGE: &str = "        while you also use All stations: which contact there is you,";
+const BRIDGE_MORE: &str = "        so that you are not shown twice";
+
+/// All that the player agrees to. `send` and `stop` say how in the terminal or the window.
+pub fn terms(plan: &Plan, api: Option<u16>, now: &Words, more: &[Term], send: &str, stop: &str) -> Vec<Term> {
+    let Plan { net, choice, .. } = plan;
+    let mark = |on: bool, what: &str| format!("{:<8}{what}", if on { "yes" } else { "no" });
+    let always = |what: &str| format!("{:<8}{what}", "always");
+    let lines = |lines: &[&str]| lines.iter().map(|l| l.to_string()).collect::<Vec<_>>();
+    let (sees, sent, never) = match net {
+        Net::Tacnet => {
+            let mut sent = vec![
+                always(&format!("your callsign: {}", plan.callsign)),
+                always("the name of the ship or vehicle you control"),
+                always("your status: on foot, EVA, seated, driving, landed, flying,"),
+                "        quantum travel, downed, dead, not in game, or no signal".into(),
+                always("your condition: health, seat, and alerts for missiles, fire"),
+                "        and damage. Of your ship: hull, shields, fuel, mode, decoys,".into(),
+                "        noise and warning lights".into(),
+                mark(choice.place, "your location, as the star map names it, and where a"),
+                "        quantum jump goes".into(),
+                mark(choice.handle, "your in-game handle, for everybody"),
+            ];
+            sent.push(BRIDGE.into());
+            sent.push(BRIDGE_MORE.into());
+            if FRIENDS {
+                sent.push(always("your in-game handle, sealed so that only your friends can"));
+                sent.push("        open it, and a sign by which they recognise you. Also for".into());
+                sent.push("        friends that you add while you are connected".into());
+            }
+            let handle = if choice.handle { "" } else if FRIENDS { "Your in-game handle to anybody but your friends. " } else { "Your in-game handle. " };
+            (lines(&["The members of the squad: everybody who comes in with its code.", "Every member can pass the code on, or make a new one."]), sent, handle)
+        }
+        Net::Iff => (
+            lines(&["Only friends that you added and who added you, wherever they are", "on this server. No code is needed."]),
+            vec![
+                always("your in-game handle, as soon as the game names it"),
+                always("a sign by which only your friends recognise you, also those"),
+                "        that you add while you are connected".into(),
+                mark(choice.callsign, "your callsign"),
+                mark(choice.ship, "the name of the ship or vehicle you control"),
+                mark(choice.place, "your location, as the star map names it"),
+                BRIDGE.into(),
+                BRIDGE_MORE.into(),
+            ],
+            "Your health and your ship's condition. ",
+        ),
+        Net::Stations => (
+            lines(&["Every player on your shard who listens on this server, so strangers.", "Treat it as public. Which shard you are on is worked out from the", "game's own data. Who wants to can claim another one, and listen there."]),
+            vec![
+                mark(choice.callsign, "your callsign"),
+                mark(choice.place, "your location, as the star map names it. Strangers can"),
+                "        use it to find and hunt you".into(),
+            ],
+            "Your in-game handle, ship, status and condition. ",
+        ),
+    };
+    let server = match net {
+        Net::Tacnet => lines(&["Cannot read it. It sees your internet address, when you are", "connected, and who is in the squad together."]),
+        Net::Iff => lines(&["Cannot read it. It sees your internet address, when you are", "connected, and that you use IFF, but not who your friends are."]),
+        Net::Stations => lines(&["Does not get the shard's id, only a value made from it. But its owner", "could try all ids until one fits, or simply play on your shard, and", "then read it like everybody there. It sees your internet address."]),
+    };
+    let mut server = server;
+    server.extend(lines(&["It also sees when something changes, and many messages in a short", "time look like a fight. A service in front of it, such as Cloudflare,", "sees your internet address and the times. If you use two nets", "there, it can tell that both are you."]));
+    let connects = match (net, &plan.entry) {
+        (Net::Stations, _) => lines(&["Connects to the server and stays connected until you disconnect.", "It says something about you only while you transmit. If you change", "the shard, the transmission ends."]),
+        (Net::Iff, _) => lines(&["Connects to the server and stays connected until you disconnect.", "It says something about you only while you transmit."]),
+        (_, entry) => {
+            let first = match entry {
+                Entry::New => "Connects to the server and starts a new squad.".to_string(),
+                Entry::Code { squad, .. } => format!("Connects to the server and joins the squad {}.", String::from_utf8_lossy(squad)),
+                Entry::Back(squad) => format!("Connects to the server and goes back to your squad {}.", String::from_utf8_lossy(squad)),
+            };
+            let mut all: Vec<String> = first.lines().map(str::to_string).collect();
+            all.extend(lines(&["You stay in it until you disconnect. The others see that somebody", "is there. Only while you transmit do they learn anything about you.", "Any member can remove another one."]));
+            all
+        }
+    };
+    let mut kept = lines(&["Nothing on a disk. The others forget you as soon as you stop. If only", "your signal is lost, they see your last message for 5 more minutes.", "Their screens can still be recorded."]);
+    if *net == Net::Tacnet {
+        kept.extend(lines(&["The server keeps your place in the squad for 5 minutes if the", "connection is lost, in memory only. Then you are out."]));
+    }
+    if *net != Net::Tacnet {
+        kept.extend(lines(&["While you transmit, the server keeps your last message, sealed and in", "memory only, for those who come later."]));
+    }
+    let mut all = vec![
+        (net.name(), lines(&net.meaning())),
+        ("What it does", connects),
+        ("Reads here", lines(&["The game's telemetry. Its passphrase comes from the game's settings,", "or from you, and goes back to the game only. It is not saved."])),
+        ("Sent through", vec![plan.server.address.clone()]),
+        ("Who sees it", sees),
+        ("The server", server),
+        ("What is sent", sent),
+        ("How often", vec!["While you transmit: when something changes, at most twice a second,".into(), "and every 15 seconds as a sign of life. Right now it would be:".into(), now.text(*net)]),
+        ("Never sent", vec![format!("{never}Your money, CrimeStat, contracts, cargo, hunger"), "or heart rate, or your telemetry passphrase. Your permanent id goes only".into(), "to a friend you add, after both of you have compared the number.".into()]),
+        ("Kept", kept),
+    ];
+    if let Some(port) = api {
+        all.push(("On this PC", vec![format!("Programs of yours can read who is there at http://127.0.0.1:{port}"), "while this runs. They need a password that is new at every start.".into()]));
+    }
+    all.extend(more.iter().cloned());
+    all.push(("To transmit", vec![send.into()]));
+    all.push(("To stop", vec![stop.into()]));
+    all.push(("You agree", lines(&["To this, for this net only, until you disconnect. Another net or", "another choice needs an agreement of its own."])));
+    all.push(("Limits", lines(&["Unofficial prototype for a demonstration. Not made or endorsed by", "Cloud Imperium. It never presses anything in the game by itself."])));
+    all
+}
+
+// ---- orders
+
+/// What the player wants the module to do. The newest orders count, so an old one cannot act later.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Orders {
+    /// Modules for terms up to this number have to disconnect.
+    off: u64,
+    /// Whether to keep the place in the squad for a new agreement.
+    keep: bool,
+    /// For which terms to transmit, and the number of the transmission.
+    send: Option<(u64, u64)>,
+    count: u64,
+}
+
+impl Orders {
+    pub fn transmit(&mut self, terms: u64) {
+        self.count += 1;
+        self.send = Some((terms, self.count));
+    }
+
+    pub fn cut(&mut self) {
+        self.send = None;
+    }
+
+    pub fn disconnect(&mut self, up_to: u64) {
+        self.off = self.off.max(up_to);
+        self.keep = false;
+        self.cut();
+    }
+
+    /// The same, but the player only wants to send something else, and stays in the squad.
+    pub fn change(&mut self, up_to: u64) {
+        let gone = self.off >= up_to && !self.keep;
+        self.disconnect(up_to);
+        self.keep = !gone;
+    }
+
+    pub fn keeps(&self) -> bool {
+        self.keep
+    }
+
+    pub fn is_off(&self, terms: u64) -> bool {
+        self.off >= terms
+    }
+
+    /// The number of the transmission that these terms are to make now.
+    pub(crate) fn on_air(&self, terms: u64) -> Option<u64> {
+        self.send.filter(|(of, _)| *of == terms && !self.is_off(terms)).map(|(_, number)| number)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_newest_orders_count_and_only_for_their_terms() {
+        let mut orders = Orders::default();
+        assert_eq!(orders.on_air(1), None);
+        orders.transmit(1);
+        assert_eq!((orders.on_air(1), orders.on_air(2)), (Some(1), None));
+        orders.cut();
+        assert_eq!(orders.on_air(1), None);
+        orders.transmit(1);
+        assert_eq!(orders.on_air(1), Some(2), "a new transmission, not the old one");
+        orders.disconnect(1);
+        orders.transmit(1);
+        assert_eq!(orders.on_air(1), None, "disconnected stays disconnected");
+        assert!(orders.is_off(1) && !orders.is_off(2));
+        orders.change(1);
+        assert!(!orders.keeps(), "it was a goodbye already");
+        orders.change(2);
+        assert!(orders.is_off(2) && orders.keeps());
+        orders.disconnect(2);
+        assert!(!orders.keeps());
+    }
+
+    #[test]
+    fn a_net_that_cannot_work_is_refused() {
+        let server = Server { address: "http://127.0.0.1:1".into(), fingerprint: [1; 32] };
+        let mut profile = Profile::default();
+        let plan = |net, callsign: &str, profile: &Profile| Plan::new(net, server.clone(), Entry::New, callsign.into(), Choice { callsign: true, friends: true, ..Choice::default() }, profile);
+        assert!(plan(Net::Tacnet, "", &profile).is_err());
+        assert!(plan(Net::Iff, "Ada", &profile).is_err());
+        let alone = plan(Net::Tacnet, "Ada", &profile).ok().unwrap();
+        assert!(alone.choice.friends == FRIENDS && alone.choice.ship && !alone.choice.handle);
+        let stations = Plan::new(Net::Stations, server.clone(), Entry::New, String::new(), Choice { callsign: true, handle: true, ship: true, place: true, friends: true }, &profile).ok().unwrap();
+        assert_eq!(stations.choice, Choice { place: true, ..Choice::default() });
+        if FRIENDS {
+            profile.friends.push(crate::friends::Friend { name: "Bob".into(), id: [9; 32] });
+            let iff = plan(Net::Iff, "", &profile).ok().unwrap();
+            assert!(iff.choice.friends && iff.choice.handle && !iff.choice.ship && !iff.choice.callsign);
+        }
+    }
+}

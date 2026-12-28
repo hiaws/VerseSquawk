@@ -1,0 +1,80 @@
+"use strict";
+const $ = (id) => document.getElementById(id);
+const token = new URLSearchParams(location.hash.slice(1)).get("token") || "";
+
+function cell(row, text, quiet) {
+  const td = row.insertCell();
+  td.textContent = text || quiet;
+  if (!text) td.className = "quiet";
+  return td;
+}
+
+// The values that a glance needs. The rest is in the API.
+function condition(c) {
+  if (!c) return "";
+  const craft = c.craft || {}, shields = craft.shields || [];
+  return [
+    c.alert,
+    c.hp !== undefined && "HP " + c.hp,
+    craft.hull !== undefined && "hull " + craft.hull,
+    shields.length > 0 && "shields " + shields.join("/"),
+    craft.hydrogen !== undefined && "fuel " + craft.hydrogen,
+    craft.mode,
+  ].filter(Boolean).join(", ");
+}
+
+function line(body, who, notes, heard) {
+  const row = body.insertRow();
+  const name = cell(row, who.callsign, "no callsign");
+  // The handle is what the other program says.
+  for (const note of [...notes, who.handle && "says they are " + who.handle].filter(Boolean)) {
+    const small = document.createElement("span");
+    small.className = "friend";
+    small.textContent = " " + note;
+    name.append(small);
+  }
+  cell(row, who.status, "not shared");
+  cell(row, who.ship, "none or not shared");
+  cell(row, who.place, "unknown or not shared");
+  cell(row, condition(who.condition), "not shared");
+  cell(row, heard, "");
+}
+
+function draw(group) {
+  if (!group.me) return hide(Object.values(group.nets).some((net) => net?.connected) ? "You are not transmitting. Nobody sees you, and you see nobody." : "The server cannot be reached. Trying again.");
+  const body = $("list").tBodies[0];
+  body.replaceChildren();
+  line(body, group.me, ["you"], "sent");
+  for (const m of group.contacts) {
+    line(body, m, [m.nets.map((net) => ({ tacnet: "Tacnet", iff: "IFF", stations: "All stations" })[net] ?? net).join(" + "), m.friend && "friend: " + m.friend_name], m.lost ? "last seen " + Math.floor(m.age_s / 60) + ":" + String(m.age_s % 60).padStart(2, "0") + " ago" : m.age_s < 18 ? "just now" : m.age_s + " s ago");
+  }
+  $("list").hidden = false;
+  const others = group.contacts.length;
+  $("state").textContent = Object.values(group.nets).some((net) => net && !net.connected) ? "A server cannot be reached. Trying again."
+    : others === 0 ? "Nobody else is here yet." : others === 1 ? "1 other player is here." : others + " other players are here.";
+  const { silent = 0, away = 0 } = group.nets.tacnet || {};
+  $("silent").hidden = silent + away === 0;
+  $("silent").textContent = [silent && silent + " in the squad can read you, but do not say who they are.", away && away + " lost the connection, their place is kept for 5 minutes."].filter(Boolean).join(" ");
+}
+
+function hide(message) {
+  $("list").hidden = true;
+  $("silent").hidden = true;
+  $("list").tBodies[0].replaceChildren();
+  $("state").textContent = message;
+}
+
+async function look() {
+  try {
+    const answer = await fetch("/v1/contacts", { headers: { Authorization: "Bearer " + token } });
+    if (answer.status === 401) return hide("Open the link that the client shows. It is new at every start.");
+    if (!answer.ok) throw new Error(answer.status);
+    draw(await answer.json());
+  } catch {
+    hide("The client is not running, so nothing is shared.");
+  }
+  setTimeout(look, 1000);
+}
+
+addEventListener("hashchange", () => location.reload());
+look();

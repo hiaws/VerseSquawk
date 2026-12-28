@@ -1,0 +1,385 @@
+//! What one player tells the others.
+use serde::{Deserialize, Serialize};
+
+/// In letters. The others are in bytes, so that every message fits, see `wire`.
+pub const MAX_CALLSIGN: usize = 24;
+pub const MAX_CALLSIGN_BYTES: usize = 48;
+pub const MAX_HANDLE: usize = 32;
+/// Also for the destination.
+pub const MAX_SHIP: usize = 64;
+pub const MAX_PLACE: usize = 128;
+const MAX_FACES: usize = 6;
+/// A quantum jump does not take longer than a day.
+pub const MAX_ETA: u32 = 86_400;
+
+/// Who gets a message, and what is in it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Net {
+    /// A squad. Its members have let each other in.
+    #[default]
+    Tacnet,
+    /// Only friends, wherever they are on this server.
+    Iff,
+    /// Everybody who is on the same shard of the game.
+    Stations,
+}
+
+impl Net {
+    pub const ALL: [Net; 3] = [Net::Tacnet, Net::Iff, Net::Stations];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Net::Tacnet => "Tacnet",
+            Net::Iff => "IFF",
+            Net::Stations => "All stations",
+        }
+    }
+
+    /// As in the API.
+    pub fn key(self) -> &'static str {
+        match self {
+            Net::Tacnet => "tacnet",
+            Net::Iff => "iff",
+            Net::Stations => "stations",
+        }
+    }
+
+    /// What the name means, and who can read it.
+    pub fn meaning(self) -> [&'static str; 2] {
+        match self {
+            Net::Tacnet => ["Short for tactical network: a squad's own radio net.", "Only who has its code gets in and can read it."],
+            Net::Iff => ["Identification, friend or foe: how a military transponder", "tells friends from strangers. Only people you both added can read it."],
+            Net::Stations => ["The radio call to everybody who listens. It reaches players on your", "shard of the game. Treat it as public: strangers can read it."],
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Status {
+    #[serde(rename = "on foot")]
+    OnFoot,
+    #[serde(rename = "EVA")]
+    Eva,
+    #[serde(rename = "seated")]
+    Seated,
+    #[serde(rename = "driving")]
+    Driving,
+    #[serde(rename = "landed")]
+    Landed,
+    #[serde(rename = "flying")]
+    Flying,
+    #[serde(rename = "quantum travel")]
+    Quantum,
+    #[serde(rename = "downed")]
+    Downed,
+    #[serde(rename = "dead")]
+    Dead,
+    #[serde(rename = "not in game")]
+    NotInGame,
+    #[serde(rename = "no signal")]
+    NoSignal,
+    #[serde(other, rename = "unknown")]
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    Pilot,
+    Gunner,
+    Crew,
+    #[serde(other)]
+    Unknown,
+}
+
+/// The game has no value for "in combat". These are what it does show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Alert {
+    #[serde(rename = "incoming missile")]
+    Missile,
+    #[serde(rename = "incoming fire")]
+    Fire,
+    /// Health, hull or shields fell. That can also be a crash or a fall.
+    #[serde(rename = "taking damage")]
+    Damage,
+    #[serde(other, rename = "unknown")]
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Mode {
+    #[serde(rename = "NAV")]
+    Nav,
+    #[serde(rename = "SCM")]
+    Scm,
+    #[serde(rename = "stealth")]
+    Stealth,
+    #[serde(other, rename = "unknown")]
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum System {
+    Power,
+    Weapons,
+    Thrusters,
+    Shields,
+    Cooling,
+    Quantum,
+    Radar,
+    #[serde(other)]
+    Unknown,
+}
+
+/// The vehicle that the player controls. Numbers are percent, if not said otherwise.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Craft {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hull: Option<u8>,
+    /// One for each side: front, back, left, right. Fewer if the shield has fewer sides.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub shields: Vec<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hydrogen: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quantum: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mode: Option<Mode>,
+    /// How many are left.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decoys: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub noise: Option<u16>,
+    /// The systems with a warning light.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<System>,
+    /// Where a quantum jump goes. Left out with the location.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub destination: Option<String>,
+    /// Seconds until it arrives, when the message was sent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub eta_s: Option<u32>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Condition {
+    /// The player's health in percent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hp: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<Role>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alert: Option<Alert>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub craft: Option<Craft>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Beacon {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub callsign: String,
+    /// The player's name in the game, as their own program says. Nobody checks it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub handle: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ship: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<Status>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub condition: Option<Condition>,
+}
+
+impl Beacon {
+    /// Used for what is sent, and again for what arrives: other clients may not keep the limits.
+    pub fn tidied(self) -> Beacon {
+        let text = |t: Option<String>, max| t.map(|t| cut(&tidy(&t, max), max)).filter(|t| !t.is_empty());
+        let percent = |p: Option<u8>| p.map(|p| p.min(100));
+        Beacon {
+            callsign: cut(&tidy(&self.callsign, MAX_CALLSIGN), MAX_CALLSIGN_BYTES),
+            handle: text(self.handle, MAX_HANDLE),
+            ship: text(self.ship, MAX_SHIP),
+            place: text(self.place, MAX_PLACE),
+            status: self.status,
+            condition: self.condition.map(|c| Condition {
+                hp: percent(c.hp),
+                craft: c.craft.map(|mut craft| {
+                    craft.shields.truncate(MAX_FACES);
+                    craft.warnings.truncate(8);
+                    Craft {
+                        hull: percent(craft.hull),
+                        shields: craft.shields.into_iter().map(|s| s.min(100)).collect(),
+                        hydrogen: percent(craft.hydrogen),
+                        quantum: percent(craft.quantum),
+                        destination: text(craft.destination, MAX_SHIP),
+                        eta_s: craft.eta_s.map(|eta| eta.min(MAX_ETA)),
+                        ..craft
+                    }
+                }),
+                ..c
+            }),
+        }
+    }
+}
+
+/// One message: what everybody on the net can read, and what only friends can.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Words {
+    pub all: Beacon,
+    pub friends: Option<Beacon>,
+    /// The temporary id on All stations, so that squad and friends see one contact and not two.
+    pub also: Option<crate::codes::Key>,
+}
+
+/// What is different from the message before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum News {
+    Nothing,
+    Something,
+    /// An alert, another status or another seat.
+    Urgent,
+}
+
+/// These move a little all the time, so they are sent in steps. What was sent stays until the value is
+/// clearly away from it. Nothing and all are exact.
+fn step(now: u8, before: Option<u8>) -> u8 {
+    match before {
+        _ if now == 0 || now >= 100 => now.min(100),
+        Some(before) if (1..100).contains(&before) && before.abs_diff(now) < 3 => before,
+        _ => ((now + 2) / 5 * 5).clamp(1, 99),
+    }
+}
+
+impl Words {
+    fn craft(&self) -> Option<&Craft> {
+        self.all.condition.as_ref()?.craft.as_ref()
+    }
+
+    /// The same in the steps that are sent.
+    pub fn steady(mut self, before: Option<&Words>) -> Words {
+        let old = before.and_then(Words::craft).cloned().unwrap_or_default();
+        if let Some(craft) = self.all.condition.as_mut().and_then(|condition| condition.craft.as_mut()) {
+            craft.hydrogen = craft.hydrogen.map(|now| step(now, old.hydrogen));
+            craft.quantum = craft.quantum.map(|now| step(now, old.quantum));
+            for (at, face) in craft.shields.iter_mut().enumerate() {
+                *face = step(*face, old.shields.get(at).copied());
+            }
+        }
+        self
+    }
+
+    /// What is new since `before`, which was sent so many seconds ago.
+    pub fn news(&self, before: &Words, ago: u32) -> News {
+        let urgent = |words: &Words| (words.all.status, words.all.condition.as_ref().map(|c| (c.role, c.alert)));
+        if urgent(self) != urgent(before) {
+            return News::Urgent;
+        }
+        // The time until the arrival runs down by itself. That is no news.
+        let mut same = self.clone();
+        let eta = |words: &Words| words.craft().and_then(|craft| craft.eta_s);
+        if let (Some(now), Some(then)) = (eta(self), eta(before)) {
+            if then.saturating_sub(ago).abs_diff(now) > 10 {
+                return News::Something;
+            } else if now != then {
+                if let Some(craft) = same.all.condition.as_mut().and_then(|condition| condition.craft.as_mut()) {
+                    craft.eta_s = Some(then);
+                }
+            }
+        }
+        if same == *before { News::Nothing } else { News::Something }
+    }
+
+    /// As it is sent, for the player to read.
+    pub fn text(&self, net: Net) -> String {
+        let json = |b: &Beacon| serde_json::to_string(b).unwrap_or_default();
+        let mut text = match (&self.friends, net) {
+            (Some(friends), Net::Iff) => json(friends),
+            (Some(friends), _) => format!("{}\nOnly for friends: {}", json(&self.all), json(friends)),
+            (None, _) => json(&self.all),
+        };
+        if self.also.is_some() {
+            text += "\nAnd your temporary id on All stations";
+        }
+        text
+    }
+}
+
+/// At most so many bytes, and only whole letters.
+fn cut(text: &str, max: usize) -> String {
+    let end = (0..=max.min(text.len())).rev().find(|end| text.is_char_boundary(*end)).unwrap_or(0);
+    text[..end].trim_end().to_string()
+}
+
+/// Without control characters and the invisible ones that reorder or hide text, at most `max` long.
+pub fn tidy(text: &str, max: usize) -> String {
+    let hidden = |c: char| {
+        matches!(c, '\u{ad}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{3164}' | '\u{feff}' | '\u{ffa0}'
+            | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{e0000}'..='\u{e0fff}')
+    };
+    let kept: String = text.trim().chars().filter(|c| !c.is_control() && !hidden(*c)).take(max).collect();
+    kept.trim().to_string()
+}
+
+/// What the player agreed to share where the net leaves the choice. See `Choice::on`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Choice {
+    pub callsign: bool,
+    pub handle: bool,
+    pub ship: bool,
+    pub place: bool,
+    /// Whether friends recognise the player and get the handle. Always so, in a build with friends.
+    pub friends: bool,
+}
+
+impl Choice {
+    /// With what always belongs to the net. This is the one place that says so.
+    pub fn on(self, net: Net) -> Choice {
+        match net {
+            Net::Tacnet => Choice { callsign: true, ship: true, friends: crate::FRIENDS, ..self },
+            Net::Iff => Choice { handle: true, friends: true, ..self },
+            // Nothing else goes to strangers, whatever was asked for.
+            Net::Stations => Choice { callsign: self.callsign, place: self.place, ..Choice::default() },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn words(shield: u8, eta_s: Option<u32>, status: Status) -> Words {
+        let craft = Craft { shields: vec![shield], hull: Some(80), eta_s, ..Craft::default() };
+        Words { all: Beacon { status: Some(status), condition: Some(Condition { craft: Some(craft), ..Condition::default() }), ..Beacon::default() }, ..Words::default() }
+    }
+
+    #[test]
+    fn a_value_at_an_edge_does_not_flip() {
+        for (now, before, sent) in [(52, None, 50), (52, Some(50), 50), (53, Some(50), 55), (53, Some(55), 55), (52, Some(55), 50), (1, None, 1), (1, Some(0), 1), (0, Some(1), 0), (99, Some(100), 99), (100, Some(99), 100), (98, None, 99), (3, Some(1), 1)] {
+            assert_eq!(step(now, before), sent, "{now} after {before:?}");
+        }
+    }
+
+    #[test]
+    fn only_what_matters_is_news() {
+        let before = words(50, Some(100), Status::Quantum);
+        let news = |now: Words, ago| now.steady(Some(&before)).news(&before, ago);
+        assert_eq!(news(words(52, Some(100), Status::Quantum), 0), News::Nothing);
+        assert_eq!(news(words(50, Some(70), Status::Quantum), 30), News::Nothing, "the time runs down by itself");
+        assert_eq!(news(words(50, Some(100), Status::Quantum), 30), News::Something, "it arrives later");
+        assert_eq!(news(words(50, None, Status::Quantum), 0), News::Something);
+        assert_eq!(news(words(60, Some(100), Status::Quantum), 0), News::Something);
+        assert_eq!(news(words(50, Some(100), Status::Dead), 0), News::Urgent);
+    }
+
+    #[test]
+    fn a_text_is_cut_between_letters() {
+        assert_eq!((cut("aé", 2), cut("a b", 2), cut("abc", 9)), ("a".into(), "a".into(), "abc".into()));
+    }
+}

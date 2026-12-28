@@ -1,0 +1,385 @@
+//! The player's own telemetry once more, for programs on this computer. It is the same service as the
+//! game's (gRPC, sc.game.telemetry.v1.GameTelemetryService), with the same passphrase, so a program that
+//! reads the game can read this without a change: only the port is another one.
+//!
+//! Every frame is passed on byte by byte, as the game made it. That is more than VerseSquawk itself
+//! reads or ever sends: money, CrimeStat and all the rest. So it is off until the player switches it
+//! on, answers only this computer, and only who knows the game's passphrase.
+//!
+//! However many programs listen, the game has one connection to serve. Actions press something in the
+//! game, so they are passed on only if the player has allowed it as well.
+use crate::http2::{message, Status, SERVICE, STREAM};
+use crate::sighting::{Ending, Source};
+use axum::body::{Body, Bytes};
+use axum::extract::{DefaultBodyLimit, Path, State};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode, Version};
+use axum::response::Response;
+use axum::routing::post;
+use axum::serve::ListenerExt;
+use axum::Router;
+use http_body::Frame;
+use std::convert::Infallible;
+use std::net::{Ipv4Addr, TcpListener};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+use subtle::ConstantTimeEq;
+use tokio::sync::broadcast::{self, error::RecvError};
+
+pub const PORT: u16 = 2943;
+const ACT: &str = "TriggerGameAction";
+const LIST: &str = "ListTriggerableActions";
+const MAX_ASKED: usize = 8 * 1024;
+const MAX_CLIENTS: usize = 32;
+/// About a second and a half. A program that is slower than that misses frames.
+const BEHIND: usize = 32;
+const PATIENCE: Duration = Duration::from_secs(15);
+/// After so many wrong passphrases, nobody gets in for a second. The game does the same.
+const WRONG: u32 = 5;
+
+/// Finds the game and its passphrase. Reads the game's settings, so that a new one is noticed.
+pub type Find = Box<dyn Fn() -> Option<Source> + Send + Sync>;
+
+#[derive(Clone)]
+enum Piece {
+    /// A message, as gRPC sends it.
+    Frame(Bytes),
+    End(End),
+}
+
+/// How a call ended, and what the game said about it.
+#[derive(Clone)]
+struct End(Status, Vec<u8>);
+
+impl From<Ending> for End {
+    fn from(ending: Ending) -> End {
+        let status = if ending == Ending::WrongPassphrase { Status::UNAUTHENTICATED } else { Status::UNAVAILABLE };
+        End(status, ending.text().into())
+    }
+}
+
+struct Inner {
+    find: Find,
+    known: Mutex<Option<Source>>,
+    wrong: Mutex<(u32, Option<Instant>)>,
+    feed: Mutex<Option<broadcast::Sender<Piece>>>,
+    clients: Arc<AtomicUsize>,
+    actions: AtomicBool,
+}
+
+type Shared = Arc<Inner>;
+
+fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
+    value.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub struct Mirror {
+    pub port: u16,
+    inner: Shared,
+    runtime: Option<tokio::runtime::Runtime>,
+}
+
+impl Mirror {
+    /// Runs until it is dropped.
+    pub fn open(port: Option<u16>, actions: bool, find: Find) -> Result<Mirror, String> {
+        let failed = |e: std::io::Error| format!("The mirror cannot be opened: {e}");
+        let port = port.unwrap_or(PORT);
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).map_err(|e| format!("Port {port} cannot be used for the mirror: {e}\nTry another one with --mirror-port."))?;
+        let port = listener.local_addr().map_err(failed)?.port();
+        listener.set_nonblocking(true).map_err(failed)?;
+        let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().map_err(failed)?;
+        let listener = { let _inside = runtime.enter(); tokio::net::TcpListener::from_std(listener).map_err(failed)? };
+        let inner = Arc::new(Inner { find, known: Mutex::default(), wrong: Mutex::default(), feed: Mutex::default(), clients: Arc::default(), actions: actions.into() });
+        let router = Router::new().route(&format!("{SERVICE}{{method}}"), post(call)).layer(DefaultBodyLimit::max(MAX_ASKED)).with_state(inner.clone());
+        let listener = listener.tap_io(|socket| drop(socket.set_nodelay(true)));
+        runtime.spawn(async move { axum::serve(listener, router).await });
+        Ok(Mirror { port, inner, runtime: Some(runtime) })
+    }
+
+    /// How many programs listen now.
+    pub fn clients(&self) -> usize {
+        self.inner.clients.load(Ordering::SeqCst)
+    }
+
+    pub fn allow_actions(&self, on: bool) {
+        self.inner.actions.store(on, Ordering::SeqCst);
+    }
+}
+
+impl Drop for Mirror {
+    fn drop(&mut self) {
+        *lock(&self.inner.feed) = None;
+        if let Some(runtime) = self.runtime.take() { runtime.shutdown_background() }
+    }
+}
+
+/// An answer that is only an end, or one that begins with `body`.
+fn answer(end: Option<&End>, body: Body) -> Response {
+    let mut response = Response::new(body);
+    let headers = response.headers_mut();
+    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/grpc"));
+    if let Some(end) = end { end.write(headers) }
+    response
+}
+
+impl End {
+    fn new(status: Status, why: &str) -> End {
+        End(status, why.into())
+    }
+
+    fn write(&self, headers: &mut HeaderMap) {
+        headers.insert("grpc-status", HeaderValue::from(self.0 .0));
+        if let Some(why) = HeaderValue::from_bytes(&self.1).ok().filter(|_| !self.1.is_empty()) {
+            headers.insert("grpc-message", why);
+        }
+    }
+
+    fn trailers(&self) -> Frame<Bytes> {
+        let mut headers = HeaderMap::new();
+        self.write(&mut headers);
+        Frame::trailers(headers)
+    }
+}
+
+async fn call(State(mirror): State<Shared>, Path(method): Path<String>, version: Version, headers: HeaderMap, body: Bytes) -> Response {
+    let kind = headers.get(header::CONTENT_TYPE).map_or(&b""[..], HeaderValue::as_bytes);
+    if version != Version::HTTP_2 || !kind.starts_with(b"application/grpc") {
+        let mut response = Response::new("This is gRPC, as the game's telemetry.\n".into());
+        *response.status_mut() = StatusCode::UNSUPPORTED_MEDIA_TYPE;
+        return response;
+    }
+    let result = match mirror.source(&headers).await {
+        Err(end) => Err(end),
+        Ok(source) => match method.as_str() {
+            STREAM => mirror.stream(source).await,
+            ACT if !mirror.actions.load(Ordering::SeqCst) => Err(End::new(Status::PERMISSION_DENIED, "VerseSquawk passes on telemetry only. The player can allow actions for its mirror.")),
+            ACT | LIST => ask(source, method, body).await,
+            _ => Err(End::new(Status::UNIMPLEMENTED, "")),
+        },
+    };
+    result.unwrap_or_else(|end| answer(Some(&end), Body::empty()))
+}
+
+/// One question, one answer.
+async fn ask(source: Source, method: String, body: Bytes) -> Result<Response, End> {
+    let asked = match body.split_first_chunk::<5>() {
+        Some(([0, length @ ..], asked)) if u32::from_be_bytes(*length) as usize == asked.len() => asked.to_vec(),
+        Some(([1, ..], _)) => return Err(End::new(Status::UNIMPLEMENTED, "Compression is not supported.")),
+        _ => return Err(End::new(Status::INTERNAL, "")),
+    };
+    let done = tokio::task::spawn_blocking(move || -> Result<_, End> {
+        let mut stream = source.call(&method, &asked)?;
+        let said = stream.next(PATIENCE);
+        let end = match said { Ok(Some(_)) => stream.next(PATIENCE).err(), Ok(None) => Some(Status::DEADLINE_EXCEEDED), Err(status) => Some(status) };
+        let end = End(end.unwrap_or(Status::INTERNAL), std::mem::take(&mut stream.why));
+        Ok((said.ok().flatten(), end))
+    });
+    let (said, end) = done.await.map_err(|_| End::new(Status::INTERNAL, ""))??;
+    let Some(said) = said else { return Err(end) };
+    let pieces = [Frame::data(message(&said).into()), end.trailers()].map(Ok::<_, Infallible>);
+    Ok(answer(None, Body::new(http_body_util::StreamBody::new(futures_util::stream::iter(pieces)))))
+}
+
+/// One program that listens.
+struct Client(Arc<AtomicUsize>);
+
+impl Client {
+    fn new(count: &Arc<AtomicUsize>) -> Client {
+        count.fetch_add(1, Ordering::SeqCst);
+        Client(count.clone())
+    }
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+impl Inner {
+    /// The game, if the caller knows its passphrase.
+    async fn source(self: &Arc<Self>, headers: &HeaderMap) -> Result<Source, End> {
+        let given = headers.get(header::AUTHORIZATION).and_then(|v| v.as_bytes().strip_prefix(b"Bearer ")).map(<[u8]>::to_vec);
+        {
+            let mut wrong = lock(&self.wrong);
+            if wrong.1.is_none_or(|at| at.elapsed() >= Duration::from_secs(1)) { *wrong = (0, None) }
+            if wrong.0 >= WRONG { return Err(End::new(Status::RESOURCE_EXHAUSTED, "Too many wrong passphrases.")) }
+        }
+        let inner = self.clone();
+        let found = tokio::task::spawn_blocking(move || {
+            let fits = |source: &Source| given.as_ref().is_some_and(|given| given.ct_eq(source.passphrase.as_bytes()).into());
+            if let Some(source) = lock(&inner.known).clone().filter(fits) { return Ok(source) }
+            // The player may have made a new one.
+            let source = (inner.find)().ok_or(End::new(Status::UNAVAILABLE, "The game's telemetry passphrase is not known here."))?;
+            *lock(&inner.known) = Some(source.clone());
+            if fits(&source) { return Ok(source) }
+            let mut wrong = lock(&inner.wrong);
+            *wrong = (wrong.0 + 1, Some(Instant::now()));
+            Err(End::new(Status::UNAUTHENTICATED, "The passphrase is missing or wrong."))
+        });
+        found.await.map_err(|_| End::new(Status::INTERNAL, ""))?
+    }
+
+    async fn stream(self: &Arc<Self>, source: Source) -> Result<Response, End> {
+        if self.clients.load(Ordering::SeqCst) >= MAX_CLIENTS {
+            return Err(End::new(Status::RESOURCE_EXHAUSTED, "Too many programs listen."));
+        }
+        let client = Client::new(&self.clients);
+        let mut pieces = self.listen(source);
+        // An end that comes at once is told as the game does it: as the whole answer.
+        let first = match tokio::time::timeout(Duration::from_millis(500), pieces.recv()).await {
+            Ok(Ok(Piece::End(end))) => return Err(end),
+            Ok(Ok(frame)) => Some(frame),
+            _ => None,
+        };
+        let state = (client, pieces, first, false);
+        let body = futures_util::stream::unfold(state, |(client, mut pieces, mut first, over)| async move {
+            if over { return None }
+            let piece = loop {
+                if let Some(first) = first.take() { break first }
+                match pieces.recv().await {
+                    Ok(piece) => break piece,
+                    Err(RecvError::Lagged(_)) => {}
+                    Err(RecvError::Closed) => break Piece::End(End::new(Status::UNAVAILABLE, "The mirror was switched off.")),
+                }
+            };
+            let (frame, over) = match piece { Piece::Frame(bytes) => (Frame::data(bytes), false), Piece::End(end) => (end.trailers(), true) };
+            Some((Ok::<_, Infallible>(frame), (client, pieces, None, over)))
+        });
+        Ok(answer(None, Body::new(http_body_util::StreamBody::new(body))))
+    }
+
+    /// All programs hear the same stream. It begins with the first one and ends with the last.
+    fn listen(self: &Arc<Self>, source: Source) -> broadcast::Receiver<Piece> {
+        let mut feed = lock(&self.feed);
+        if let Some(feed) = &*feed { return feed.subscribe() }
+        let (tell, hear) = broadcast::channel(BEHIND);
+        *feed = Some(tell.clone());
+        let inner = Arc::downgrade(self);
+        std::thread::spawn(move || {
+            let end = follow(&source, &tell, || {
+                let Some(inner) = inner.upgrade() else { return true };
+                let mut feed = lock(&inner.feed);
+                let ours = feed.as_ref().is_some_and(|feed| feed.same_channel(&tell));
+                let alone = tell.receiver_count() == 0; // nobody can come in between, because of the lock
+                if ours && alone { *feed = None }
+                alone || !ours
+            });
+            if let (Some(end), Some(inner)) = (end, inner.upgrade()) {
+                let mut feed = lock(&inner.feed);
+                if feed.as_ref().is_some_and(|feed| feed.same_channel(&tell)) { *feed = None }
+                if end.0 == Status::UNAUTHENTICATED { *lock(&inner.known) = None }
+                let _ = tell.send(Piece::End(end));
+            }
+        });
+        hear
+    }
+}
+
+/// Passes on the game's frames. Returns how the game ended it, or None if nobody listens any more.
+fn follow(source: &Source, tell: &broadcast::Sender<Piece>, is_over: impl Fn() -> bool) -> Option<End> {
+    let mut stream = match source.call(STREAM, &[]) { Ok(stream) => stream, Err(ending) => return Some(ending.into()) };
+    let mut looked = Instant::now();
+    loop {
+        match stream.next(Duration::from_millis(500)) {
+            Ok(Some(frame)) => drop(tell.send(Piece::Frame(message(&frame).into()))),
+            Ok(None) => {}
+            Err(status) => return Some(End(status, std::mem::take(&mut stream.why))),
+        }
+        if looked.elapsed() >= Duration::from_millis(500) {
+            looked = Instant::now();
+            if is_over() { return None }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::http2::Stream;
+    use zeroize::Zeroizing;
+
+    const WAIT: Duration = Duration::from_secs(5);
+
+    /// A game that says "frame" until it is told to stop, and answers a question with the question.
+    fn game(passphrase: &'static str, calls: Arc<AtomicUsize>, over: Arc<AtomicBool>) -> (u16, tokio::runtime::Runtime) {
+        let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let listener = runtime.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = move |Path(method): Path<String>, headers: HeaderMap, body: Bytes| {
+            let (calls, over) = (calls.clone(), over.clone());
+            async move {
+                calls.fetch_add(1, Ordering::SeqCst);
+                if headers.get("authorization").unwrap() != &format!("Bearer {passphrase}") {
+                    return answer(Some(&End::new(Status::UNAUTHENTICATED, "")), Body::empty());
+                }
+                let rounds = if method == STREAM { usize::MAX } else { 1 };
+                let body = if method == STREAM { Bytes::from(message(b"\x0a\x02\x08\x07 and what no version knows")) } else { body };
+                let pieces = futures_util::stream::unfold((rounds, false), move |(left, ended)| {
+                    let (body, over) = (body.clone(), over.clone());
+                    async move {
+                        if ended { return None }
+                        if left == 0 || over.load(Ordering::SeqCst) { return Some((End::new(Status::UNAUTHENTICATED, "new%20one").trailers(), (0, true))) }
+                        if left > 1 { tokio::time::sleep(Duration::from_millis(20)).await }
+                        Some((Frame::data(body), (left - 1, false)))
+                    }
+                });
+                let pieces = futures_util::StreamExt::map(pieces, Ok::<_, Infallible>);
+                answer(None, Body::new(http_body_util::StreamBody::new(pieces)))
+            }
+        };
+        let router = Router::new().route(&format!("{SERVICE}{{method}}"), post(handle));
+        runtime.spawn(async move { axum::serve(listener, router).await });
+        (port, runtime)
+    }
+
+    #[test]
+    fn a_program_cannot_tell_it_from_the_game() {
+        let (calls, over): (Arc<AtomicUsize>, Arc<AtomicBool>) = Default::default();
+        let (port, _runtime) = game("made up", calls.clone(), over.clone());
+        let find = move || Some(Source { port, passphrase: Zeroizing::new("made up".into()), folder: None });
+        let mirror = Mirror::open(Some(0), false, Box::new(find)).unwrap();
+        let open = |passphrase| Stream::open(mirror.port, passphrase).unwrap();
+        for wrong in [None, Some("made u"), Some("made upp"), Some("")] {
+            assert_eq!(open(wrong).next(WAIT), Err(Status::UNAUTHENTICATED));
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 0, "the game is not bothered with it");
+        let (mut one, mut two) = (open(Some("made up")), open(Some("made up")));
+        for _ in 0..5 {
+            for stream in [&mut one, &mut two] {
+                assert_eq!(stream.next(WAIT).unwrap().unwrap(), b"\x0a\x02\x08\x07 and what no version knows");
+            }
+        }
+        assert_eq!((calls.load(Ordering::SeqCst), mirror.clients()), (1, 2), "one connection to the game for both");
+        // Questions: the list always, an action only if the player allowed it.
+        let ask = |method| {
+            let mut stream = Stream::call(mirror.port, Some("made up"), method, b"\x0a\x01x").unwrap();
+            (stream.next(WAIT), stream.next(WAIT))
+        };
+        let echo = (Ok(Some(b"\x0a\x01x".to_vec())), Err(Status::UNAUTHENTICATED));
+        assert_eq!(ask(LIST), echo);
+        assert_eq!(ask(ACT).0, Err(Status::PERMISSION_DENIED));
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        mirror.allow_actions(true);
+        assert_eq!(ask(ACT), echo);
+        assert_eq!(ask("Other").0, Err(Status::UNIMPLEMENTED));
+        // The player makes a new passphrase: the streams end as the game ends them.
+        over.store(true, Ordering::SeqCst);
+        let end = std::iter::repeat_with(|| one.next(WAIT)).find_map(Result::err);
+        assert_eq!((end, &one.why[..]), (Some(Status::UNAUTHENTICATED), &b"new%20one"[..]));
+        drop((one, two));
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(mirror.clients(), 0);
+        for _ in 0..WRONG { let _ = open(Some("no")).next(WAIT); }
+        assert_eq!(open(Some("made up")).next(WAIT), Err(Status::RESOURCE_EXHAUSTED), "guessing is slow");
+    }
+
+    #[test]
+    fn without_the_game_it_says_so() {
+        let free = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let mirror = Mirror::open(Some(0), false, Box::new(move || Some(Source { port: free, passphrase: Zeroizing::new("x".into()), folder: None }))).unwrap();
+        assert_eq!(Stream::open(mirror.port, Some("x")).unwrap().next(WAIT), Err(Status::UNAVAILABLE));
+        let nothing = Mirror::open(Some(0), false, Box::new(|| None)).unwrap();
+        assert_eq!(Stream::open(nothing.port, Some("x")).unwrap().next(WAIT), Err(Status::UNAVAILABLE));
+    }
+}

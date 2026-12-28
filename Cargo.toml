@@ -1,0 +1,71 @@
+[package]
+name = "versesquawk"
+version = "0.5.0"
+edition = "2021"
+rust-version = "1.94"
+description = "Shares ship, place and status with a squad, end-to-end encrypted. Unofficial prototype."
+publish = false
+default-run = "versesquawk"
+
+# Leave one out, and the program cannot do it at all:
+#   cargo build --release --no-default-features
+[features]
+default = ["friends", "remote-servers", "window"]
+friends = []        # the permanent id and the friends list
+remote-servers = [] # servers on other computers
+window = ["dep:tao", "dep:wry"] # the program with the window
+
+[dependencies]
+argon2 = "0.6.0"
+axum = { version = "0.8.9", default-features = false, features = ["http1", "http2", "json", "tokio"] }
+chacha20poly1305 = "0.11.0"
+data-encoding = "2.11.1"
+ed25519-dalek = { version = "3.0.0", features = ["zeroize"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+getrandom = "0.4.4"
+hkdf = "0.13.0"
+http-body = "1"
+http-body-util = "0.1"
+hmac = "0.13.0"
+httparse = "1"
+openmls = "0.10.0"
+openmls_rust_crypto = "0.7.0"
+openmls_traits = "0.7.0"
+rcgen = { version = "0.14.12", default-features = false, features = ["ring"] }
+rpassword = "8.0.0"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+spake2 = "0.4"
+subtle = "2.6.1"
+tao = { version = "0.38.0", default-features = false, features = ["rwh_06"], optional = true }
+tokio = { version = "1.55.1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "io-util", "signal"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+tokio-util = { version = "0.7", features = ["io"] }
+webpki-roots = "1"
+wry = { version = "0.58.2", default-features = false, features = ["os-webview"], optional = true }
+x25519-dalek = { version = "3.0.0", features = ["static_secrets", "zeroize"] }
+zeroize = "1.9.2"
+
+[dev-dependencies]
+tokio = { version = "1.55.1", features = ["test-util"] }
+
+[[bin]]
+name = "versesquawk-terminal"
+path = "src/main.rs"
+
+[[bin]]
+name = "versesquawk"
+path = "src/bin/versesquawk.rs"
+required-features = ["window"]
+
+[profile.release]
+strip = "symbols"
+overflow-checks = true
+
+# Without this, a key that is slow on purpose takes six seconds in a debug build.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3

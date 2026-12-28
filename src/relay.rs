@@ -1,0 +1,933 @@
+//! The server. It connects the members of a squad, or friends, and passes on their sealed messages.
+//! It has no key to them, stores nothing, and writes no log.
+//!
+//! On IFF and on All stations it keeps the last message of everybody who transmits, sealed as it is,
+//! and gives it to who comes later. So nobody has to say again how they are.
+//!
+//! For a squad it also puts the changes of the key in order, and keeps the place of a member whose
+//! connection is lost for some minutes. All of that is only in memory, and it can read none of it.
+//!
+//! Clients come over HTTP or HTTPS, see `web`. Inside, after the server's own TLS, both sides send
+//! frames: a length of four bytes, then a kind of one byte, then the rest. A client that is connected
+//! is in no group until it joins one, and nobody learns of it before.
+use crate::codes::{letters, Key};
+use crate::crypto::{may_join, random, Group, MARKS, SEALED_MARKS, SEALED_STATE};
+use crate::squad::room_of;
+use crate::web;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::{HashMap, VecDeque};
+use std::net::{IpAddr, Ipv6Addr};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::net::TcpListener;
+use tokio::sync::{mpsc, Semaphore};
+use tokio::time::{timeout, Instant};
+use tokio_rustls::rustls::{self, pki_types::PrivatePkcs8KeyDer};
+use tokio_rustls::TlsAcceptor;
+
+pub const PORT: u16 = 8470;
+pub const ALPN: &[u8] = b"transponder/4";
+/// The longest message of a squad, sealed.
+pub const MAX_MESSAGE: usize = MARKS + 300;
+/// The longest change of a squad's key, with the way in for a newcomer.
+pub const MAX_CHANGE: usize = 48 * 1024;
+pub const MAX_FRAME: usize = 1 + 80 + MAX_CHANGE;
+/// How long a member who has lost the connection keeps the place.
+pub const SEAT: Duration = Duration::from_secs(300);
+
+/// The kinds of frames.
+pub mod kind {
+    pub const CHALLENGE: u8 = 1; // server: 32 random bytes to sign
+    pub const JOIN: u8 = 2; // client: the IFF net, temporary id, signature
+    pub const MESSAGE: u8 = 3; // client: sealed; server: temporary id of the sender, sealed
+    pub const HERE: u8 = 4; // server: somebody is connected
+    pub const GONE: u8 = 5; // server: somebody has left, or was away for too long
+    pub const FULL: u8 = 6; // server: no room for you
+    pub const JOINED: u8 = 7; // server: you are in, and what follows is about this group
+    pub const LEAVE: u8 = 8; // client: out of the group, but still connected
+    pub const WAIT: u8 = 9; // client: still here
+    // For squads. The first three begin like JOIN.
+    pub const FOUND: u8 = 10; // client: a new squad; server: its name
+    pub const KNOCK: u8 = 11; // client: the name, and the first message of `knock`; then only the next one
+                              // server, to a member: temporary id of the newcomer, the message
+    pub const RESUME: u8 = 12; // client: back in the squad, and the number of the last change
+    pub const ANSWER: u8 = 13; // client: the newcomer, a message; server: the member, the message
+    pub const CHANGE: u8 = 14; // client: number, newcomer or zeros, length, change, way in; server: who, number, change
+    pub const STALE: u8 = 15; // server: the change with this number does not count
+    pub const WELCOME: u8 = 16; // server, to a newcomer: the member, the way in
+    pub const AWAY: u8 = 17; // server: somebody has lost the connection
+    pub const NOBODY: u8 = 18; // server: there is no such squad, or nobody of it is connected
+    pub const TUNE: u8 = 19; // client: All stations of one shard, begins like JOIN
+}
+
+const MAX_SQUADS: usize = 256;
+const MAX_SHARDS: usize = 64;
+/// In a squad, with those at its door. And in a room for everybody.
+const MAX_MEMBERS: usize = 32;
+const MAX_OPEN: usize = 100;
+const MAX_CONNECTIONS: usize = 1024;
+/// What one address may have: connections, places in one open room, and squads that it started.
+/// The last two do not count for the server's own computer.
+const MAX_PER_ADDRESS: usize = 40;
+const MAX_PLACES: usize = 4;
+const MAX_FOUNDED: usize = 4;
+const MAX_KNOCKING: usize = 4; // at a squad at the same time
+const MAX_KEPT: usize = 256 * 1024; // bytes of changes, for members who are away
+/// What waits for one connection that does not keep up, and for all together.
+const MAX_WAITING: usize = 512 * 1024;
+const MAX_WAITING_ALL: usize = 256 << 20;
+const QUEUE: usize = 1024;
+const HURRY: Duration = Duration::from_secs(10); // to connect, and to take a message
+const SILENCE: Duration = Duration::from_secs(20);
+/// How long somebody may stand at the door, and how long a squad stays that never had a second member.
+const AT_DOOR: Duration = Duration::from_secs(30);
+/// How many a second, and how many at once: the messages of a connection.
+const MESSAGES: (f64, f64) = (4.0, 10.0);
+/// Bytes that an address makes the server send: the length, for everybody who gets it.
+const UPLOAD: (f64, f64) = (256.0 * 1024.0, 4.0 * 1024.0 * 1024.0);
+/// Knocks at a squad: from one address, and from all.
+const KNOCKS: (f64, f64) = (1.0 / 3.0, 3.0);
+const KNOCKS_ALL: (f64, f64) = (1.0, 5.0);
+
+/// How much somebody may still do. It fills up again with time.
+#[derive(Clone, Copy)]
+struct Bucket {
+    left: f64,
+    at: Instant,
+    rate: f64,
+    most: f64,
+}
+
+impl Bucket {
+    fn new((rate, most): (f64, f64)) -> Bucket {
+        Bucket { left: most, at: Instant::now(), rate, most }
+    }
+
+    fn fill(&mut self) -> f64 {
+        self.left = (self.left + self.at.elapsed().as_secs_f64() * self.rate).min(self.most);
+        self.at = Instant::now();
+        self.left
+    }
+
+    /// False if there is not enough. Then nothing is taken.
+    fn take(&mut self, amount: f64) -> bool {
+        let enough = self.fill() >= amount;
+        if enough { self.left -= amount }
+        enough
+    }
+
+    /// For what has to be done anyway. It can go below nothing.
+    fn charge(&mut self, amount: f64) {
+        self.fill();
+        self.left = (self.left - amount).max(-self.most);
+    }
+
+    fn is_full(&mut self) -> bool {
+        self.fill() >= self.most
+    }
+}
+
+pub async fn read_frame(from: &mut (impl AsyncRead + Unpin)) -> std::io::Result<(u8, Vec<u8>)> {
+    let length = from.read_u32().await? as usize;
+    if length == 0 || length > MAX_FRAME {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    let mut frame = vec![0; length];
+    from.read_exact(&mut frame).await?;
+    let kind = frame.remove(0);
+    Ok((kind, frame))
+}
+
+pub fn frame(kind: u8, parts: &[&[u8]]) -> Vec<u8> {
+    let length = 1 + parts.iter().map(|part| part.len()).sum::<usize>();
+    let mut out = (length as u32).to_be_bytes().to_vec();
+    out.push(kind);
+    parts.iter().for_each(|part| out.extend_from_slice(part));
+    out
+}
+
+/// The server's own certificate. It is made once, because the clients remember it.
+#[derive(Serialize, Deserialize)]
+pub struct Certificate {
+    certificate: Vec<u8>,
+    key: Vec<u8>,
+}
+
+impl Drop for Certificate {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.key);
+    }
+}
+
+pub fn fingerprint(certificate: &[u8]) -> Key {
+    Sha256::digest(certificate).into()
+}
+
+/// The library warns that this one has no protection against future quantum computers. TLS only hides
+/// the temporary ids and the timing here. The messages are sealed with a key that never passes it.
+#[allow(deprecated)]
+pub fn provider() -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(rustls::crypto::ring::default_provider())
+}
+
+impl Certificate {
+    pub fn new() -> Result<Certificate, String> {
+        let make = || {
+            let key = rcgen::KeyPair::generate()?;
+            let mut about = rcgen::CertificateParams::new(vec![crate::link::SERVER_NAME.to_string()])?;
+            about.distinguished_name = rcgen::DistinguishedName::new();
+            Ok(Certificate { certificate: about.self_signed(&key)?.der().to_vec(), key: key.serialize_der() })
+        };
+        make().map_err(|e: rcgen::Error| format!("The certificate could not be made: {e}"))
+    }
+
+    pub fn fingerprint(&self) -> Key {
+        fingerprint(&self.certificate)
+    }
+
+    fn acceptor(&self, protocol: &[u8]) -> Result<TlsAcceptor, String> {
+        let config = rustls::ServerConfig::builder_with_provider(provider())
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .and_then(|config| config.with_no_client_auth().with_single_cert(vec![self.certificate.clone().into()], PrivatePkcs8KeyDer::from(self.key.clone()).into()));
+        let mut config = config.map_err(|e| format!("The certificate cannot be used: {e}"))?;
+        config.alpn_protocols = vec![protocol.to_vec()];
+        Ok(TlsAcceptor::from(Arc::new(config)))
+    }
+}
+
+/// The way to one connection, with what waits there.
+#[derive(Clone)]
+struct Line {
+    connection: u64,
+    queue: mpsc::Sender<Arc<[u8]>>,
+    waiting: Arc<AtomicUsize>,
+    all: Arc<AtomicUsize>,
+}
+
+impl Line {
+    fn new(all: &Arc<AtomicUsize>) -> (Line, mpsc::Receiver<Arc<[u8]>>) {
+        let (queue, frames) = mpsc::channel(QUEUE);
+        (Line { connection: 0, queue, waiting: Arc::default(), all: all.clone() }, frames)
+    }
+
+    /// False if too much waits there already.
+    fn put(&self, frame: impl Into<Arc<[u8]>>) -> bool {
+        let frame = frame.into();
+        let length = frame.len();
+        // Only one at a time puts something in, because of the lock around the rooms.
+        let fits = self.waiting.load(Ordering::SeqCst) + length <= MAX_WAITING && self.all.load(Ordering::SeqCst) + length <= MAX_WAITING_ALL;
+        self.waiting.fetch_add(length, Ordering::SeqCst);
+        self.all.fetch_add(length, Ordering::SeqCst);
+        let put = fits && self.queue.try_send(frame).is_ok();
+        if !put { self.backlog().written(length) }
+        put
+    }
+
+    fn backlog(&self) -> Backlog {
+        Backlog { waiting: self.waiting.clone(), all: self.all.clone() }
+    }
+}
+
+/// Counts what is written. What is never written stops counting with the connection.
+struct Backlog {
+    waiting: Arc<AtomicUsize>,
+    all: Arc<AtomicUsize>,
+}
+
+impl Backlog {
+    fn written(&self, length: usize) {
+        self.waiting.fetch_sub(length, Ordering::SeqCst);
+        self.all.fetch_sub(length, Ordering::SeqCst);
+    }
+
+    fn give_up(&self) {
+        self.all.fetch_sub(self.waiting.swap(0, Ordering::SeqCst), Ordering::SeqCst);
+    }
+}
+
+struct Member {
+    id: Key,
+    address: IpAddr,
+    /// None while they are away.
+    line: Option<Line>,
+    since: Instant,
+    /// The last marks and the last state, in a room for everybody.
+    last: [Option<Arc<[u8]>>; 2],
+}
+
+impl Member {
+    fn new(id: Key, address: IpAddr, line: Line) -> Member {
+        Member { id, address, line: Some(line), since: Instant::now(), last: [None, None] }
+    }
+}
+
+/// Somebody at the door of a squad.
+struct Guest {
+    id: Key,
+    address: IpAddr,
+    line: Line,
+    /// The member who answers.
+    host: Key,
+    since: Instant,
+    /// How many answers there were. More than two make no sense.
+    answers: u8,
+}
+
+#[derive(Default)]
+struct Room {
+    members: Vec<Member>,
+    squad: Option<Squad>,
+}
+
+/// What a room has if it is a squad's.
+struct Squad {
+    epoch: u64,
+    /// The last changes, for members who come back.
+    changes: VecDeque<(u64, Arc<[u8]>, Instant)>,
+    guests: Vec<Guest>,
+    turn: usize,
+    founder: IpAddr,
+    /// Whether there was ever a second member.
+    grown: bool,
+    knocks: Bucket,
+    knockers: HashMap<IpAddr, Bucket>,
+}
+
+/// Somebody's address, and what comes from there.
+struct Visitor {
+    connections: usize,
+    upload: Bucket,
+}
+
+struct Rooms {
+    rooms: HashMap<Key, Room>,
+    /// The one room of the IFF net.
+    iff: Key,
+    addresses: HashMap<IpAddr, Visitor>,
+    connections: u64,
+    waiting: Arc<AtomicUsize>,
+}
+
+/// What is to become of a frame.
+#[derive(Debug, PartialEq, Eq)]
+enum Passed {
+    Yes,
+    /// This connection may not send it.
+    No,
+}
+
+impl From<bool> for Passed {
+    fn from(yes: bool) -> Passed {
+        if yes { Passed::Yes } else { Passed::No }
+    }
+}
+
+impl Room {
+    fn member(&mut self, id: &Key) -> Option<&mut Member> {
+        self.members.iter_mut().find(|member| member.id == *id)
+    }
+
+    fn is_member(&self, connection: u64) -> bool {
+        self.members.iter().any(|m| m.line.as_ref().is_some_and(|line| line.connection == connection))
+    }
+
+    /// Who does not keep up loses the connection, and can come back.
+    fn tell(&mut self, except: Option<&Key>, frame: Vec<u8>) {
+        let frame: Arc<[u8]> = frame.into();
+        let mut away = Vec::new();
+        for member in self.members.iter_mut().filter(|member| Some(&member.id) != except) {
+            if member.line.as_ref().is_some_and(|line| !line.put(frame.clone())) {
+                (member.line, member.since) = (None, Instant::now());
+                away.push(member.id);
+            }
+        }
+        if self.squad.is_none() {
+            self.members.retain(|member| member.line.is_some());
+        }
+        for id in away {
+            self.tell(None, self::frame(kind::AWAY, &[&id]));
+        }
+    }
+
+    /// Tells a member who else is there, and in a room for everybody what they said last.
+    fn introduce(&self, to: &Key, line: &Line) -> bool {
+        self.members.iter().filter(|member| member.id != *to).all(|member| {
+            line.put(frame(if member.line.is_some() { kind::HERE } else { kind::AWAY }, &[&member.id])) && member.last.iter().flatten().all(|last| line.put(last.clone()))
+        })
+    }
+}
+
+fn is_near(address: &IpAddr) -> bool {
+    address.to_canonical().is_loopback()
+}
+
+impl Rooms {
+    fn new(iff: Key) -> Rooms {
+        Rooms { rooms: HashMap::new(), iff, addresses: HashMap::new(), connections: 0, waiting: Arc::default() }
+    }
+
+    fn number(&mut self, line: &mut Line) -> u64 {
+        self.connections += 1;
+        line.connection = self.connections;
+        self.connections
+    }
+
+    fn visitor(&mut self, address: IpAddr) -> &mut Visitor {
+        self.addresses.entry(address).or_insert_with(|| Visitor { connections: 0, upload: Bucket::new(UPLOAD) })
+    }
+
+    /// Enters somebody who transmits into the room of the IFF net, or of a shard, and introduces
+    /// everybody. A connection with the same id is an old one of the same player, since only that
+    /// player can sign for it.
+    fn join(&mut self, kind: u8, key: Key, id: Key, address: IpAddr, mut line: Line) -> Result<u64, u8> {
+        let connection = self.number(&mut line);
+        let shards = self.rooms.iter().filter(|(room, r)| r.squad.is_none() && **room != self.iff).count();
+        let is_iff = key == self.iff;
+        if is_iff != (kind == kind::JOIN) || key[5..] == [0; 27] || !is_iff && !self.rooms.contains_key(&key) && shards >= MAX_SHARDS {
+            return Err(kind::FULL);
+        }
+        let room = self.rooms.entry(key).or_default();
+        room.members.retain(|member| member.id != id);
+        let from_there = room.members.iter().filter(|member| member.address == address).count();
+        let news: usize = room.members.iter().map(|m| 40 + m.last.iter().flatten().map(|last| last.len()).sum::<usize>()).sum();
+        if room.members.len() >= MAX_OPEN || !is_near(&address) && from_there >= MAX_PLACES || !self.visitor(address).upload.take(news as f64) {
+            return Err(kind::FULL);
+        }
+        let Some(room) = self.rooms.get_mut(&key) else { return Err(kind::FULL) };
+        if !line.put(frame(kind::JOINED, &[])) || !room.introduce(&id, &line) {
+            return Err(kind::FULL);
+        }
+        room.members.push(Member::new(id, address, line));
+        room.tell(Some(&id), frame(kind::HERE, &[&id]));
+        Ok(connection)
+    }
+
+    /// A new squad with one member.
+    fn found(&mut self, id: Key, address: IpAddr, mut line: Line) -> Result<(Key, u64), u8> {
+        let connection = self.number(&mut line);
+        let squads = || self.rooms.values().filter_map(|room| room.squad.as_ref());
+        if squads().count() >= MAX_SQUADS || !is_near(&address) && squads().filter(|squad| squad.founder == address).count() >= MAX_FOUNDED {
+            return Err(kind::FULL);
+        }
+        let name = std::iter::repeat_with(letters::<5>).find(|name| !self.rooms.contains_key(&room_of(name)));
+        let name = name.ok_or(kind::FULL)?;
+        line.put(frame(kind::FOUND, &[&name]));
+        let squad = Squad { epoch: 0, changes: VecDeque::new(), guests: Vec::new(), turn: 0, founder: address, grown: false, knocks: Bucket::new(KNOCKS_ALL), knockers: HashMap::new() };
+        self.rooms.insert(room_of(&name), Room { members: vec![Member::new(id, address, line)], squad: Some(squad) });
+        Ok((room_of(&name), connection))
+    }
+
+    /// Somebody wants to come in. The members take turns in answering.
+    fn knock(&mut self, room: &Key, id: Key, address: IpAddr, first: &[u8], mut line: Line) -> Result<u64, u8> {
+        let connection = self.number(&mut line);
+        let room = self.rooms.get_mut(room).ok_or(kind::NOBODY)?;
+        let squad = room.squad.as_mut().ok_or(kind::NOBODY)?;
+        if room.members.len() + squad.guests.len() >= MAX_MEMBERS || squad.guests.len() >= MAX_KNOCKING || room.members.iter().any(|m| m.id == id) || squad.guests.iter().any(|g| g.id == id || !is_near(&address) && g.address == address) {
+            return Err(kind::FULL);
+        }
+        // Each knock makes a member work, and may be a guess.
+        if !squad.knockers.entry(address).or_insert_with(|| Bucket::new(KNOCKS)).take(1.0) || !squad.knocks.take(1.0) {
+            return Err(kind::FULL);
+        }
+        let here: Vec<(&Key, &Line)> = room.members.iter().filter_map(|m| Some((&m.id, m.line.as_ref()?))).collect();
+        squad.turn = squad.turn.wrapping_add(1);
+        let (host, to) = here.get(squad.turn % here.len().max(1)).ok_or(kind::NOBODY)?;
+        if !to.put(frame(kind::KNOCK, &[&id, first])) {
+            return Err(kind::NOBODY);
+        }
+        squad.guests.push(Guest { id, address, line, host: **host, since: Instant::now(), answers: 0 });
+        Ok(connection)
+    }
+
+    /// Somebody is back in the squad, within the time. Gives them the changes since `epoch`.
+    fn resume(&mut self, room: &Key, id: Key, epoch: u64, mut line: Line) -> Result<u64, u8> {
+        let connection = self.number(&mut line);
+        let room = self.rooms.get_mut(room).ok_or(kind::NOBODY)?;
+        let squad = room.squad.as_ref().ok_or(kind::NOBODY)?;
+        let kept = squad.changes.front().map_or(squad.epoch, |(first, ..)| *first);
+        if !(kept..=squad.epoch).contains(&epoch) || !room.members.iter().any(|m| m.id == id) {
+            return Err(kind::NOBODY);
+        }
+        // Without one of the changes, all that follow are worth nothing.
+        let all = squad.changes.iter().filter(|(number, ..)| *number >= epoch).all(|(_, change, _)| line.put(change.clone()));
+        if !all || !line.put(frame(kind::JOINED, &[])) || !room.introduce(&id, &line) {
+            return Err(kind::NOBODY);
+        }
+        if let Some(member) = room.member(&id) {
+            (member.line, member.since) = (Some(line), Instant::now());
+        }
+        room.tell(Some(&id), frame(kind::HERE, &[&id]));
+        Ok(connection)
+    }
+
+    /// Whether this is an answer to somebody at the door. It does not count as a message of the
+    /// member, who has not asked for it.
+    fn is_answer(&self, room: &Key, id: &Key, kind: u8, body: &[u8]) -> bool {
+        let guests = self.rooms.get(room).and_then(|room| room.squad.as_ref()).map(|squad| &squad.guests);
+        kind == kind::ANSWER && guests.into_iter().flatten().any(|g| g.host == *id && body.starts_with(&g.id) && g.answers < 2)
+    }
+
+    /// Passes a frame on.
+    fn pass(&mut self, room: &Key, connection: u64, id: &Key, address: IpAddr, kind: u8, body: &[u8]) -> Passed {
+        let Some(room) = self.rooms.get_mut(room) else { return Passed::No };
+        let member = room.is_member(connection);
+        let squad = room.squad.is_some();
+        let cost = (body.len() * room.members.len()) as f64;
+        let upload = &mut self.addresses.entry(address).or_insert_with(|| Visitor { connections: 0, upload: Bucket::new(UPLOAD) }).upload;
+        match kind {
+            kind::WAIT => body.is_empty().into(),
+            kind::MESSAGE if member && if squad { body.len() <= MAX_MESSAGE } else { [SEALED_STATE, SEALED_MARKS].contains(&body.len()) } => {
+                // What is too much is left out. The next message says the same and more.
+                if upload.take(cost) {
+                    let message = frame(kind::MESSAGE, &[id, body]);
+                    if let Some(member) = room.member(id).filter(|_| !squad) {
+                        member.last[usize::from(body.len() == SEALED_STATE)] = Some(message.clone().into());
+                    }
+                    room.tell(Some(id), message);
+                }
+                Passed::Yes
+            }
+            kind::KNOCK if !member && squad && body.len() <= MAX_MESSAGE => {
+                let host = room.squad.iter().flat_map(|s| &s.guests).find(|g| g.line.connection == connection).map(|g| g.host);
+                let line = host.and_then(|host| room.member(&host)).and_then(|host| host.line.clone());
+                if let Some(line) = line { line.put(frame(kind::KNOCK, &[id, body])); }
+                host.is_some().into()
+            }
+            kind::ANSWER if member && squad => {
+                let Some((to, answer)) = body.split_first_chunk::<32>().filter(|(_, answer)| answer.len() <= MAX_MESSAGE) else { return Passed::No };
+                let guest = room.squad.iter_mut().flat_map(|s| &mut s.guests).find(|g| g.id == *to && g.host == *id);
+                if let Some(guest) = guest {
+                    guest.answers = guest.answers.saturating_add(1);
+                    guest.line.put(frame(kind::ANSWER, &[id, answer]));
+                }
+                Passed::Yes
+            }
+            // It cannot be left out, or the squad would be over. So it only counts.
+            kind::CHANGE if member && squad => {
+                upload.charge(cost);
+                room.change(id, body).is_some().into()
+            }
+            _ => Passed::No,
+        }
+    }
+
+    /// The connection has ended. Who left on purpose loses the place at once.
+    fn leave(&mut self, key: &Key, id: &Key, connection: u64, on_purpose: bool) {
+        let Some(room) = self.rooms.get_mut(key) else { return };
+        if let Some(squad) = &mut room.squad {
+            if let Some(at) = squad.guests.iter().position(|g| g.line.connection == connection) {
+                let guest = squad.guests.remove(at);
+                return room.guest_gone(&guest);
+            }
+        }
+        if !room.is_member(connection) { return } // a newer connection has taken over, or nobody is there any more
+        if room.squad.is_none() || on_purpose {
+            room.members.retain(|member| member.id != *id);
+        } else if let Some(member) = room.member(id) {
+            (member.line, member.since) = (None, Instant::now());
+        }
+        if room.members.is_empty() {
+            self.rooms.remove(key);
+        } else {
+            room.tell(Some(id), frame(if on_purpose { kind::GONE } else { kind::AWAY }, &[id]));
+        }
+    }
+
+    /// Gives up the places of those who were away for too long, and squads that nobody needs. Sends
+    /// away who only stands at a door.
+    fn sweep(&mut self, seat: Duration) {
+        for room in self.rooms.values_mut() {
+            let late = |member: &Member| member.line.is_none() && member.since.elapsed() >= seat;
+            let gone: Vec<Key> = room.members.iter().filter(|m| late(m)).map(|m| m.id).collect();
+            room.members.retain(|member| !late(member));
+            gone.iter().for_each(|id| room.tell(None, frame(kind::GONE, &[id])));
+            if let Some(squad) = &mut room.squad {
+                squad.trim(seat);
+                squad.knockers.retain(|_, knocks| !knocks.is_full());
+                let (stay, late): (Vec<Guest>, _) = std::mem::take(&mut squad.guests).into_iter().partition(|guest| guest.since.elapsed() < AT_DOOR);
+                squad.guests = stay;
+                late.iter().for_each(|guest| room.guest_gone(guest)); // and with the guest goes the connection
+            }
+        }
+        self.rooms.retain(|_, room| {
+            let left = room.squad.as_ref().is_some_and(|s| !s.grown) && room.members.iter().all(|m| m.line.is_none() && m.since.elapsed() >= AT_DOOR);
+            !room.members.is_empty() && !left
+        });
+        self.addresses.retain(|_, visitor| visitor.connections > 0 || !visitor.upload.is_full());
+    }
+}
+
+impl Squad {
+    fn trim(&mut self, seat: Duration) {
+        while self.changes.front().is_some_and(|(_, _, at)| at.elapsed() > seat + HURRY) || self.changes.iter().map(|(_, change, _)| change.len()).sum::<usize>() > MAX_KEPT {
+            self.changes.pop_front();
+        }
+    }
+}
+
+impl Room {
+    fn guest_gone(&mut self, guest: &Guest) {
+        if let Some(line) = self.member(&guest.host).and_then(|host| host.line.clone()) {
+            line.put(frame(kind::GONE, &[&guest.id]));
+        }
+    }
+
+    /// A change of the key counts if it is the next one, and if the newcomer is still at the door.
+    fn change(&mut self, id: &Key, body: &[u8]) -> Option<()> {
+        let (number, rest) = body.split_first_chunk::<8>()?;
+        let (to, rest) = rest.split_first_chunk::<32>()?;
+        let (length, rest) = rest.split_first_chunk::<4>()?;
+        let (change, way_in) = rest.split_at_checked(u32::from_be_bytes(*length) as usize)?;
+        let squad = self.squad.as_mut()?;
+        let guest = squad.guests.iter().position(|g| g.id == *to && g.host == *id);
+        if u64::from_be_bytes(*number) != squad.epoch || (*to != [0; 32] && guest.is_none()) {
+            self.member(id)?.line.clone()?.put(frame(kind::STALE, &[number]));
+            return Some(());
+        }
+        squad.epoch += 1;
+        let told = frame(kind::CHANGE, &[id, number, change]);
+        squad.changes.push_back((squad.epoch - 1, told.clone().into(), Instant::now()));
+        squad.trim(SEAT);
+        let guest = guest.map(|at| squad.guests.remove(at));
+        squad.grown |= guest.is_some();
+        self.tell(None, told);
+        if let Some(Guest { id: new, address, line, .. }) = guest {
+            line.put(frame(kind::WELCOME, &[id, way_in]));
+            self.introduce(&new, &line);
+            self.members.push(Member::new(new, address, line));
+            self.tell(Some(&new), frame(kind::HERE, &[&new]));
+        } else {
+            // Who was taken out hears of it, and then has no business here any more.
+            for out in way_in.as_chunks::<32>().0.iter().filter(|out| *out != id) {
+                if let Some(at) = self.members.iter().position(|member| member.id == *out) {
+                    self.members.remove(at);
+                    self.tell(None, frame(kind::GONE, &[out]));
+                }
+            }
+        }
+        Some(())
+    }
+}
+
+/// One household counts as one address, also with IPv6.
+fn household(address: IpAddr) -> IpAddr {
+    match address.to_canonical() {
+        IpAddr::V6(v6) => IpAddr::V6(Ipv6Addr::from(u128::from(v6) & !u128::from(u64::MAX))),
+        v4 => v4,
+    }
+}
+
+type Shared = Arc<Mutex<Rooms>>;
+
+fn lock(rooms: &Shared) -> MutexGuard<'_, Rooms> {
+    rooms.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// One of the places that an address has. It is free again when this goes.
+struct Seat {
+    rooms: Shared,
+    address: IpAddr,
+}
+
+impl Seat {
+    fn take(rooms: &Shared, address: IpAddr) -> Option<Seat> {
+        let address = household(address);
+        let mut all = lock(rooms);
+        let visitor = all.visitor(address);
+        if visitor.connections >= MAX_PER_ADDRESS {
+            return None;
+        }
+        visitor.connections += 1;
+        Some(Seat { rooms: rooms.clone(), address })
+    }
+}
+
+impl Drop for Seat {
+    fn drop(&mut self) {
+        // `sweep` forgets the address when it has used up nothing any more.
+        lock(&self.rooms).visitor(self.address).connections -= 1;
+    }
+}
+
+/// Serves until something breaks. With `cloudflare`, only connections from its addresses or from this
+/// computer are accepted, where its tunnel runs, and the address that it names counts for the limits.
+/// Anybody else could name a new address for every connection. A member who
+/// has lost the connection keeps the place in the squad for the time of `seat`.
+pub async fn serve(listener: TcpListener, certificate: &Certificate, cloudflare: bool, seat: Duration) -> Result<(), String> {
+    let (outside, inside) = (certificate.acceptor(b"http/1.1")?, certificate.acceptor(ALPN)?);
+    let fingerprint = certificate.fingerprint();
+    let rooms: Shared = Arc::new(Mutex::new(Rooms::new(*Group::iff(&fingerprint).room())));
+    let places = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+    let swept = Arc::downgrade(&rooms);
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval((seat / 10).clamp(Duration::from_millis(100), Duration::from_secs(5)));
+        loop {
+            tick.tick().await;
+            let Some(rooms) = swept.upgrade() else { return };
+            lock(&rooms).sweep(seat);
+        }
+    });
+    loop {
+        let Ok((socket, address)) = listener.accept().await else {
+            tokio::time::sleep(Duration::from_millis(100)).await; // such as too many open sockets
+            continue;
+        };
+        if cloudflare && !web::is_cloudflare(address.ip()) { continue }
+        let Ok(place) = places.clone().try_acquire_owned() else { continue };
+        let mut seat = None;
+        if !cloudflare {
+            seat = Seat::take(&rooms, address.ip());
+            if seat.is_none() { continue }
+        }
+        let (outside, inside, rooms) = (outside.clone(), inside.clone(), rooms.clone());
+        tokio::spawn(async move {
+            let _ = socket.set_nodelay(true);
+            let connected = timeout(HURRY, async {
+                let (stream, visitor) = web::accept(socket, &outside, cloudflare).await?;
+                let seat = match visitor {
+                    Some(visitor) => Seat::take(&rooms, visitor),
+                    None => seat,
+                };
+                let seat = seat.ok_or(std::io::ErrorKind::ConnectionRefused)?;
+                match inside.accept(stream).into_fallible().await {
+                    Ok(tls) => Ok::<_, std::io::Error>((tls, seat)),
+                    Err((why, mut stream)) => {
+                        // Why it was refused has to arrive: a client of another version tells its player.
+                        let _ = stream.flush().await;
+                        let _ = stream.shutdown().await;
+                        Err(why)
+                    }
+                }
+            });
+            if let Ok(Ok((tls, seat))) = connected.await {
+                let _ = client(tls, &rooms, &fingerprint, seat.address).await;
+            }
+            drop(place);
+        });
+    }
+}
+
+/// One connection. The client enters a room, leaves it, and may enter again.
+async fn client(tls: impl AsyncRead + AsyncWrite, rooms: &Shared, fingerprint: &Key, address: IpAddr) -> std::io::Result<()> {
+    let refused = || std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+    let (mut from, mut to) = tokio::io::split(Box::pin(tls));
+    let mut budget = Bucket::new(MESSAGES);
+    let everything = lock(rooms).waiting.clone();
+    let challenge: Key = random();
+    timeout(HURRY, async {
+        to.write_all(&frame(kind::CHALLENGE, &[&challenge])).await?;
+        to.flush().await
+    })
+    .await??;
+    loop {
+        let (kind, enter) = timeout(SILENCE, read_frame(&mut from)).await??;
+        if !budget.take(1.0) {
+            return Err(refused());
+        }
+        if kind == kind::WAIT && enter.is_empty() {
+            continue;
+        }
+        let (room, rest) = enter.split_first_chunk::<32>().ok_or_else(refused)?;
+        let (id, rest) = rest.split_first_chunk::<32>().ok_or_else(refused)?;
+        let (signature, more) = rest.split_first_chunk::<64>().ok_or_else(refused)?;
+        if !may_join(id, fingerprint, &challenge, room, signature) {
+            return Err(refused());
+        }
+        let (line, mut waiting) = Line::new(&everything);
+        let backlog = line.backlog();
+        let entered = {
+            let mut rooms = lock(rooms);
+            match kind {
+                kind::JOIN | kind::TUNE if more.is_empty() => rooms.join(kind, *room, *id, address, line).map(|connection| (*room, connection)),
+                kind::FOUND if more.is_empty() => rooms.found(*id, address, line),
+                kind::KNOCK if more.len() <= 64 => rooms.knock(room, *id, address, more, line).map(|connection| (*room, connection)),
+                kind::RESUME => {
+                    let epoch = more.try_into().map(u64::from_be_bytes).map_err(|_| refused())?;
+                    rooms.resume(room, *id, epoch, line).map(|connection| (*room, connection))
+                }
+                _ => return Err(refused()),
+            }
+        };
+        let (room, connection) = match entered {
+            Ok(entered) => entered,
+            Err(why) => {
+                backlog.give_up();
+                to.write_all(&frame(why, &[])).await?;
+                return to.shutdown().await;
+            }
+        };
+        let mut write = std::pin::pin!(async {
+            // Ends when the member is taken out of the room, and everything before that is written.
+            while let Some(frame) = waiting.recv().await {
+                timeout(HURRY, async { to.write_all(&frame).await?; to.flush().await }).await??;
+                backlog.written(frame.len());
+            }
+            Ok::<_, std::io::Error>(())
+        });
+        let read = async {
+            loop {
+                let (kind, body) = timeout(SILENCE, read_frame(&mut from)).await??;
+                if kind == kind::LEAVE && body.is_empty() {
+                    return Ok::<_, std::io::Error>(());
+                }
+                let mut rooms = lock(rooms);
+                let free = rooms.is_answer(&room, id, kind, &body);
+                if !free && !budget.take(1.0) || rooms.pass(&room, connection, id, address, kind, &body) == Passed::No {
+                    return Err(refused());
+                }
+            }
+        };
+        let end = tokio::select! {
+            end = &mut write => end.and(Err(refused())), // not in the room any more, but did not leave it
+            end = read => end,
+        };
+        lock(rooms).leave(&room, id, connection, end.is_ok());
+        // A frame that is half written would spoil all that follow.
+        let rest = match end { Ok(()) => write.await, end => end };
+        backlog.give_up(); // nobody can put anything in any more
+        rest?;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HERE: IpAddr = IpAddr::V6(Ipv6Addr::LOCALHOST);
+
+    fn from(n: u8) -> IpAddr {
+        IpAddr::from([203, 0, 113, n])
+    }
+
+    fn rooms() -> (Rooms, impl Fn() -> (Line, mpsc::Receiver<Arc<[u8]>>)) {
+        let rooms = Rooms::new([9; 32]);
+        let all = rooms.waiting.clone();
+        (rooms, move || Line::new(&all))
+    }
+
+    fn kinds(waiting: &mut mpsc::Receiver<Arc<[u8]>>) -> Vec<u8> {
+        std::iter::from_fn(|| waiting.try_recv().ok()).map(|frame| frame[4]).collect()
+    }
+
+    #[tokio::test]
+    async fn one_address_cannot_take_all_places() {
+        let (mut rooms, line) = rooms();
+        let mut keep = Vec::new();
+        let mut join = |rooms: &mut Rooms, room: Key, id: u8, address| { let (line, end) = line(); keep.push(end); rooms.join(if room == [9; 32] { kind::JOIN } else { kind::TUNE }, room, [id; 32], address, line) };
+        let entered = (0..10).filter(|id| join(&mut rooms, [9; 32], *id, from(1)).is_ok()).count();
+        assert_eq!(entered, MAX_PLACES);
+        assert!(join(&mut rooms, [9; 32], 20, from(2)).is_ok());
+        assert_eq!((0..60).filter(|id| join(&mut rooms, [9; 32], 100 + *id, HERE).is_ok()).count(), 60, "this computer is its owner's");
+        // Rooms that anybody can make up do not keep IFF from having its place.
+        let made = (0..200u8).filter(|n| join(&mut rooms, [100 + n % 150; 32], *n, from(*n)).is_ok()).count();
+        assert!(rooms.rooms.len() == MAX_SHARDS + 1 && made >= MAX_SHARDS);
+        assert!(join(&mut rooms, [9; 32], 21, from(3)).is_ok());
+        // Neither net can be entered as the other, and no squad as a net.
+        let (one, _end) = line();
+        assert_eq!(rooms.join(kind::TUNE, [9; 32], [1; 32], from(4), one), Err(kind::FULL));
+        let (one, _end) = line();
+        assert_eq!(rooms.join(kind::TUNE, room_of(b"K7M2Q"), [1; 32], from(4), one), Err(kind::FULL));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn squads_that_somebody_drops_do_not_fill_the_server() {
+        let (mut rooms, line) = rooms();
+        let start = |rooms: &mut Rooms, id: u8, address| {
+            let (line, _) = line();
+            let (room, connection) = rooms.found([id; 32], address, line)?;
+            rooms.leave(&room, &[id; 32], connection, false);
+            Ok::<_, u8>(())
+        };
+        assert_eq!((0..100).filter(|id| start(&mut rooms, *id, from(1)).is_ok()).count(), MAX_FOUNDED);
+        assert!(start(&mut rooms, 200, from(2)).is_ok());
+        tokio::time::advance(AT_DOOR).await;
+        rooms.sweep(SEAT);
+        assert!(rooms.rooms.is_empty() && start(&mut rooms, 201, from(1)).is_ok());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_door_cannot_be_blocked() {
+        let (mut rooms, line) = rooms();
+        let (one, mut host) = line();
+        let (room, connection) = rooms.found([1; 32], from(1), one).unwrap();
+        let mut keep = Vec::new();
+        let mut knock = |rooms: &mut Rooms, id: u8, address| { let (line, end) = line(); keep.push(end); rooms.knock(&room, [id; 32], address, &[0], line) };
+        // One stands there, and the same address does not get a second place.
+        assert!(knock(&mut rooms, 10, from(9)).is_ok() && knock(&mut rooms, 11, from(9)).is_err());
+        for id in 12..15 { assert!(knock(&mut rooms, id, from(id)).is_ok()) }
+        assert_eq!(knock(&mut rooms, 20, from(20)), Err(kind::FULL), "four are there");
+        // Two answers for each are free, and no more.
+        let answer = [&[10; 32][..], &[0]].concat();
+        for free in [true, true, false] {
+            assert_eq!(rooms.is_answer(&room, &[1; 32], kind::ANSWER, &answer), free);
+            assert_eq!(rooms.pass(&room, connection, &[1; 32], from(1), kind::ANSWER, &answer), Passed::Yes);
+        }
+        assert_eq!(kinds(&mut host), [kind::FOUND, kind::KNOCK, kind::KNOCK, kind::KNOCK, kind::KNOCK]);
+        tokio::time::advance(AT_DOOR).await;
+        rooms.sweep(SEAT);
+        assert_eq!(kinds(&mut host), [kind::GONE; 4]);
+        assert!(keep[0].try_recv().is_ok() && keep[0].try_recv().is_ok() && keep[0].try_recv().is_ok());
+        assert_eq!(keep[0].try_recv(), Err(mpsc::error::TryRecvError::Disconnected), "the connection ends");
+        // Knocking again and again: a few at once, then one every three seconds.
+        let mut through = 0;
+        for id in 0..60 {
+            let (line, _end) = line();
+            if let Ok(connection) = rooms.knock(&room, [100 + id; 32], from(9), &[0], line) {
+                through += 1;
+                rooms.leave(&room, &[100 + id; 32], connection, true);
+            }
+            tokio::time::advance(Duration::from_millis(200)).await;
+        }
+        assert!((5..=8).contains(&through), "{through} in 12 seconds");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn who_comes_later_hears_what_was_said_last() {
+        let (mut rooms, line) = rooms();
+        let (one, _end) = line();
+        let ada = rooms.join(kind::JOIN, [9; 32], [1; 32], from(1), one).unwrap();
+        for length in [SEALED_MARKS, SEALED_STATE, SEALED_STATE] {
+            assert_eq!(rooms.pass(&[9; 32], ada, &[1; 32], from(1), kind::MESSAGE, &vec![0; length]), Passed::Yes);
+        }
+        assert_eq!(rooms.pass(&[9; 32], ada, &[1; 32], from(1), kind::MESSAGE, &[0; 100]), Passed::No);
+        let (two, mut end) = line();
+        rooms.join(kind::JOIN, [9; 32], [2; 32], from(2), two).unwrap();
+        assert_eq!(kinds(&mut end), [kind::JOINED, kind::HERE, kind::MESSAGE, kind::MESSAGE]);
+        rooms.leave(&[9; 32], &[1; 32], ada, true);
+        let (three, mut end) = line();
+        rooms.join(kind::JOIN, [9; 32], [3; 32], from(3), three).unwrap();
+        assert_eq!(kinds(&mut end), [kind::JOINED, kind::HERE], "with the player goes what they said");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn too_many_bytes_are_left_out_and_nothing_piles_up() {
+        let (mut rooms, line) = rooms();
+        let mut ends = Vec::new();
+        let mut ada = 0;
+        for id in 0..80 {
+            let (line, end) = line();
+            let connection = rooms.join(kind::JOIN, [9; 32], [id; 32], if id == 0 { from(1) } else { HERE }, line).unwrap();
+            if id == 0 { ada = connection }
+            ends.push(end);
+        }
+        for _ in 0..1000 {
+            assert_eq!(rooms.pass(&[9; 32], ada, &[0; 32], from(1), kind::MESSAGE, &[0; SEALED_MARKS]), Passed::Yes);
+        }
+        let got = kinds(&mut ends[1]).iter().filter(|kind| **kind == kind::MESSAGE).count();
+        let most = UPLOAD.1 as usize / (80 * SEALED_MARKS);
+        assert!((most - 1..=most).contains(&got), "{got} of {most}");
+        // Somebody who takes nothing loses the connection, and nothing is left waiting for them.
+        let (slow, end) = line();
+        let backlog = slow.backlog();
+        let mut fits = 0;
+        while slow.put(vec![0; 40_000]) { fits += 1 }
+        assert_eq!(fits, MAX_WAITING / 40_000);
+        let before = rooms.waiting.load(Ordering::SeqCst);
+        drop((slow, end));
+        backlog.give_up();
+        assert_eq!(before - rooms.waiting.load(Ordering::SeqCst), fits * 40_000);
+    }
+}

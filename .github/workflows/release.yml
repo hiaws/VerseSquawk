@@ -1,0 +1,60 @@
+# Push a tag such as v0.5.0 to get a draft release. It is public only once you publish the draft on
+# GitHub, or push the tag publish-v0.5.0.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check that the tag fits the version
+        run: |
+          if (-not (Select-String -Path Cargo.toml -SimpleMatch "version = `"$($env:GITHUB_REF_NAME.Substring(1))`"")) {
+            throw "Cargo.toml has another version than $env:GITHUB_REF_NAME"
+          }
+      - run: powershell -ExecutionPolicy Bypass -File build.ps1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows
+          path: |
+            dist/*.exe
+            dist/*.zip
+  linux:
+    runs-on: ubuntu-22.04 # an old one, so that the programs also run on older systems
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: cargo test --locked --no-default-features --features friends,remote-servers
+      - run: cargo build --release --locked --no-default-features --features friends,remote-servers
+      - run: |
+          mkdir dist
+          for name in versesquawk-server versesquawk-terminal; do cp "target/release/$name" "dist/$name-linux-x86_64"; done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux
+          path: dist/*
+  draft:
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Make a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --dir files
+          mkdir release && mv files/windows/* files/linux/* release/ && cd release
+          sha256sum * > SHA256SUMS
+          printf '%s\n' 'Players download **VerseSquawk-windows.zip**. Whoever has VerseSquawk already gets it with *Update now*. The other files are for these updates and for servers.' '' 'See CHANGELOG.md for what is new.' > ../notes
+          gh release create "$GITHUB_REF_NAME" * --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "VerseSquawk $GITHUB_REF_NAME" --notes-file ../notes

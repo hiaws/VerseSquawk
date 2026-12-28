@@ -1,0 +1,47 @@
+//! Shares ship, place and condition with a squad or with friends. Only they can read it: the server between
+//! them passes on sealed messages. Unofficial prototype, not made or endorsed by Cloud Imperium.
+pub mod ally;
+pub mod api;
+pub mod backup;
+pub mod codes;
+pub mod comms;
+pub mod crypto;
+pub mod friends;
+pub mod game;
+mod hpack;
+mod http2;
+pub mod knock;
+pub mod link;
+pub mod mirror;
+pub mod model;
+pub mod pace;
+mod port;
+pub mod relay;
+pub mod official;
+pub mod roster;
+pub mod share;
+pub mod sighting;
+pub mod squad;
+pub mod update;
+pub mod vault;
+pub mod web;
+pub mod wire;
+
+/// Whether this build has a permanent id and a friends list.
+pub const FRIENDS: bool = cfg!(feature = "friends");
+/// Whether this build can use servers on other computers.
+pub const REMOTE_SERVERS: bool = cfg!(feature = "remote-servers");
+
+/// Makes sure that Ctrl+C arrives. Windows lets a program inherit "ignore Ctrl+C" from the one
+/// that started it, and then the player could not stop the sharing with it.
+pub fn hear_ctrl_c() {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn SetConsoleCtrlHandler(handler: Option<unsafe extern "system" fn(u32) -> i32>, add: i32) -> i32;
+        }
+        // SAFETY: without a handler, this only clears the inherited setting.
+        unsafe { SetConsoleCtrlHandler(None, 0) };
+    }
+}

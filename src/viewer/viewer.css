@@ -1,0 +1,21 @@
+:root { color-scheme: dark; --ink: #dfe7e4; --quiet: #84938e; --line: #26332f; --glow: #7fe0b2; }
+* { box-sizing: border-box; }
+body { margin: 0; background: #0d1412; color: var(--ink); font: 16px/1.5 "Segoe UI", system-ui, sans-serif; }
+main { max-width: 64rem; margin: 0 auto; padding: 3rem 1.5rem; }
+h1 { margin: 0; font-size: 1.75rem; font-weight: 600; }
+#state { margin: .25rem 0 2rem; color: var(--glow); }
+:focus-visible { outline: 2px solid var(--glow); outline-offset: 2px; }
+table { width: 100%; border-collapse: collapse; }
+th { text-align: left; font-weight: 400; color: var(--quiet); }
+th, td { padding: .6rem 1rem .6rem 0; border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
+td:first-child { font-weight: 600; }
+.friend { color: var(--glow); font-weight: 400; }
+#silent { color: #f0c36a; }
+.quiet { color: var(--quiet); }
+@media (max-width: 40rem) {
+  thead { display: none; }
+  table, tbody, tr, td { display: block; }
+  tr { padding: .75rem 0; border-bottom: 1px solid var(--line); }
+  td { padding: 0; border: 0; }
+}
+footer { margin-top: 3rem; max-width: 44rem; color: var(--quiet); font-size: .875rem; }

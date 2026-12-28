@@ -1,0 +1,328 @@
+# Manual
+
+What is not in the [README](../README.md): every net in detail, a server for others, the mirror and the API.
+
+**Until Cloud Imperium has agreed in writing, use it only with your own test clients.**
+
+## Try it
+
+```powershell
+powershell -ExecutionPolicy Bypass -File build.ps1
+dist\VerseSquawk\versesquawk-server.exe
+```
+
+The server shows a *server code*. Start the client, paste it, and leave the squad code empty to start a squad:
+
+```powershell
+dist\VerseSquawk\versesquawk.exe
+```
+
+The same client without a window, in the terminal:
+
+```powershell
+dist\VerseSquawk\versesquawk-terminal.exe
+```
+
+The terminal client asks what to share, shows everything once more, and starts only when you type `SHARE`. Ctrl+C stops.
+
+Your squad then needs two things from you: the server code once, and the *squad code* that the window shows, such as
+`K7M2Q-83TF`. Or send them the invite, which has both in it.
+
+For several clients on one computer, give each its own `--home FOLDER` and `--api-port PORT`. Without the game:
+
+```powershell
+python tools\fake_game.py --passphrase test --recording RECORDING.jsonl
+dist\VerseSquawk\versesquawk.exe --game-port 2950
+```
+
+With `--game-port` alone the client asks for the passphrase (here `test`), so that the real one goes to the real game
+only. Otherwise it reads it from the game's settings. The stand-in for the game needs Python with `grpcio`, the SDK's
+generated Python files and a recording, which are not in this repository.
+
+Both take the same options, and share the id, the friends and the trusted servers. The terminal client runs one net.
+
+## The nets
+
+The nets run independently, and in the window several at the same time. Each has its own connection, its own terms to agree
+to, its own hold and cut, and its own temporary id. They can use different servers. Cutting one leaves the other on air.
+
+| Net | What the name means | Who can read you | Always sent | You choose |
+|---|---|---|---|---|
+| **Tacnet** | Tactical network: a squad's own radio net | Everyone who was let in with the squad code or the invite, up to 32 people | Callsign, ship, status, condition | Location, in-game handle |
+| **IFF** | Identification, friend or foe: how a military transponder tells friends from strangers | Only people who added you and whom you added. No invite | In-game handle | Callsign, ship, location |
+| **All stations** | The radio call to everybody who listens | Strangers: everyone on the same shard and server, up to 100 people | That somebody is there | Callsign, location |
+
+- On the Tacnet the handle is off for the squad. It always goes along sealed for your friends, and
+  nobody else can open it or see who your friends are. The terms say so before you agree.
+- **Condition** is health, seat, hull, shields, fuel, mode, countermeasures, warning lights, and alerts for missiles,
+  incoming fire and damage. The game has no value for "in combat", so the alerts are what it does show.
+- Somebody whom you hear on several nets is one contact. Between Tacnet and IFF this works for friends only. If you use
+  All stations as well, your squad and friends also learn which contact there is you. The terms say so.
+- The handle is what the other player's program says. Nobody checks it. A friend is one because of the code, not the name.
+
+## All stations
+
+- **Who hears you.** The game says which shard you are on, if *Game Telemetry Debug Info* is on under *Options > Comms,
+  FOIP, VR & Head Tracking*. Your program works out a room and a key from the shard's ID and the server's certificate
+  (Argon2id, on purpose slowly). Only who has the same ID finds the same room.
+- **The server never gets the ID,** and neither the window nor the API shows it. A server that learns the ID in another
+  way, for example by playing on that shard, can read along. So can everybody else who learns it.
+- **Treat it as public.** That is why only the callsign and the location can be sent there, and only if you want.
+- **Another shard ends the transmission.** You have to hold the button again to be seen there.
+
+## Squads
+
+- **The code.** The first five characters are the squad's name, given by the server. The last four are a secret that
+  the server never gets. Your program proves that it knows them without showing them (SPAKE2).
+- **Guessing.** After 5 wrong tries the short code is closed, and everybody in the squad is told about each. The invite
+  still works, because its secret is long. Anybody in the squad can make a new code, and then the old code and the old
+  invite open nothing.
+- **Coming and going.** Whenever somebody comes in or is out, the squad gets a new key (MLS, RFC 9420). Who comes in
+  cannot read what was sent before, and who is out cannot read what is sent later.
+- **A new code whenever somebody goes.** Who left knows the old code, so it dies with their place, and so does the old
+  invite. All members see the new one. Nobody has to do anything.
+- **Taking somebody out.** Every member can, with the × at a contact, or *Take out* for those who are silent. The others
+  read who did it. Whoever is out needs the new code.
+- **Lost signal.** A contact turns grey as soon as the server says that the connection is gone, or after 35 seconds
+  without a word. After 5 minutes it is gone. Cutting the transmission removes it at once. With nothing new to say, a
+  program is silent for 15 seconds, so up to that is normal: see [MESSAGES.md](MESSAGES.md).
+- **Lost connection.** Your place is kept for 5 minutes (`--seat SECONDS` at the server), and your program comes back by
+  itself. *Disconnect* gives the place up at once.
+- **Another choice** of what you share needs a new agreement, but you keep your place meanwhile.
+- **The end.** A squad with nobody in it is deleted. Squads are only in the server's memory, so a restart of the server
+  ends them all, and everybody has to join a new one.
+
+## Friends
+
+**In the squad:** press *Add friend* at a contact. The other person accepts, and both windows show a six-digit number.
+Read it out to each other, for example over voice chat. Only if both of you say that it is the same, the two programs
+exchange the permanent ids.
+
+If the server or somebody else swapped the keys on the way, the numbers differ. Each attempt has a chance of one in a
+million to go unnoticed. The number protects you only if you really compare it, and over a channel where you know the
+other's voice.
+
+**By code:** exchange the friend codes on the friends page. Both must add each other. Send them over a channel that you
+trust, because here nothing is compared.
+
+Your contact book is only on your computer, encrypted for your Windows user. For another computer or a new Windows, make a
+backup on the friends page or with `versesquawk-terminal friends backup FILE`. It is encrypted with a password of at least
+10 characters. Whoever has the file and the password can pretend to be you towards your friends.
+
+## A server for others
+
+The server speaks HTTP and HTTPS (WebSocket) on one port. In your own network:
+
+```powershell
+dist\VerseSquawk\versesquawk-server.exe --listen 0.0.0.0:8470 --address http://192.168.1.20:8470
+```
+
+Behind Cloudflare, with a tunnel that points to `http://127.0.0.1:8470`:
+
+```powershell
+dist\VerseSquawk\versesquawk-server.exe --cloudflare --address https://squawk.example.org
+```
+
+- `--address` is what the codes tell the clients. `--cloudflare` accepts only requests that came through Cloudflare, and
+  counts connections by the visitor's address instead of Cloudflare's. It refuses every connection that comes neither from
+  this computer (the tunnel) nor from one of Cloudflare's own addresses, so that nobody can claim another address.
+- With the normal proxy instead of a tunnel, use a port that Cloudflare supports (such as 443 or 8443 for HTTPS) and the
+  mode "Full". "Full (strict)" does not accept the self-signed certificate.
+- **Cloudflare cannot read along.** Inside the WebSocket runs the server's own TLS, and clients check its self-signed
+  certificate as before. Cloudflare sees internet addresses, times and amounts of data.
+
+**Limits:** 40 connections and 4 squads for each address, 256 squads, 100 people on IFF and 100 on each shard, of whom at
+most 4 from one address. Too many knocks at a squad or too much data are refused as well.
+
+**Updates:** `versesquawk-server update` gets the newest version from GitHub. The server says when there is one, but never
+installs it itself. All squads end when it restarts. If the clients need another version too, they say so.
+
+## The window
+
+1. **Choose a net, a server and a squad, and what the others may see.** The optional parts are off.
+2. **Read the terms and hold the button to agree.** The dark window comes to life with it, and goes dark again if you let go.
+   Then it connects to the server, checks its certificate and goes into the squad. The squad sees that somebody is there,
+   but not who.
+3. **Hold the button again to transmit.** Let go early, and nothing was sent. "Transmitting" comes when the first message
+   is really out.
+4. **Press to cut.** You can transmit again with another full hold, until you disconnect. Another choice
+   disconnects this net, and needs a new agreement.
+
+- **The squad code is covered** until you click it, so that it does not show in a stream. *Copy code* works without showing it.
+- **The net buttons** show how each net is, also when another one is in front: connected, on air or link lost. The big
+  button, the terms and the choices belong to the net in front. The contacts and the log are for all nets.
+- **The live log** shows every message as it is sent: the values on air now, the message number and its sealed size, and
+  below them what changed. A message goes out when something changes, and every 15 seconds otherwise. It is only in the window's memory, at most 200 lines, and gone when you close it.
+- **On air** the button breathes, and a wave leaves the scope with every message.
+- **The colours follow your ship.** The game names the vehicle by class, such as `DRAK_Cutlass_Black`, and the part
+  before the first `_` is the maker. On foot it is neutral. The class stays on your computer. The colours are guesses,
+  not official ones. Green always means that somebody can see you.
+- **The scope shows who is there, not where.** No directions are sent. Nearer to the middle means heard more recently.
+- **Dock** makes the window a strip, **Wide** puts the log beside the controls, the needle keeps it above the game.
+
+The window uses Windows' WebView2. Its page is part of the program: it opens no port, may load nothing from the network,
+and never gets the API's password. The program decides what is sent, with the same code as the terminal client.
+
+## What it promises
+
+| Promise | How |
+|---|---|
+| The server cannot read anything | The squad's key is made among its members with MLS, and the server never has it. It also never gets the secret half of the code. On IFF, what you share is sealed with a key that only your friends can work out. |
+| Your squad cannot read what is for friends | That part is sealed again, with a key that only your friends can work out. |
+| Who comes later cannot read what was before, and who is out cannot read on | The key changes every time (MLS). |
+| Nobody sits between you and a new friend | Both compare a six-digit number that any swapped key changes. |
+| Members cannot pretend to be each other | Every message is signed with the sender's temporary key (Ed25519). |
+| Old messages cannot be played again | Each has a number and a time. The clocks may differ by 2 minutes. |
+| The size gives nothing away | Every state has the same length, whatever is in it. |
+| Only the server that you trust | Each has its own certificate. You are asked once. With another one, the client stops before it says anything. |
+| The passphrase goes to the game only | Before it is sent, the program checks that it is StarCitizen.exe in the game's folder that listens there. Not if you type the passphrase or the port yourself. |
+| Strangers cannot follow you | The temporary id is new for every connection on the Tacnet, and for every transmission on IFF and All stations. The permanent id goes only to people whom you add as friends, sealed for them. |
+| Friends recognise you | Both must have added each other. Everybody else sees random bytes. |
+| You notice silent readers | The window and the page count who is connected to the squad without saying who they are, as far as the server is honest. |
+| You decide every time | No autostart. You agree to the terms once per connection, and every transmission needs its own full hold. The terminal needs a keyboard. |
+| Nothing is stored about the squad | The server has no log and no files but its certificate. Squads are in its memory only. The client keeps your id, friends and trusted servers, encrypted for your Windows user. |
+
+## The two ids
+
+- **Permanent:** `versesquawk-terminal id` shows your friend code. `versesquawk-terminal id --reroll` makes a new one and deletes your
+  friends, who no longer recognise you either.
+- **Temporary:** made for every connection or transmission, and the only id that the server and the squad see. The callsign comes with
+  it, encrypted.
+
+See "Friends" above, or use `versesquawk-terminal friends add NAME CODE`. Your friend must add you too.
+
+## The mirror
+
+Your own telemetry for other programs on this computer, exactly as the game sends it. A program that is made for the
+game's telemetry only needs another port:
+
+| | The game | The mirror |
+|---|---|---|
+| Address | `127.0.0.1:2942` | `127.0.0.1:2943`, or `--mirror-port PORT` |
+| Service | `sc.game.telemetry.v1.GameTelemetryService` (gRPC, HTTP/2 without TLS) | the same |
+| Passphrase | `authorization: Bearer …` | the same as the game's |
+| `TelemetryStream` | every frame | the same frames, byte by byte |
+| `ListTriggerableActions` | yes | passed on to the game |
+| `TriggerGameAction` | yes | refused with `PERMISSION_DENIED`, unless you allow it |
+
+- Switch it on in the window under *Mirror and updates*, or run `versesquawk-terminal mirror`. It is off at every start.
+- **It has everything in it,** also your money and CrimeStat, which VerseSquawk never sends to others. That is why it asks
+  for the game's passphrase, and why it is open to this computer only.
+- Any number of programs share one connection to the game. If the game ends, they get `UNAVAILABLE`, as from the game.
+- Actions, such as the landing gear, are a switch of their own (`mirror --actions`). VerseSquawk never presses anything.
+- It needs no server and no net. Nothing leaves your computer.
+
+## The API on this computer
+
+While the client runs, `%LOCALAPPDATA%\VerseSquawk\api.json` holds `url` and `token`. Read only, and every request needs
+`Authorization: Bearer <token>`. Without a transmission there is nobody in it, not even you.
+
+**`GET http://127.0.0.1:8480/v1/telemetry`** has everybody by their temporary id, in the shape of the game's own telemetry
+(`TelemetryStreamResponse` of the Star Citizen SDK 5.0.4). So `<id>.vehicle.state.name` is that player's ship:
+
+```json
+{
+  "q3Vx…": {
+    "transponder": { "callsign": "Bob", "handle": "Bob_L", "me": false,
+                     "friend": true, "friend_name": "Bobby", "group": true, "nets": ["tacnet", "iff"],
+                     "age_s": 1, "lost": false, "status": "flying", "alert": null, "warnings": [] },
+    "actor": { "vitals": { "health": { "current": 87, "max": 100 }, "oxygen": { "current": null, "max": null } } },
+    "vehicle": { "state": { "name": "Drake Cutlass Black", "class_name": null, "health": 0.9 } },
+    "turret": null
+  }
+}
+```
+
+(Shortened: every field of the game's is there.)
+
+- What was not sent is `null`, and `…_UNSPECIFIED` where the game has named states, such as
+  `ACTOR_CREW_ROLE_UNSPECIFIED`. So `false` and `0` always mean what they say.
+- A part of which nothing was sent is `null` as a whole, such as `turret`. The game leaves it out in that case.
+- Health is in percent, so `max` is 100. `shields.level` is the mean of the sides. `eta_seconds` comes in steps of ten.
+- `transponder` is ours. It has what the game's telemetry has no place for. See below for `friend`, `group` and `nets`.
+- It is JSON to be fetched, with new values as they arrive. For your own telemetry as the game's gRPC stream, there is the
+  mirror.
+
+**`GET http://127.0.0.1:8480/v1/contacts`** has the same people in short, and how each net is:
+
+```json
+{
+  "version": 5,
+  "nets": {
+    "tacnet": { "server": "http://127.0.0.1:8470", "connected": true, "on_air": true, "silent": 0, "away": 0 },
+    "iff": null,
+    "stations": null
+  },
+  "me": { "id": "…", "callsign": "Ada", "nets": ["tacnet"], "group": true, "friend": false, "…": "as below" },
+  "contacts": [
+    { "id": "…", "callsign": "Bob", "handle": "Bob_L", "ship": "…", "place": "…", "status": "flying",
+      "condition": { "hp": 87, "role": "pilot", "craft": { "hull": 90, "shields": [100, 50], "mode": "SCM" } },
+      "friend": true, "friend_name": "Bobby", "group": true, "nets": ["tacnet"], "age_s": 1, "lost": false }
+  ]
+}
+```
+
+**Who is who**
+
+| Field | What it says |
+|---|---|
+| `friend` | You added each other. `friend_name` is the name you gave them, and the only one here that nobody can fake |
+| `group` | They are in your squad |
+| `nets` | On which nets they are heard now, or were heard last if `lost` is true |
+
+- `friend` and `group` do not depend on each other, or on a net: both, one or none can be true. A program that asks these
+  two goes on working when another net comes. Strangers on All stations have both `false`.
+- **One person, one entry.** If somebody is known on several nets, the values are put together. The id is then the one of
+  the Tacnet, or else of IFF.
+- Temporary ids change. To know a friend again, use `friend_name`. Strangers cannot be known again, on purpose.
+- `lost` is true when the connection is gone or nothing was heard for 35 seconds, and `age_s` says for how long. Up to 15 is
+  normal. `silent` are connected to the squad
+  without transmitting, `away` have lost the connection and still have their place.
+- A net is `null` while it is off. `me` is `null` while you do not transmit on any.
+
+## If Cloud Imperium wants less
+
+Two parts can be left out of the program entirely. Leave out both, or name the one to keep:
+
+```powershell
+cargo build --release --no-default-features
+cargo build --release --no-default-features --features friends
+```
+
+- `friends`: the permanent id and the friends list
+- `remote-servers`: servers on other computers
+
+These builds have no window. Add it with `--features window`.
+
+## Not solved
+
+- **Every member of a squad has the same rights,** also to let others in and take others out. There is no leader.
+- **Traffic between friends has no forward secrecy.** Somebody who records it and later steals a permanent id can read the
+  handle in it, and on IFF everything. A new id does not help for old recordings.
+- **All stations is as public as the shard's ID,** see above.
+- **IFF has room for 100 people per server.** The server cannot tell friends from strangers, so all are in one room.
+- **A dishonest server** can hide for some minutes that somebody was taken out, and can hide wrong tries at the code from the
+  squad. With the help of all others in a full squad, that makes about 1 in 6,800 instead of 1 in 210,000.
+- `api.json` holds the password of the local API. If you move it out of your own folder with `--home`, other users of the
+  computer may be able to read it.
+- The alerts for missiles, fire and damage were checked against recordings without a fight only.
+- If you use two nets on one server, it can tell from the address and the times that both are you.
+- The server sees *when* something changes. Many messages in a short time look like a fight.
+- The server sees internet addresses, times, and who is in a squad together. It could also hold back messages,
+  and close the short code by trying wrong ones.
+- Nobody outside has reviewed the encryption. OpenMLS had an outside audit, the `spake2` library
+  did not. The combination is ours.
+- The consent text names no contact for support and privacy yet, which the SDK's licence asks for.
+- Not tested: with the real Cloudflare, between two computers, on Linux, sharing from the real game, and through its long
+  loading screens.
+
+## Tests
+
+`cargo test` runs the unit tests, the attacks on the server in `tests/attacks.rs`, and the real client against the real
+server in `tests/clients.rs`. `src/http2.rs`, `src/hpack.rs` and part of
+`src/game.rs` come from The Star Parable (MIT, `../LICENSE-star-parable`).
+
+`src/telemetry.json`, the empty frame of the local API, comes from the SDK with `tools/shape.py`.
+
+The window's sounds were made with ElevenLabs sound effects and mixed with synthesized tones. Its font is Oxanium
+(SIL Open Font License, `src/window/oxanium-licence.txt`).

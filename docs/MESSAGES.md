@@ -1,0 +1,81 @@
+# Lean messages
+
+What the client sends, when, and how large it may be. Built in version 0.5.
+
+## Principles
+
+1. **Silence is normal.** Send when something changed, not because time has passed.
+2. **Urgent at once, the rest can wait.** A missile matters now. A shield that recharges does not.
+3. **Always the whole state.** Never only the changed fields: one lost message must not leave the others with wrong data.
+4. **One size.** Every state looks alike to the server, whatever is in it.
+5. **Facts, not countdowns.** Say once when somebody arrives, not every second how long it still takes.
+6. **The client decides.** The server cannot read anything. It only limits how much somebody may send.
+
+## When to send
+
+The client compares what it would say with what it last sent, every 0.25 s.
+
+| What changed | When it is sent |
+|---|---|
+| Alert, status (such as downed, dead, quantum travel), seat | at once, but at least 0.5 s after the last message |
+| Everything else | at least 2 s after the last message |
+| Nothing for 15 s | the same state again, as a sign of life |
+| Somebody else starts transmitting, or the link is back | after a random 0 to 1 s, so that they need not wait for a change |
+| The player stops | a goodbye, at once |
+
+A message always carries the newest state. Changes that came up while waiting go out together.
+
+## What counts as a change
+
+| Value | Step |
+|---|---|
+| Health, hull | 1 % |
+| Shields, hydrogen, quantum fuel | 5 % |
+| Time of arrival | only if it moves by more than 10 s. The message has the seconds that are left, and the receiver counts down |
+| All others | any change |
+
+- 0 % and 100 % are always exact, and more than nothing never shows as 0 %.
+- A 5 % value moves only when it is at least 3 points away from what was sent. Else it would flip back and forth at an edge.
+
+## How large
+
+| Message | Content | With encryption |
+|---|---|---|
+| **State** | 512 bytes, always filled up | 658 bytes in a squad |
+| **Friend marks** | the 64 places by which friends recognise the player, about 2 KB | about 2.2 KB |
+
+- The state is binary, not JSON. Texts are cut to: callsign 48 bytes, ship 64, location 128, destination 64, handle 32. All of it together needs at most about 460 bytes.
+- The friend marks go out when a transmission starts, when somebody else starts one, when the link is back, and when the friends change. Never with every state, and at most every 3 s.
+- On IFF and All stations the server keeps the last state and marks of everybody, still sealed, and gives them to who comes later.
+- All stations has no friend marks.
+- What members' programs tell each other (door, tries, adding friends, goodbye) has the size of a state.
+
+## When a signal counts as lost
+
+- **At once**, if the server says that the connection is gone.
+- **After 35 s** without a message otherwise. That is two signs of life missed, and some spare time.
+- **After 5 minutes** the contact is dropped.
+
+Up to 15 s since the last message is normal, and must not look like a problem on the screen.
+
+## Limits on the server
+
+- On average 4 messages a second for each connection, and 10 in a burst. The rules above stay below 2.
+- A new kind of message needs a reason why it does not fit into the state.
+
+## What it costs
+
+Measured in the recordings of 19 and 20 December 2026: 11 minutes, without a real fight. The rules gave one message in about 10 s. The fight is calculated with one message every 2 s, for everybody at the same time.
+
+| Squads of 8 | Before | Calm | Everybody fights |
+|---|---|---|---|
+| 300 players | 49 Mbit/s | 1.2 Mbit/s | 6 Mbit/s |
+| 10,000 players | 1.6 Gbit/s | 40 Mbit/s | 200 Mbit/s |
+
+These are calculated from the sizes, without the overhead of the network. Not tested under load. They are for squads only: on IFF and All stations everybody gets everything, so these stop at 100 players for each server or shard until they have a design of their own.
+
+## The price
+
+The server cannot read more than before, but it sees *when* something changes. Many messages in a short time look like a fight. The terms say that.
+
+If that is ever too much: a fixed message every 2 s hides it, and costs as much as the fight above, all the time.

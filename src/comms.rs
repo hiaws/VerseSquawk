@@ -1,0 +1,1285 @@
+//! The comms module: what runs after the player agreed, until they disconnect.
+//!
+//! On the Tacnet it is in the squad all that time, and lets others in who know the code. Nothing
+//! about the player is sent before there is an order to transmit. On the other nets it is in no room
+//! until then. What is sent when is in `pace`.
+use crate::ally::{Ally, Sight, Step};
+use crate::api::{self, lock, Board};
+use crate::codes::{letters, short_text, Code, Key, Name, Server};
+use crate::crypto::{mark, nothing_for_friends, random, FriendKey, Group, Marks, Message, Session, State, SLOTS};
+use crate::friends::{self, Circle, Friend, Identity};
+use crate::knock::{self, Entrance, Knocking, Opening, Place, Secret, TRIES};
+use crate::link::{Failure, Link};
+use crate::model::{Beacon, Net, Words};
+use crate::pace::{Due, Pace, LOOK};
+use crate::relay::kind;
+use crate::roster::{Ear, Refused, Roster};
+use crate::share::{self, now_words, Entry, Orders, Plan};
+use crate::sighting::Game;
+use crate::squad::{room_of, Change, Closed, Heard, Newcomer, Secrets, Squad, Talk, Tally};
+use crate::vault::Profile;
+use crate::FRIENDS;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tokio::sync::{mpsc, watch};
+use tokio::task::JoinHandle;
+use tokio::time::timeout;
+
+/// How long one step at the door may take.
+const DOOR: Duration = Duration::from_secs(15);
+/// How often one member repeats the code, for those who missed a new one.
+const REPEAT: Duration = Duration::from_secs(20);
+/// How often the module looks after the squad and a lost connection, and how often it says who is there.
+const HOUSE: Duration = Duration::from_secs(2);
+const SHOW: Duration = Duration::from_secs(1);
+/// The server hangs up on who says nothing for 20 seconds.
+const QUIET: Duration = Duration::from_secs(10);
+/// How often a member who does not transmit shows that they still have the key.
+const ALIVE: Duration = Duration::from_secs(60);
+/// Who shows nothing for so long loses it. A member whose connection is lost has five minutes to come
+/// back, so this is longer. It is our own clock that counts, not what the server says.
+const DEAD: Duration = Duration::from_secs(390);
+/// But not before the others had the time to show themselves to us.
+const GRACE: Duration = Duration::from_secs(90);
+/// After a change, messages with the key before may still be on the way.
+const PAST: Duration = Duration::from_secs(10);
+/// How often we ask again for a change that the server seems to hide from us.
+const BEHIND: Duration = Duration::from_secs(10);
+/// Without the game's shard for so long, we are on none.
+const NO_SHARD: Duration = Duration::from_secs(60);
+const OUT: &str = "You are out of the squad: the connection was lost for too long, or the server was restarted. Join again with the code.";
+const OTHER_VERSION: &str = "The server runs another version of VerseSquawk, and the two do not understand each other. Update the older one.";
+const NOTHING_SENT: &str = "Nothing was sent.";
+
+/// What happens while the module runs.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Event {
+    /// Connected to the server, whose certificate is the right one, and on the Tacnet in the squad.
+    Ready,
+    /// How others get into the squad now.
+    Door { code: String, invite: String, closed: bool },
+    /// Somebody came in with the code.
+    Entered,
+    /// Somebody tried a wrong code.
+    Wrong,
+    Sent { number: u64, time_ms: u64, words: Words, changed: bool, bytes: usize },
+    /// The transmission is over. The module stays connected.
+    Cut,
+    /// An order to transmit came while there was no connection. It will not be done later.
+    NotSent,
+    /// The same, but the game does not say on which shard we are.
+    NoShard,
+    /// For All stations: "none", "tuning" or "ready". The shard itself is never told.
+    Shard(&'static str),
+    /// The shard is another one now, so the transmission is over.
+    Retuned,
+    /// Something about the squad that the player should know.
+    Note(String),
+    Lost,
+    Back,
+    ClocksDiffer,
+    Here(String),
+    /// Nothing was heard of them for a while.
+    Faded(String),
+    Gone { name: String, dropped: bool },
+    /// Everybody on all nets, as the API shows them.
+    Group(serde_json::Value),
+    /// How many others are in the squad, while the player does not transmit and so does not see them.
+    Crew(usize),
+    /// Becoming friends with a member: the temporary id, the callsign, and how far it is.
+    Ally { id: Key, name: String, sight: Sight },
+    /// A new friend, to be kept.
+    Friend(Friend),
+}
+
+/// What the player wants in between. Unlike `Orders`, it is lost if there is no connection.
+#[derive(Clone, Debug)]
+pub enum Act {
+    NewCode,
+    Ally(Key),
+    /// To the question, or to the number. Then it has to be the number that the player saw.
+    Answer(Key, bool, Option<String>),
+    /// Takes the key from this member, or from all who are connected and do not transmit.
+    Remove(Key),
+    RemoveSilent,
+}
+
+pub type Tell = Box<dyn Fn(Event) + Send>;
+/// What the player gives the module, besides the plan.
+pub struct Controls {
+    pub orders: watch::Receiver<Orders>,
+    pub acts: mpsc::UnboundedReceiver<Act>,
+    /// The friends list, whenever it changes.
+    pub friends: watch::Receiver<Vec<Friend>>,
+    pub terms: u64,
+    /// For `Entry::Back`: what the last module gave back.
+    pub den: Option<Den>,
+}
+
+fn runtime() -> Result<tokio::runtime::Runtime, String> {
+    tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().map_err(|e| e.to_string())
+}
+
+/// Connects and follows the orders for these terms, until they say to disconnect or something else
+/// ends it. Call it only after the player agreed. If the place in the squad is still there, it comes
+/// back as well: for the next module, or for `give_up`.
+pub fn run(plan: Plan, profile: &Profile, game: watch::Receiver<Game>, board: &Board, controls: Controls, tell: Tell) -> (Result<String, String>, Option<Den>) {
+    let Controls { orders, acts, friends, terms, den } = controls;
+    if let Err(ending) = now_words(&game, &plan) {
+        return (Err(ending.text().into()), den);
+    }
+    let runtime = match runtime() { Ok(runtime) => runtime, Err(why) => return (Err(why), den) };
+    let state = api::Group { net: plan.net, roster: Roster::default(), me: None, server: plan.server.address.clone(), connected: false, silent: 0, away: 0 };
+    let seat = board.seat(state);
+    let mut off = orders.clone();
+    let end = runtime.block_on(async {
+        let me = profile.secret.filter(|_| FRIENDS).map(Identity::new);
+        let circle = me.as_ref().filter(|_| plan.net != Net::Stations).map(|me| Circle::new(me, &profile.friends));
+        let room = (plan.net == Net::Iff).then(|| Group::iff(&plan.server.fingerprint));
+        let now = Instant::now();
+        let mut module = Module {
+            room, den, ear: Ear { net: plan.net, circle }, me, friends: profile.friends.clone(), plan, game, state: seat.group.clone(), board: board.clone(), tell, orders, acts, news: friends, terms,
+            tuned: None, tuning: None, shard_at: now, shard: "", keep: false, done: 0, on_air: None, present: Vec::new(), crew: None, warned_about_clock: false, opened: now, kept: now, shown: now,
+        };
+        let mut link = None;
+        let end = tokio::select! {
+            _ = off.wait_for(|orders| orders.is_off(terms)) => Ok("Disconnected.".to_string()),
+            end = module.run(&mut link) => Err(end),
+        };
+        if end.is_ok() { module.keep = off.borrow().keeps() }
+        if module.keep && module.den.is_some() {
+            // The place stays ours for a while, but we say nothing more about the player.
+            if module.on_air.is_some() { module.talk(&mut link, Talk::Cut).await }
+        } else {
+            module.den = None;
+            // Leaving gives up the place at once. A closed connection alone would keep it for a while.
+            if let Some(link) = &mut link {
+                let _ = timeout(Duration::from_millis(500), link.leave()).await;
+            }
+        }
+        (end, module.den.take())
+    });
+    runtime.shutdown_timeout(Duration::from_secs(1));
+    end
+}
+
+/// Gives up a place in a squad that a module has left for the next one.
+pub fn give_up(server: &Server, den: Den) {
+    let Ok(runtime) = runtime() else { return };
+    runtime.block_on(async {
+        let _ = timeout(Duration::from_secs(5), async {
+            let Ok(mut link) = Link::open(server).await else { return };
+            if den.resume(&mut link).await.is_ok() && link.leave().await.is_ok() {
+                // Until the server has read it.
+                let _ = timeout(Duration::from_secs(1), async { while link.from.recv().await.is_some_and(|(kind, _)| kind != kind::JOINED && kind != kind::NOBODY) {} }).await;
+            }
+        })
+        .await;
+    });
+    runtime.shutdown_timeout(Duration::from_secs(1));
+}
+
+/// One transmission. On IFF and All stations its temporary id is its own, so nobody can connect it
+/// with the one before. In a squad the id is the member's, and stays until they leave.
+struct OnAir {
+    session: Session,
+    key: FriendKey,
+    salt: Key,
+    slots: [u8; SLOTS],
+    number: u64,
+    shown: Words,
+    pace: Pace,
+    /// Whether the server has let us in.
+    joined: bool,
+    since: Instant,
+}
+
+/// Our own change of the key, until the server has put it in order.
+struct Pending {
+    number: u64,
+    newcomer: Option<Shown>,
+}
+
+/// Somebody who has shown that they know the code, with their key package.
+struct Shown {
+    id: Key,
+    opening: Opening,
+    package: Vec<u8>,
+}
+
+/// Somebody at the door, whom we answer.
+struct Guest {
+    opening: Opening,
+    since: Instant,
+}
+
+/// The squad that we are in, and the way into it.
+pub struct Den {
+    squad: Squad,
+    name: Name,
+    place: Place,
+    secrets: Secrets,
+    /// Wrong tries of the short code, and those that still go on.
+    tried: u8,
+    /// What the others do not know of it yet, and when we told them last.
+    tally: Tally,
+    tallied: Instant,
+    repeated: Instant,
+    /// Somebody has an older code than we. Then we say ours.
+    correct: Option<Instant>,
+    /// The server's number of the next change. A change that does not fit has a number too.
+    count: u64,
+    /// The last message that we sent about ourselves. It goes on, because the id stays the same.
+    number: u64,
+    /// Whether we are connected, and have all changes. Before that nothing may be sent.
+    inside: bool,
+    since: Instant,
+    /// The members that the server knows, and whether they are connected.
+    seats: HashMap<Key, bool>,
+    /// When a member last showed that they have the key, and when we did.
+    heard: HashMap<Key, Instant>,
+    said: Instant,
+    guests: HashMap<Key, Guest>,
+    welcome: VecDeque<Shown>,
+    pending: Option<Pending>,
+    /// Members who have the key but no place any more, and when we take it from them.
+    strays: HashMap<Key, Instant>,
+    /// Those who are to lose it at once.
+    out: HashSet<Key>,
+    /// When the key changed last, if older ones are still kept. And when we make a new one of our own.
+    changed: Option<Instant>,
+    renew: Instant,
+    /// How often the server seemed to hide a change, and when last.
+    behind: (u8, Option<Instant>),
+    ally: Ally,
+}
+
+/// In three quarters of an hour to five quarters, so that not all do it at once.
+fn next_renewal() -> Instant {
+    Instant::now() + Duration::from_secs(2700 + u64::from(u16::from_be_bytes(random())) % 1800)
+}
+
+impl Den {
+    fn new(squad: Squad, place: Place, secrets: Secrets, tried: u8, count: u64) -> Den {
+        let now = Instant::now();
+        Den {
+            squad, name: place.squad, place, secrets, tried, tally: Tally::default(), tallied: now, repeated: now, correct: None, count, number: 0, inside: true, since: now, seats: HashMap::new(), heard: HashMap::new(), said: now,
+            guests: HashMap::new(), welcome: VecDeque::new(), pending: None, strays: HashMap::new(), out: HashSet::new(), changed: None, renew: next_renewal(), behind: (0, None), ally: Ally::default(),
+        }
+    }
+
+    pub fn name(&self) -> Name {
+        self.name
+    }
+
+    async fn resume(&self, link: &mut Link) -> std::io::Result<()> {
+        link.enter(kind::RESUME, &self.squad.me, &room_of(&self.name), &self.count.to_be_bytes()).await
+    }
+
+    /// Our turn among those who are connected. What one member has to do, the first one does, and if
+    /// they do not, the next one some seconds later.
+    fn rank(&self) -> u32 {
+        let me = self.squad.me.id();
+        self.squad.members().iter().filter(|id| **id == me || self.seats.get(*id) == Some(&true)).position(|id| *id == me).unwrap_or(0) as u32
+    }
+
+    /// Connected, but not among `known`.
+    fn quiet(&self, known: impl Fn(&Key) -> bool) -> (Vec<Key>, usize) {
+        let me = self.squad.me.id();
+        let (here, away): (Vec<Key>, Vec<Key>) = self.squad.members().into_iter().filter(|id| *id != me && !known(id)).partition(|id| self.seats.get(id) == Some(&true));
+        (here, away.len())
+    }
+}
+
+struct Module {
+    plan: Plan,
+    /// The room for everybody on IFF or on our shard. None on the Tacnet, and then there is a den.
+    room: Option<Group>,
+    den: Option<Den>,
+    /// Which shard the room is for, and which one it is being worked out for.
+    tuned: Option<String>,
+    tuning: Option<(String, JoinHandle<Result<Group, String>>)>,
+    /// When the game last said which shard it is, and what we told the player.
+    shard_at: Instant,
+    shard: &'static str,
+    /// Whether the place in the squad is worth keeping when this ends.
+    keep: bool,
+    ear: Ear,
+    me: Option<Identity>,
+    friends: Vec<Friend>,
+    game: watch::Receiver<Game>,
+    state: api::Shared,
+    board: Board,
+    tell: Tell,
+    orders: watch::Receiver<Orders>,
+    acts: mpsc::UnboundedReceiver<Act>,
+    news: watch::Receiver<Vec<Friend>>,
+    terms: u64,
+    /// The last transmission that was begun or refused.
+    done: u64,
+    on_air: Option<OnAir>,
+    /// Whom the player was told about, and whether their signal is lost.
+    present: Vec<(Key, String, bool)>,
+    /// How many others the player was told about.
+    crew: Option<usize>,
+    warned_about_clock: bool,
+    /// When we last tried to connect, looked after the squad, and said who is there.
+    opened: Instant,
+    kept: Instant,
+    shown: Instant,
+}
+
+type Line = Option<Link>;
+
+impl Module {
+    /// Runs until something ends it. Returns what that was.
+    async fn run(&mut self, link: &mut Line) -> String {
+        *link = match self.open().await {
+            Ok(link) => Some(link),
+            Err(Failure::NotTrusted) => return self.not_trusted(),
+            Err(Failure::OtherVersion) => return format!("{OTHER_VERSION} {NOTHING_SENT}"),
+            Err(Failure::Unreachable) => {
+                self.keep = true;
+                return "The server cannot be reached. Nothing was sent.".into();
+            }
+        };
+        if self.plan.net == Net::Tacnet {
+            if let Err(why) = self.enter(link).await {
+                *link = None;
+                return format!("{why} {NOTHING_SENT}");
+            }
+        }
+        lock(&self.state).connected = true;
+        (self.tell)(Event::Ready);
+        self.show_door();
+        if let Err(why) = self.tune(link).await { return why }
+        let mut tick = tokio::time::interval(LOOK);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            self.obey(link).await;
+            let frame = async {
+                match link.as_mut() {
+                    Some(link) => link.from.recv().await,
+                    None => std::future::pending().await,
+                }
+            };
+            tokio::select! {
+                changed = self.orders.changed() => if changed.is_err() { return "Disconnected.".into() },
+                Ok(()) = self.news.changed() => self.know(),
+                Some(act) = self.acts.recv() => self.act(link, act).await,
+                frame = frame => match frame {
+                    Some((kind::FULL, _)) => return "The server is full, or too many use it from your address.".into(),
+                    Some((kind::NOBODY, _)) => return OUT.into(),
+                    Some((kind::JOINED, _)) => if let Err(why) = self.joined(link).await { return why },
+                    Some((kind, body)) => if let Err(why) = self.take(link, kind, &body).await { return why },
+                    None => self.lost(link),
+                },
+                _ = tick.tick() => if let Err(why) = self.look(link).await { return why },
+            }
+        }
+    }
+
+    /// What has to be done again and again.
+    async fn look(&mut self, link: &mut Line) -> Result<(), String> {
+        if let Err(ending) = now_words(&self.game, &self.plan) {
+            self.keep = true; // the player may start the game again
+            return Err(format!("{} The comms module is off.", ending.text()));
+        }
+        self.tune(link).await?;
+        if link.is_none() && self.opened.elapsed() >= HOUSE {
+            self.opened = Instant::now();
+            // Orders are not left waiting for a server that does not answer.
+            let mut orders = self.orders.clone();
+            let opened = tokio::select! {
+                _ = orders.changed() => return Ok(()),
+                opened = self.open() => opened,
+            };
+            match opened {
+                Ok(mut new) => {
+                    if self.come_back(&mut new).await.is_err() { return Ok(()) }
+                    *link = Some(new);
+                    lock(&self.state).connected = true;
+                    (self.tell)(Event::Back);
+                }
+                Err(Failure::NotTrusted) => return Err(self.not_trusted()),
+                Err(Failure::OtherVersion) => return Err(OTHER_VERSION.into()),
+                Err(Failure::Unreachable) => {}
+            }
+        }
+        if self.kept.elapsed() >= HOUSE {
+            self.keep_house(link).await;
+            self.kept = Instant::now();
+        }
+        self.tell_tally(link).await;
+        self.send(link).await?;
+        if self.shown.elapsed() >= SHOW {
+            self.shown = Instant::now();
+            self.announce();
+        }
+        Ok(())
+    }
+
+    /// A frame from the server. An error ends the module.
+    async fn take(&mut self, link: &mut Line, kind: u8, body: &[u8]) -> Result<(), String> {
+        match self.receive(link, kind, body).await {
+            Err(Trouble::End(why)) => return Err(why),
+            Err(Trouble::Behind) => {
+                // Maybe a change got lost. Then the server has it, and gives it to us if we come back.
+                let Some(den) = &mut self.den else { return Ok(()) };
+                if den.behind.1.is_some_and(|at| at.elapsed() < BEHIND) { return Ok(()) }
+                den.behind = (den.behind.0 + 1, Some(Instant::now()));
+                if den.behind.0 > 3 {
+                    return Err("The others in the squad have a newer key, and the server does not say how they got it. Join again with the code.".into());
+                }
+                self.lost(link);
+            }
+            Err(Trouble::Refused(Refused::Clock)) if !self.warned_about_clock => {
+                self.warned_about_clock = true;
+                (self.tell)(Event::ClocksDiffer);
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    async fn open(&self) -> Result<Link, Failure> {
+        Link::open(&self.plan.server).await
+    }
+
+    fn not_trusted(&self) -> String {
+        format!("STOP. {} does not have the certificate that you trust. Nothing was sent. Ask its owner.", self.plan.server.address)
+    }
+
+    // ---- into the squad
+
+    async fn enter(&mut self, link: &mut Line) -> Result<(), String> {
+        let Some(open) = link else { return Err("The connection was lost.".into()) };
+        let den = match &self.plan.entry {
+            Entry::New => self.found(open, Session::new()).await?,
+            Entry::Code { squad, secret } => self.knock(open, Session::new(), *squad, secret).await?,
+            Entry::Back(_) => return self.back_in(link).await,
+        };
+        self.den = Some(den);
+        Ok(())
+    }
+
+    /// Into the squad where the last module was.
+    async fn back_in(&mut self, link: &mut Line) -> Result<(), String> {
+        let (Some(open), Some(den)) = (link.as_mut(), &mut self.den) else { return Err("The squad is gone.".into()) };
+        den.inside = false;
+        den.resume(open).await.map_err(|_| "The connection was lost.")?;
+        loop {
+            let Some(open) = link.as_mut() else { return Err("The connection was lost.".into()) };
+            match next(open).await? {
+                (kind::JOINED, _) => return self.joined(link).await,
+                (kind::NOBODY | kind::FULL, _) => return Err(OUT.into()),
+                (kind, body) => self.take(link, kind, &body).await?,
+            }
+        }
+    }
+
+    fn place(&self, squad: Name) -> Place {
+        Place { server: self.plan.server.fingerprint, squad }
+    }
+
+    async fn found(&self, link: &mut Link, me: Session) -> Result<Den, String> {
+        let gone = |_| "The connection was lost.".to_string();
+        link.enter(kind::FOUND, &me, &[0; 32], &[]).await.map_err(gone)?;
+        match next(link).await? {
+            (kind::FOUND, name) => {
+                let name: Name = name.try_into().map_err(|_| "The server made no sense.")?;
+                let squad = Squad::found(me).ok_or("The squad's key could not be made.")?;
+                Ok(Den::new(squad, self.place(name), Secrets { version: 1, short: letters(), long: random() }, 0, 0))
+            }
+            (kind::FULL, _) => Err("The server is full.".into()),
+            _ => Err("The server made no sense.".into()),
+        }
+    }
+
+    async fn knock(&self, link: &mut Link, me: Session, name: Name, secret: &Secret) -> Result<Den, String> {
+        let gone = |_| "The connection was lost.".to_string();
+        let (knocking, first) = Knocking::start(self.place(name), me.id(), secret);
+        link.enter(kind::KNOCK, &me, &room_of(&name), &first).await.map_err(gone)?;
+        let new = Newcomer::new(me).ok_or("The squad's key could not be made.")?;
+        let mut knocking = Some(knocking);
+        let mut awaiting = None;
+        loop {
+            let (kind, body) = next(link).await?;
+            let split = body.split_first_chunk::<32>();
+            match (kind, split) {
+                (kind::NOBODY, _) => return Err(format!("Nobody of the squad {} is connected to this server, or there is no such squad.", String::from_utf8_lossy(&name))),
+                (kind::FULL, _) => return Err("The squad is full, or too many are at its door. Try again in a moment.".into()),
+                (kind::ANSWER, Some((member, [knock::COME, point @ ..]))) if knocking.is_some() => {
+                    let shown = knocking.take().and_then(|knocking| knocking.show(member, point, &new.package));
+                    let (keys, second) = shown.ok_or("The answer of the squad made no sense.")?;
+                    link.write(kind::KNOCK, &[&second]).await.map_err(gone)?;
+                    awaiting = Some((*member, keys));
+                }
+                (kind::ANSWER, Some((_, [knock::CLOSED]))) => return Err("Too many wrong codes were tried, so this one opens nothing any more. Ask the squad for a new one.".into()),
+                (kind::ANSWER, Some((_, [knock::BUSY]))) => return Err("Too many are at the squad's door. Try again in a moment.".into()),
+                (kind::ANSWER, _) => return Err("The code is wrong, or not the newest one. Ask the squad.".into()),
+                (kind::WELCOME, Some((member, sealed))) => {
+                    let Some((host, keys)) = &awaiting else { continue };
+                    let entrance = keys.enter(sealed).filter(|_| host == member);
+                    let entered = entrance.and_then(|Entrance { welcome, secrets, tried, count }| Some((new.enter(&welcome, member)?, secrets, tried, count)));
+                    let (squad, secrets, tried, count) = entered.ok_or("The squad's key did not fit. Try again.")?;
+                    return Ok(Den::new(squad, self.place(name), secrets, tried, count));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Which room the others on a net for everybody are in, and with which word it is entered.
+    fn way(&self) -> u8 {
+        if self.plan.net == Net::Stations { kind::TUNE } else { kind::JOIN }
+    }
+
+    /// Takes up what was before the connection was lost.
+    async fn come_back(&self, link: &mut Link) -> std::io::Result<()> {
+        match (&self.room, &self.den, &self.on_air) {
+            (_, Some(den), _) => den.resume(link).await,
+            (Some(room), _, Some(on_air)) => link.enter(self.way(), &on_air.session, room.room(), &[]).await,
+            _ => Ok(()),
+        }
+    }
+
+    // ---- All stations
+
+    /// Follows the shard that the game says. Working out its key takes a moment, on purpose.
+    async fn tune(&mut self, link: &mut Line) -> Result<(), String> {
+        if self.plan.net != Net::Stations { return Ok(()) }
+        let seen = share::shard(&self.game);
+        if seen.is_some() { self.shard_at = Instant::now() }
+        // The game may say nothing for a moment, such as in a loading screen.
+        if seen.is_some() || self.shard_at.elapsed() >= NO_SHARD {
+            if self.tuned.is_some() && self.tuned != seen {
+                (self.tuned, self.room) = (None, None);
+                if self.on_air.is_some() {
+                    self.hush(link).await;
+                    (self.tell)(Event::Retuned);
+                }
+            }
+            if self.tuning.as_ref().is_some_and(|(shard, _)| Some(shard) != seen.as_ref()) { self.tuning = None }
+        }
+        if let (Some(shard), None, None) = (seen, &self.tuned, &self.tuning) {
+            let (of, server) = (shard.clone(), self.plan.server.fingerprint);
+            self.tuning = Some((shard, tokio::task::spawn_blocking(move || Group::stations(&server, &of))));
+        }
+        if let Some((shard, task)) = self.tuning.take_if(|(_, task)| task.is_finished()) {
+            let room = task.await.map_err(|e| e.to_string()).flatten();
+            self.room = Some(room.map_err(|why| format!("The key of your shard could not be made: {why}"))?);
+            self.tuned = Some(shard);
+        }
+        let shard = match (&self.tuned, &self.tuning) { (Some(_), _) => "ready", (_, Some(_)) => "tuning", _ => "none" };
+        if shard != self.shard {
+            self.shard = shard;
+            (self.tell)(Event::Shard(shard));
+        }
+        Ok(())
+    }
+
+    // ---- orders
+
+    /// Ends the transmission. The connection stays.
+    async fn hush(&mut self, link: &mut Line) {
+        self.on_air = None;
+        self.present.clear();
+        {
+            let mut state = lock(&self.state);
+            (state.me, state.roster) = (None, Roster::default());
+        }
+        if let Some(id) = self.den.as_mut().and_then(|den| den.ally.end(None)) {
+            self.talk(link, Talk::Ally { to: id, step: Step::No }).await;
+            self.sight(id, Sight::Over("You stopped transmitting."));
+        }
+        if self.den.is_some() {
+            self.talk(link, Talk::Cut).await;
+        } else if let Some(open) = link {
+            if open.leave().await.is_err() { self.lost(link) }
+        }
+    }
+
+    /// Begins or ends a transmission, if that is what the newest orders say.
+    async fn obey(&mut self, link: &mut Line) {
+        let wanted = self.orders.borrow_and_update().on_air(self.terms);
+        if self.on_air.is_some() && wanted != Some(self.done) {
+            self.hush(link).await;
+            (self.tell)(Event::Cut);
+            (self.tell)(Event::Group(self.board.snapshot()));
+        }
+        let Some(number) = wanted.filter(|number| *number != self.done) else { return };
+        if self.tuning.is_some() { return } // in a moment
+        self.done = number;
+        let Some(open) = link else { return (self.tell)(Event::NotSent) };
+        let session = match (&self.den, &self.room) {
+            (Some(den), _) if den.inside => den.squad.me.clone(),
+            (Some(_), _) => return (self.tell)(Event::NotSent),
+            (_, Some(_)) => Session::new(),
+            _ => return (self.tell)(Event::NoShard),
+        };
+        let way = self.way();
+        if let Some(room) = &self.room {
+            if open.enter(way, &session, room.room(), &[]).await.is_err() {
+                self.lost(link);
+                return (self.tell)(Event::NotSent);
+            }
+        }
+        let number = self.den.as_ref().map_or(0, |den| den.number);
+        self.on_air = Some(OnAir { session, key: FriendKey::new(), salt: random(), slots: random(), number, shown: Words::default(), pace: Pace::default(), joined: self.den.is_some(), since: Instant::now() });
+        self.talk(link, Talk::Hello).await;
+        if self.den.is_some() {
+            let _ = self.send(link).await; // the next look would say the same trouble
+        }
+    }
+
+    /// New places for the friends, and a new key to what is for them.
+    fn mark(&self, on_air: &mut OnAir) {
+        (on_air.key, on_air.salt, on_air.slots) = (FriendKey::new(), random(), random());
+        let room = match (&self.den, &self.room) { (Some(den), _) => den.squad.room(), (_, Some(room)) => *room.room(), _ => return };
+        if let Some(circle) = &self.ear.circle {
+            on_air.slots = circle.slots(&on_air.key, &room, &on_air.session.id(), &on_air.salt);
+        }
+    }
+
+    /// The server let us in. What it says from now on is about this visit.
+    async fn joined(&mut self, link: &mut Line) -> Result<(), String> {
+        let now = Instant::now();
+        if let Some(on_air) = &mut self.on_air {
+            on_air.joined = true;
+            on_air.pace.greet(now);
+        }
+        if let Some(den) = &mut self.den {
+            (den.inside, den.since) = (true, now);
+            // All changes that we missed are here. If our own is not among them, it never will be.
+            let mut left: Vec<Opening> = Vec::new();
+            if let Some(pending) = den.pending.take() {
+                den.squad.withdraw();
+                left.extend(pending.newcomer.map(|shown| shown.opening));
+            }
+            left.extend(den.guests.drain().map(|(_, guest)| guest.opening));
+            left.extend(den.welcome.drain(..).map(|shown| shown.opening));
+            // Who was at our door has waited in vain. That was no wrong try.
+            for _ in left.iter().filter(|opening| opening.short) { self.passed(link).await }
+            // The others may have missed that we stopped.
+            let talk = if self.on_air.is_some() { Talk::Hello } else { Talk::Cut };
+            self.talk(link, talk).await;
+        }
+        self.send(link).await
+    }
+
+    /// Sends what is due now. If nothing is, then at times only a sign that we are still here.
+    async fn send(&mut self, link: &mut Line) -> Result<(), String> {
+        let wanted = self.orders.borrow().on_air(self.terms) == Some(self.done);
+        let Some(mut on_air) = self.on_air.take_if(|on_air| on_air.joined && wanted) else { // if it was cut in this moment, `obey` comes next
+            self.stay(link).await;
+            return Ok(());
+        };
+        let done = self.transmit(link, &mut on_air).await;
+        self.on_air = Some(on_air);
+        if !done? { self.lost(link) }
+        self.stay(link).await;
+        Ok(())
+    }
+
+    /// False if the connection is lost.
+    async fn transmit(&mut self, link: &mut Line, on_air: &mut OnAir) -> Result<bool, String> {
+        let Some(open) = link else { return Ok(true) };
+        let net = self.plan.net;
+        let words = now_words(&self.game, &self.plan).map_err(|ending| format!("{} The comms module is off.", ending.text()))?;
+        let mut words = words.steady(Some(&on_air.shown));
+        if net != Net::Stations { words.also = self.board.on_stations() }
+        let now = Instant::now();
+        let due = on_air.pace.due(now, words.news(&on_air.shown, on_air.pace.ago(now).as_secs() as u32));
+        if due == Due::Nothing || self.den.as_ref().is_some_and(|den| !den.inside) {
+            return Ok(true);
+        }
+        let id = on_air.session.id();
+        if due == Due::All && net != Net::Stations {
+            self.mark(on_air);
+            on_air.number += 1;
+            let marks = Marks { number: on_air.number, time_ms: time_ms(), salt: on_air.salt, slots: on_air.slots };
+            let sealed = self.seal(on_air, &Message::Marks(Box::new(marks)))?;
+            if open.send(&sealed).await.is_err() { return Ok(false) }
+        }
+        on_air.number += 1;
+        // On IFF the friends' part has it all, on the Tacnet only the handle.
+        let (inside, outside) = if net == Net::Iff { (words.also, None) } else { (None, words.also) };
+        let for_friends = match &words.friends {
+            Some(words) => on_air.key.seal(net, &id, on_air.number, words, inside.as_ref())?,
+            None => nothing_for_friends(net),
+        };
+        let time_ms = time_ms();
+        let state = State { number: on_air.number, time_ms, mark: mark(&on_air.salt), for_friends, beacon: words.all.clone(), also: outside };
+        let sealed = self.seal(on_air, &Message::State(state))?;
+        if open.send(&sealed).await.is_err() { return Ok(false) }
+        on_air.pace.sent(now, due);
+        let changed = words != on_air.shown;
+        on_air.shown = words.clone();
+        lock(&self.state).me = Some((id, mine(&words)));
+        (self.tell)(Event::Sent { number: on_air.number, time_ms, words, changed, bytes: sealed.len() });
+        Ok(true)
+    }
+
+    fn seal(&mut self, on_air: &OnAir, message: &Message) -> Result<Vec<u8>, String> {
+        match (&mut self.den, &self.room) {
+            (Some(den), _) => {
+                (den.number, den.said) = (on_air.number, Instant::now());
+                den.squad.seal(message)
+            }
+            (_, Some(room)) => room.seal(&on_air.session, message),
+            _ => Err("There is no key.".into()),
+        }
+    }
+
+    /// Who says nothing has to show at times that they are there: to the server, and in the squad with
+    /// the key, because the server could claim it of anybody.
+    async fn stay(&mut self, link: &mut Line) {
+        if self.on_air.is_none() && self.den.as_ref().is_some_and(|den| den.said.elapsed() >= ALIVE) {
+            self.talk(link, Talk::Alive).await;
+        }
+        let Some(open) = link else { return };
+        if open.wrote.elapsed() >= QUIET && open.wait().await.is_err() { self.lost(link) }
+    }
+
+    fn lost(&mut self, link: &mut Line) {
+        if link.take().is_none() { return }
+        if let Some(on_air) = &mut self.on_air {
+            on_air.joined = false;
+        }
+        if let Some(den) = &mut self.den {
+            den.inside = false;
+            den.seats.clear();
+        }
+        self.opened = Instant::now();
+        lock(&self.state).connected = false;
+        (self.tell)(Event::Lost);
+    }
+
+    // ---- what comes from the server
+
+    async fn receive(&mut self, link: &mut Line, kind: u8, body: &[u8]) -> Result<(), Trouble> {
+        let Some((id, rest)) = body.split_first_chunk::<32>() else {
+            // The only one without an id: our change does not count.
+            if let (kind::STALE, Some(den), Ok(number)) = (kind, &mut self.den, body.try_into().map(u64::from_be_bytes)) {
+                // `keep_house` tries it again, so that nobody can keep us busy with this.
+                if let Some(pending) = den.pending.take_if(|pending| pending.number == number) {
+                    den.squad.withdraw();
+                    den.welcome.extend(pending.newcomer);
+                }
+            }
+            return Ok(());
+        };
+        if self.den.is_some() {
+            return self.receive_in_den(link, kind, id, rest).await;
+        }
+        // On a net for everybody. What still comes from the visit before belongs to nothing any more.
+        let (Some(on_air), Some(group)) = (self.on_air.as_ref().filter(|on_air| on_air.joined), &self.room) else { return Ok(()) };
+        if *id == on_air.session.id() {
+            return Ok(());
+        }
+        match kind {
+            kind::GONE => lock(&self.state).roster.left(id),
+            kind::AWAY => lock(&self.state).roster.away(id),
+            kind::MESSAGE => {
+                let message = group.open(id, rest).ok_or(Refused::NotForUs)?;
+                lock(&self.state).roster.receive(message, group.room(), &self.ear, id, time_ms(), Instant::now())?;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    async fn receive_in_den(&mut self, link: &mut Line, kind: u8, id: &Key, rest: &[u8]) -> Result<(), Trouble> {
+        let Some(den) = &mut self.den else { return Ok(()) };
+        match kind {
+            kind::HERE => { den.seats.insert(*id, true); }
+            kind::AWAY => {
+                den.seats.insert(*id, false);
+                lock(&self.state).roster.away(id);
+            }
+            kind::GONE => {
+                den.seats.remove(id);
+                // They were at the door and went. They learned nothing from us, so it was no try.
+                let mut left = den.guests.remove(id).map(|guest| guest.opening);
+                if let Some(at) = den.welcome.iter().position(|shown| shown.id == *id) {
+                    left = den.welcome.remove(at).map(|shown| shown.opening);
+                }
+                if let Some(pending) = &mut den.pending {
+                    left = pending.newcomer.take_if(|shown| shown.id == *id).map(|shown| shown.opening).or(left);
+                }
+                if left.is_some_and(|opening| opening.short) { self.passed(link).await }
+                lock(&self.state).roster.left(id);
+                self.ally_gone(id);
+            }
+            kind::MESSAGE => {
+                let heard = den.squad.open(id, rest).map_err(|closed| if closed == Closed::Newer { Trouble::Behind } else { Refused::NotForUs.into() })?;
+                den.behind.0 = 0;
+                den.heard.insert(*id, Instant::now());
+                match heard {
+                    // Who does not transmit does not get to see the others.
+                    Heard::Message(message) => if self.on_air.is_some() {
+                        lock(&self.state).roster.receive(*message, &den.squad.room(), &self.ear, id, time_ms(), Instant::now())?;
+                    },
+                    Heard::Talk(talk, newest) => self.hear(link, id, talk, newest).await,
+                }
+            }
+            kind::CHANGE => {
+                let (number, change) = rest.split_first_chunk::<8>().ok_or(Refused::NotForUs)?;
+                self.changed(link, id, u64::from_be_bytes(*number), change).await?;
+            }
+            kind::KNOCK => self.answer_door(link, id, rest).await,
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// The next change of the squad's key.
+    async fn changed(&mut self, link: &mut Line, from: &Key, number: u64, change: &[u8]) -> Result<(), Trouble> {
+        let who = self.name(from);
+        let Some(den) = &mut self.den else { return Ok(()) };
+        if number < den.count { return Ok(()) } // we have it already
+        if number > den.count { return Err(Trouble::Behind) }
+        let mine = *from == den.squad.me.id();
+        let ours = mine && den.pending.as_ref().is_some_and(|pending| pending.number == number);
+        if mine && !ours {
+            return Err(Trouble::End("The squad's key does not fit any more. Join again with the code.".into()));
+        }
+        let done = if ours { den.squad.accepted() } else { den.squad.follow(from, change) };
+        den.count += 1;
+        let mut newcomer = den.pending.take().and_then(|pending| pending.newcomer);
+        let Some(Change { came, went, out }) = done else {
+            den.welcome.extend(newcomer);
+            let who = who.unwrap_or_else(|| "Somebody".into());
+            (self.tell)(Event::Note(format!("{who} sent a change of the squad's key that does not fit. It was left out.")));
+            return Ok(());
+        };
+        if out {
+            let who = who.unwrap_or_else(|| "A member".into());
+            return Err(Trouble::End(format!("{who} took you out of the squad. The old code does not work any more.")));
+        }
+        let now = Instant::now();
+        den.changed = Some(now);
+        if ours { den.renew = next_renewal() }
+        den.heard.extend(came.iter().map(|id| (*id, now)));
+        // Who still had a place did not go by themselves.
+        let removed: Vec<Key> = went.iter().filter(|id| den.seats.contains_key(*id)).copied().collect();
+        for id in &went {
+            den.strays.remove(id);
+            den.out.remove(id);
+            den.heard.remove(id);
+        }
+        if let Some(shown) = newcomer.take_if(|_| ours) {
+            if shown.opening.short { self.passed(link).await }
+        }
+        for id in &removed {
+            let whom = self.name(id).unwrap_or_else(|| "a member who did not transmit".into());
+            let who = if ours { "You".into() } else { who.clone().unwrap_or_else(|| "A member".into()) };
+            (self.tell)(Event::Note(format!("{who} took {whom} out of the squad.")));
+        }
+        for id in &went {
+            self.ally_gone(id);
+            lock(&self.state).roster.left(id);
+        }
+        came.iter().for_each(|_| (self.tell)(Event::Entered));
+        if went.is_empty() {
+            // Somebody else's change came first, so our newcomer still waits at the door.
+            if let (Some(shown), Some(den)) = (newcomer, &mut self.den) { den.welcome.push_front(shown) }
+        } else {
+            self.new_door(link, newcomer).await;
+        }
+        self.change(link).await;
+        Ok(())
+    }
+
+    // ---- the door of the squad
+
+    /// Who has gone knows the old code. The new one follows from the new key, so all have the same.
+    async fn new_door(&mut self, link: &mut Line, newcomer: Option<Shown>) {
+        let Some(den) = &mut self.den else { return };
+        let Some(secrets) = den.squad.door(den.secrets.version.saturating_add(1)) else { return };
+        (den.secrets, den.tried, den.tally, den.correct) = (secrets, 0, Tally::default(), None);
+        let mut waiting: Vec<Key> = newcomer.into_iter().chain(den.welcome.drain(..)).map(|shown| shown.id).collect();
+        waiting.extend(den.guests.drain().map(|(id, _)| id));
+        self.show_door();
+        for id in waiting { self.reply(link, &id, knock::WRONG, &[]).await }
+    }
+
+    fn show_door(&self) {
+        let Some(den) = &self.den else { return };
+        let invite = Code::Invite(self.plan.server.clone(), den.name, den.secrets.long).write();
+        (self.tell)(Event::Door { code: short_text(&den.name, &den.secrets.short), invite, closed: den.tried >= TRIES });
+    }
+
+    async fn talk(&mut self, link: &mut Line, talk: Talk) {
+        let (Some(open), Some(den)) = (link.as_mut(), self.den.as_mut().filter(|den| den.inside)) else { return };
+        let Ok(sealed) = den.squad.talk(&talk) else { return };
+        den.said = Instant::now();
+        if open.send(&sealed).await.is_err() { self.lost(link) }
+    }
+
+    fn count(&mut self, by: i8) {
+        let Some(den) = &mut self.den else { return };
+        let before = den.tried >= TRIES;
+        den.tried = den.tried.saturating_add_signed(by);
+        if before != (den.tried >= TRIES) { self.show_door() }
+    }
+
+    async fn passed(&mut self, link: &mut Line) {
+        self.count(-1);
+        self.tally(link, |tally| tally.passed = tally.passed.saturating_add(1)).await;
+    }
+
+    async fn tally(&mut self, link: &mut Line, add: impl FnOnce(&mut Tally)) {
+        if let Some(den) = &mut self.den { add(&mut den.tally) }
+        self.tell_tally(link).await;
+    }
+
+    async fn tell_tally(&mut self, link: &mut Line) {
+        let Some(den) = self.den.as_mut().filter(|den| den.inside && den.tally != Tally::default() && den.tallied.elapsed() >= Duration::from_secs(1)) else { return };
+        den.tallied = Instant::now();
+        let tally = std::mem::take(&mut den.tally);
+        self.talk(link, Talk::Tally(tally)).await;
+    }
+
+    async fn reply(&mut self, link: &mut Line, to: &Key, what: u8, more: &[u8]) {
+        let Some(open) = link else { return };
+        if open.write(kind::ANSWER, &[to, &[what], more]).await.is_err() { self.lost(link) }
+    }
+
+    /// Somebody wants to come in, and it is our turn.
+    async fn answer_door(&mut self, link: &mut Line, id: &Key, body: &[u8]) {
+        let Some(den) = &mut self.den else { return };
+        let Some(guest) = den.guests.remove(id) else {
+            let short = Opening::is_short(body);
+            if short == Some(true) && den.tried >= TRIES {
+                return self.reply(link, id, knock::CLOSED, &[]).await;
+            }
+            let me = den.squad.me.id();
+            let Some((opening, point)) = Opening::answer(&den.place, &me, id, &den.secrets, body) else { return self.reply(link, id, knock::WRONG, &[]).await };
+            den.guests.insert(*id, Guest { opening, since: Instant::now() });
+            if short == Some(true) {
+                // First it counts, so that nobody gets more guesses by trying at many members at once.
+                self.count(1);
+                self.tally(link, |tally| tally.tried = tally.tried.saturating_add(1)).await;
+            }
+            return self.reply(link, id, knock::COME, &point).await;
+        };
+        match guest.opening.check(body) {
+            Some(package) => {
+                den.welcome.push_back(Shown { id: *id, opening: guest.opening, package });
+                self.change(link).await;
+            }
+            None => {
+                (self.tell)(Event::Wrong);
+                self.tally(link, |tally| tally.wrong = tally.wrong.saturating_add(1)).await;
+                self.reply(link, id, knock::WRONG, &[]).await;
+            }
+        }
+    }
+
+    /// Makes the next change of the key, if there is one to make: takes it from those who are gone, lets
+    /// somebody in, or only makes a new one, so that a stolen key is not good for ever.
+    async fn change(&mut self, link: &mut Line) {
+        let (Some(open), Some(den)) = (link.as_mut(), self.den.as_mut().filter(|den| den.inside && den.pending.is_none())) else { return };
+        let (number, now, members) = (den.count, Instant::now(), den.squad.members());
+        den.out.retain(|id| members.contains(id));
+        let gone: Vec<Key> = den.strays.iter().filter(|(_, due)| **due <= now).map(|(id, _)| *id).chain(den.out.iter().copied()).collect::<HashSet<_>>().into_iter().collect();
+        // It is pending before it is on the way, as this can end at any moment.
+        let sent = if !gone.is_empty() {
+            let Some(change) = den.squad.remove(&gone) else {
+                den.strays.clear();
+                return den.out.clear();
+            };
+            den.pending = Some(Pending { number, newcomer: None });
+            open.change(number, None, &change, &gone.concat()).await
+        } else if let Some(shown) = den.welcome.pop_front() {
+            let Some((change, welcome)) = den.squad.add(&shown.id, &shown.package) else { return self.reply(link, &shown.id, knock::WRONG, &[]).await };
+            let entrance = Entrance { welcome, secrets: den.secrets.clone(), tried: den.tried.saturating_sub(u8::from(shown.opening.short)), count: number + 1 };
+            let (id, way_in) = (shown.id, shown.opening.let_in(&entrance));
+            den.pending = Some(Pending { number, newcomer: Some(shown) });
+            open.change(number, Some(&id), &change, &way_in).await
+        } else if den.renew <= now && members.len() > 1 {
+            let Some(change) = den.squad.renew() else { return den.renew = next_renewal() };
+            den.pending = Some(Pending { number, newcomer: None });
+            open.change(number, None, &change, &[]).await
+        } else {
+            return;
+        };
+        if sent.is_err() { self.lost(link) }
+    }
+
+    /// What has to be done from time to time.
+    async fn keep_house(&mut self, link: &mut Line) {
+        // After a pause of the whole computer, nobody has had the time to be heard.
+        let paused = self.kept.elapsed() > Duration::from_secs(30);
+        let (Some(den), true) = (self.den.as_mut().filter(|den| den.inside), link.is_some()) else { return };
+        let (now, me) = (Instant::now(), den.squad.me.id());
+        if paused { den.since = now }
+        if den.changed.is_some_and(|at| at.elapsed() >= PAST) {
+            den.changed = None;
+            den.squad.forget_past();
+        }
+        let (members, rank) = (den.squad.members(), den.rank());
+        den.strays.retain(|id, _| !den.seats.contains_key(id));
+        for id in members.iter().filter(|id| **id != me && !den.seats.contains_key(*id)) {
+            den.strays.entry(*id).or_insert(now + Duration::from_secs(1) + Duration::from_secs(4) * rank);
+        }
+        if den.since.elapsed() >= GRACE {
+            let since = den.since;
+            let dead = |id: &&Key| den.heard.get(*id).copied().unwrap_or(since).elapsed() >= DEAD + Duration::from_secs(10) * rank;
+            let dead: Vec<Key> = members.iter().filter(|id| **id != me).filter(dead).copied().collect();
+            den.out.extend(dead);
+        }
+        let old: Vec<Key> = den.guests.iter().filter(|(_, guest)| guest.since.elapsed() > 2 * DOOR).map(|(id, _)| *id).collect();
+        let vain = old.iter().filter_map(|id| den.guests.remove(id)).filter(|guest| guest.opening.short).count();
+        let repeat = members.len() > 1 && (rank == 0 && den.repeated.elapsed() >= REPEAT || den.correct.is_some_and(|at| at <= now));
+        if repeat { (den.repeated, den.correct) = (now, None) }
+        let late = den.ally.late();
+        let again = self.me.as_ref().and_then(|me| den.ally.again(me));
+        for _ in 0..vain { self.passed(link).await }
+        if let Some(id) = late {
+            self.talk(link, Talk::Ally { to: id, step: Step::No }).await;
+            self.sight(id, Sight::Over("There was no answer for two minutes."));
+        }
+        if let Some((to, steps)) = again {
+            for step in steps { self.talk(link, Talk::Ally { to, step }).await }
+        }
+        if repeat { self.tell_door(link).await }
+        self.change(link).await;
+    }
+
+    async fn tell_door(&mut self, link: &mut Line) {
+        let Some(den) = &self.den else { return };
+        let talk = Talk::Door { secrets: den.secrets.clone(), tried: den.tried };
+        self.talk(link, talk).await;
+    }
+
+    // ---- what members say to each other, and what the player wants
+
+    async fn hear(&mut self, link: &mut Line, from: &Key, talk: Talk, newest: bool) {
+        let Some(den) = &mut self.den else { return };
+        match talk {
+            Talk::Cut => {
+                lock(&self.state).roster.left(from);
+                self.ally_gone(from);
+            }
+            Talk::Alive => {}
+            Talk::Hello => if let Some(on_air) = &mut self.on_air {
+                on_air.pace.greet(Instant::now() + Duration::from_millis(u64::from(u16::from_be_bytes(random())) % 1000));
+            },
+            // What was said before the last change is about the code before it.
+            Talk::Door { .. } | Talk::Tally(_) if !newest => {}
+            Talk::Door { secrets, tried } => {
+                if secrets.replace(&den.secrets) {
+                    (den.secrets, den.tried, den.correct, den.repeated) = (secrets, tried, None, Instant::now());
+                    self.show_door();
+                } else if secrets == den.secrets {
+                    (den.correct, den.repeated) = (None, Instant::now());
+                    let more = tried.saturating_sub(den.tried).min(i8::MAX as u8) as i8;
+                    self.count(more);
+                } else {
+                    den.correct.get_or_insert(Instant::now() + Duration::from_secs(2) * den.rank());
+                }
+            }
+            Talk::Tally(Tally { tried, passed, wrong }) => {
+                self.count((i16::from(tried) - i16::from(passed)).clamp(-100, 100) as i8);
+                (0..wrong.min(TRIES)).for_each(|_| (self.tell)(Event::Wrong));
+            }
+            Talk::Ally { to, step } => {
+                let me = den.squad.me.id();
+                if to != me { return }
+                let known = self.on_air.is_some() && lock(&self.state).roster.members.contains_key(from);
+                let Some(mine) = self.me.as_ref().filter(|_| known) else {
+                    if matches!(step, Step::Ask { .. }) { self.talk(link, Talk::Ally { to: *from, step: Step::No }).await }
+                    return;
+                };
+                let said = den.ally.hear(mine, &me, from, step);
+                self.said(link, *from, said).await;
+            }
+        }
+    }
+
+    async fn act(&mut self, link: &mut Line, act: Act) {
+        let Some(den) = &mut self.den else { return };
+        if link.is_none() || !den.inside { return }
+        match act {
+            Act::NewCode => {
+                den.secrets = Secrets { version: den.secrets.version.saturating_add(1), short: letters(), long: random() };
+                den.tried = 0;
+                self.show_door();
+                self.tell_door(link).await;
+            }
+            Act::Ally(id) => {
+                let there = lock(&self.state).roster.members.get(&id).is_some_and(|member| member.friend.is_none() && !member.is_lost(Instant::now()));
+                if !there || self.on_air.is_none() || self.me.is_none() { return }
+                let said = den.ally.ask(&den.squad.me.id(), id);
+                self.said(link, id, said).await;
+            }
+            Act::Remove(id) => {
+                if id != den.squad.me.id() { den.out.insert(id); }
+                self.change(link).await;
+            }
+            Act::RemoveSilent => if self.on_air.is_some() {
+                let quiet = den.quiet(|id| lock(&self.state).roster.members.contains_key(id)).0;
+                den.out.extend(quiet);
+                self.change(link).await;
+            },
+            Act::Answer(id, yes, number) => {
+                let Some(mine) = &self.me else { return };
+                let said = den.ally.answer(mine, &id, yes, number.as_deref());
+                self.said(link, id, said).await;
+            }
+        }
+    }
+
+    async fn said(&mut self, link: &mut Line, with: Key, (steps, sight): (Vec<Step>, Option<Sight>)) {
+        for step in steps {
+            self.talk(link, Talk::Ally { to: with, step }).await;
+        }
+        let Some(sight) = sight else { return };
+        if let (Sight::Done(id), Some(me)) = (&sight, &self.me) {
+            let name = friends::free_name(&self.friends, &self.callsign(&with), id);
+            match friends::add(me, &mut self.friends, &name, *id) {
+                Ok(name) => (self.tell)(Event::Friend(Friend { name, id: *id })),
+                Err(_) => return self.sight(with, Sight::Over("Your friends list is full.")),
+            }
+            self.recognise();
+        }
+        self.sight(with, sight);
+    }
+
+    /// The player has changed the friends list, maybe while they were on the other net.
+    fn know(&mut self) {
+        let friends = self.news.borrow_and_update().clone();
+        if friends != self.friends {
+            self.friends = friends;
+            self.recognise();
+        }
+    }
+
+    /// From now on it is these friends whom we recognise, and who can open what is for them.
+    fn recognise(&mut self) {
+        let Some(me) = &self.me else { return };
+        if self.plan.net == Net::Stations { return }
+        self.ear.circle = Some(Circle::new(me, &self.friends));
+        // New marks go out with the next message to all.
+        if let Some(on_air) = &mut self.on_air { on_air.pace.greet(Instant::now()) }
+        let mut state = lock(&self.state);
+        match (&self.den, &self.room) {
+            (Some(den), _) => state.roster.recognise(&den.squad.room(), &self.ear),
+            (_, Some(room)) => state.roster.recognise(room.room(), &self.ear),
+            _ => {}
+        }
+        // Who is no friend any more is nobody on the IFF net, and in the squad comes back as a stranger.
+        let names: Vec<&String> = self.friends.iter().map(|friend| &friend.name).collect();
+        state.roster.members.retain(|_, member| member.friend.as_ref().is_none_or(|name| names.contains(&name)));
+    }
+
+    fn name(&self, id: &Key) -> Option<String> {
+        lock(&self.state).roster.members.get(id).map(|member| member.beacon.callsign.clone()).filter(|name| !name.is_empty())
+    }
+
+    fn callsign(&self, id: &Key) -> String {
+        self.name(id).unwrap_or_else(|| "Friend".into())
+    }
+
+    fn sight(&self, id: Key, sight: Sight) {
+        (self.tell)(Event::Ally { id, name: self.callsign(&id), sight });
+    }
+
+    fn ally_gone(&mut self, id: &Key) {
+        if self.den.as_mut().and_then(|den| den.ally.end(Some(id))).is_some() {
+            self.sight(*id, Sight::Over("They stopped transmitting."));
+        }
+    }
+
+    /// Says who came and who went, and how the group is now.
+    fn announce(&mut self) {
+        let Some(on_air) = &self.on_air else {
+            let others = self.den.as_ref().map(|den| den.squad.members().len() - 1);
+            if others != self.crew {
+                self.crew = others;
+                others.into_iter().for_each(|others| (self.tell)(Event::Crew(others)));
+            }
+            return;
+        };
+        self.crew = None;
+        let now = Instant::now();
+        let mut state = lock(&self.state);
+        state.roster.sweep(now);
+        (state.silent, state.away) = (0, 0);
+        if let Some(den) = self.den.as_ref().filter(|_| on_air.since.elapsed() >= Duration::from_secs(4)) {
+            let (silent, away) = den.quiet(|id| state.roster.members.contains_key(id));
+            (state.silent, state.away) = (silent.len(), away);
+        }
+        drop(state);
+        let everybody = self.board.snapshot(); // this locks all nets, also ours
+        let state = lock(&self.state);
+        let members = &state.roster.members;
+        let tell = &self.tell;
+        self.present.retain_mut(|(id, name, lost)| {
+            let member = members.get(id);
+            let is_lost = member.is_some_and(|member| member.is_lost(now));
+            match (member, *lost, is_lost) {
+                (None, dropped, _) => tell(Event::Gone { name: name.clone(), dropped }),
+                (_, false, true) => tell(Event::Faded(name.clone())),
+                (_, true, false) => tell(Event::Here(name.clone())),
+                _ => {}
+            }
+            *lost = is_lost;
+            member.is_some()
+        });
+        for (id, member) in members {
+            if !self.present.iter().any(|(known, ..)| known == id) {
+                let name = match (&member.friend, member.beacon.callsign.as_str()) {
+                    (Some(friend), "") => format!("Your friend {friend}"),
+                    (Some(friend), callsign) if friend == callsign => format!("Your friend {friend}"),
+                    (Some(friend), callsign) => format!("{callsign} (your friend {friend})"),
+                    (None, callsign) => callsign.into(),
+                };
+                tell(Event::Here(name.clone()));
+                self.present.push((*id, name, false));
+            }
+        }
+        tell(Event::Group(everybody));
+    }
+}
+
+enum Trouble {
+    Refused(Refused),
+    /// A change of the key is missing here.
+    Behind,
+    End(String),
+}
+
+impl From<Refused> for Trouble {
+    fn from(refused: Refused) -> Trouble {
+        Trouble::Refused(refused)
+    }
+}
+
+async fn next(link: &mut Link) -> Result<(u8, Vec<u8>), String> {
+    match timeout(DOOR, link.from.recv()).await {
+        Ok(Some(frame)) => Ok(frame),
+        Ok(None) => Err("The connection was lost.".into()),
+        Err(_) => Err("There was no answer. Try again.".into()),
+    }
+}
+
+/// All that the player sends, no matter to whom.
+fn mine(words: &Words) -> Beacon {
+    let friends = words.friends.clone().unwrap_or_default();
+    let all = words.all.clone();
+    Beacon {
+        callsign: if all.callsign.is_empty() { friends.callsign } else { all.callsign },
+        handle: all.handle.or(friends.handle),
+        ship: all.ship.or(friends.ship),
+        place: all.place.or(friends.place),
+        ..all
+    }
+}
+
+fn time_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_millis() as u64)
+}
