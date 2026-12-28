@@ -12,8 +12,9 @@ pub const KEYS: &str = include_str!("../release-keys.pub");
 
 const PLAIN: &[u8] = b"ssh-ed25519";
 const TOUCHED: &[u8] = b"sk-ssh-ed25519@openssh.com";
-/// What a security key says about the person: somebody touched it.
-const PRESENT: u8 = 1;
+/// What a security key says about the person: somebody touched it, and entered its PIN. So a stolen
+/// one is not enough.
+const PRESENT: u8 = 1 | 4;
 
 pub fn namespace(version: &str) -> String {
     format!("versesquawk-release-{version}")
@@ -68,7 +69,7 @@ fn check(keys: &str, namespace: &str, message: &[u8], signature: &str) -> Option
     let signature = Signature::from_bytes(proof.text()?.try_into().ok()?);
     if kind == TOUCHED {
         let (flags, counter) = (proof.take(1)?, proof.take(4)?);
-        if flags[0] & PRESENT == 0 { return None }
+        if flags[0] & PRESENT != PRESENT { return None }
         said = [&Sha256::digest(key.text()?)[..], flags, counter, &Sha256::digest(&said)[..]].concat();
     } else if kind != PLAIN {
         return None;
@@ -117,10 +118,19 @@ pub mod pretend {
 mod tests {
     use super::*;
 
+    /// Made with the real security key, through Windows and its `ssh-keygen`.
+    #[test]
+    fn the_real_key_is_accepted() {
+        let (trial, proof) = (b"VerseSquawk trial\n", include_str!("../tests/data/trial.sig"));
+        assert!(is_from_us(KEYS, "0.0.0", trial, proof));
+        assert!(!is_from_us(KEYS, "0.5.0", trial, proof));
+        assert!(!is_from_us(KEYS, "0.0.0", b"VerseSquawk trial", proof));
+    }
+
     #[test]
     fn only_our_keys_count_and_only_for_this_version() {
         let keys = format!("# notes\n{}{}", pretend::key(1, true).2, pretend::key(2, false).2);
-        for (seed, flags) in [(1, Some(1)), (1, Some(5)), (2, None)] {
+        for (seed, flags) in [(1, Some(5)), (2, None)] {
             let good = pretend::sign(seed, flags, "0.5.0", b"list");
             assert!(is_from_us(&keys, "0.5.0", b"list", &good));
             assert!(is_from_us(&keys, "0.5.0", b"list", &good.replace('\n', "\r\n")));
@@ -141,8 +151,10 @@ mod tests {
             }
             assert!(!is_from_us(&keys, "0.5.0", b"list", &armour(&[&blob[..], b"x"].concat())));
         }
-        assert!(!is_from_us(&keys, "0.5.0", b"list", &pretend::sign(3, Some(1), "0.5.0", b"list")), "a stranger's key");
-        assert!(!is_from_us(&keys, "0.5.0", b"list", &pretend::sign(1, Some(0), "0.5.0", b"list")), "nobody touched it");
+        assert!(!is_from_us(&keys, "0.5.0", b"list", &pretend::sign(3, Some(5), "0.5.0", b"list")), "a stranger's key");
+        for flags in [0, 1, 4] {
+            assert!(!is_from_us(&keys, "0.5.0", b"list", &pretend::sign(1, Some(flags), "0.5.0", b"list")), "without a touch or the PIN");
+        }
         for bad in ["", "-----BEGIN SSH SIGNATURE-----", "-----BEGIN SSH SIGNATURE----------END SSH SIGNATURE-----"] {
             assert!(!is_from_us(&keys, "0.5.0", b"list", bad));
         }

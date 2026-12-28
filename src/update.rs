@@ -496,7 +496,7 @@ mod tests {
     fn a_cancelled_one_ends() {
         let (package, wanted) = package("cancelled");
         let sums = format!("{}  one\n{}  two\n", sum(b"new one"), sum(b"new two")).into_bytes();
-        let proof = signed::pretend::sign(1, Some(1), "9.0.0", &sums).into_bytes();
+        let proof = signed::pretend::sign(1, Some(5), "9.0.0", &sums).into_bytes();
         let site = site(vec![("SHA256SUMS", sums), ("SHA256SUMS.sig", proof), ("one", b"new one".to_vec()), ("two", b"new two".to_vec())]);
         assert_eq!(package.fill(&site, &wanted, &AtomicBool::new(true), |_| {}).unwrap_err(), CANCELLED);
         std::fs::remove_dir_all(&package.folder).unwrap();
