@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tao::dpi::LogicalSize;
 use tao::event::{Event as Happened, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
@@ -74,6 +74,9 @@ enum Ask {
     Trust,
     Passphrase { text: String },
     Choose { net: Net, choice: Choice },
+    /// The squad for the next agreement: its code, an invite, or nothing for a new one. Whoever is in
+    /// another one leaves it.
+    Squad { code: String },
     /// The player agreed to these terms: the comms module may connect. Nothing about them is sent yet.
     Agree { net: Net, terms: u64 },
     /// The player held the button down to the end. Good only while the module runs with these terms.
@@ -95,6 +98,9 @@ enum Ask {
     Silent,
     /// The player's own telemetry for other programs on this computer.
     Mirror { on: bool, actions: bool },
+    /// The API for other programs on this computer, and made-up players in it.
+    Api { on: bool, port: u16 },
+    Demo { on: bool },
     /// Asks GitHub for a newer version now, or switches asking on and off.
     Look,
     Watch { on: bool },
@@ -281,6 +287,7 @@ fn main() {
                     match &other {
                         Ask::Join { net, .. } | Ask::Leave { net: Some(net) } => off(*net),
                         Ask::Choose { net, .. } => change(*net),
+                        Ask::Squad { .. } => off(Net::Tacnet),
                         Ask::Leave { net: None } | Ask::Restore { .. } => Net::ALL.into_iter().for_each(off),
                         _ => {}
                     }
@@ -547,9 +554,12 @@ impl Desk {
                 (_, Ask::Trust) => self.trusted(),
                 (_, Ask::Passphrase { text }) => self.passphrase(Zeroizing::new(text)),
                 (_, Ask::Choose { net: of, choice }) => { net = of; self.choose(net, choice) }
+                (_, Ask::Squad { code }) => { net = Net::Tacnet; self.squad(&code) }
                 (_, Ask::Agree { net, terms }) => { self.agree(net, terms); Ok(()) }
                 (_, Ask::Leave { net }) => { self.leave(net); Ok(()) }
                 (_, Ask::Mirror { on, actions }) => { self.mirror(on, actions); Ok(()) }
+                (_, Ask::Api { on, port }) => { self.set_api(on, port); Ok(()) }
+                (_, Ask::Demo { on }) => { self.demo(on); Ok(()) }
                 (_, Ask::Befriend { name, code }) => { self.befriend(&name, &code); Ok(()) }
                 (_, Ask::Unfriend { name }) => { self.unfriend(&name); Ok(()) }
                 (_, Ask::Restore { data, password }) => { self.restore(&data, &Zeroizing::new(password)); Ok(()) }
@@ -568,6 +578,7 @@ impl Desk {
         self.say(json!({ "is": "start", "nets": nets, "servers": servers, "last": self.profile.last, "problem": self.broken }));
         self.show_friends(None);
         self.show_mirror(None);
+        self.show_api(None);
     }
 
     /// It is off at every start, and works without any net.
@@ -593,6 +604,66 @@ impl Desk {
     fn show_mirror(&self, problem: Option<String>) {
         let port = self.options.mirror_port.unwrap_or(versesquawk::mirror::PORT);
         self.say(json!({ "is": "mirror", "on": lock(&self.watched).mirror.is_some(), "port": port, "problem": problem }));
+    }
+
+    /// The port of the API, or None if it is off. An option at the start counts more than what is saved.
+    fn api_port(&self) -> Option<u16> {
+        let saved = &self.profile.api;
+        let on = !self.options.no_api && (self.options.api_port.is_some() || !saved.off);
+        on.then(|| self.options.api_port.or(saved.port).unwrap_or(api::PORT))
+    }
+
+    /// Another port, or no API at all. It counts at once and is kept.
+    fn set_api(&mut self, on: bool, port: u16) {
+        let mut problem = None;
+        let (before, open) = (self.api_port(), self.local.is_some());
+        if on && before != Some(port) {
+            // Only a port that can be opened is taken over. What runs goes on until then.
+            match api::open_door(Some(port)) {
+                Ok(door) if open => {
+                    self.local = None;
+                    match api::open(&self.home.join("api.json"), door, self.board.clone()) { Ok(local) => self.local = Some(local), Err(why) => problem = Some(why) }
+                }
+                Ok(_) => {}
+                Err(why) => problem = Some(why.lines().next().unwrap_or_default().to_string()),
+            }
+        }
+        if problem.is_none() {
+            (self.options.no_api, self.options.api_port) = (false, None);
+            (self.profile.api.off, self.profile.api.port) = (!on, Some(port).filter(|port| *port != api::PORT));
+            if !on { self.local = None; self.board.demo(false, Instant::now()) }
+            problem = vault::save(&self.home.join("profile"), &self.profile).err();
+            if on && self.local.is_none() && self.seats.iter().any(|seat| seat.running.is_some()) { problem = self.open_local().err().or(problem) }
+        }
+        self.show_api(problem);
+        if before != self.api_port() {
+            for net in Net::ALL { let _ = self.offer(net); } // the terms name the port
+        }
+    }
+
+    /// It needs no net and no server, and is off at every start.
+    fn demo(&mut self, on: bool) {
+        self.board.demo(on, Instant::now());
+        let problem = match on {
+            true if self.api_port().is_none() => Some("Switch the API on first.".into()),
+            true => self.open_local().err(),
+            false => None,
+        };
+        if problem.is_some() { self.board.demo(false, Instant::now()) }
+        self.rest_local();
+        self.show_api(problem);
+    }
+
+    /// The API closes with the last net, unless the demo needs it.
+    fn rest_local(&mut self) {
+        if !self.board.has_demo() && self.seats.iter().all(|seat| seat.running.is_none()) { self.local = None }
+    }
+
+    /// The page gets to know where the password is, and not the password.
+    fn show_api(&self, problem: Option<String>) {
+        let port = self.api_port();
+        let set = self.options.api_port.or(self.profile.api.port).unwrap_or(api::PORT);
+        self.say(json!({ "is": "api", "on": port.is_some(), "port": port.unwrap_or(set), "usual": api::PORT, "open": self.local.is_some(), "demo": self.board.has_demo(), "file": self.home.join("api.json").display().to_string(), "problem": problem }));
     }
 
     fn me(&self) -> Option<Identity> {
@@ -686,17 +757,21 @@ impl Desk {
         }
     }
 
-    /// `at` is the address of a server that the player trusts, or a server code. An invite has its own.
+    /// `at` is the address of a server that the player trusts, a server code, or an invite, which has its own.
     fn join(&mut self, net: Net, at: &str, code: &str, callsign: &str, choice: Choice) -> Result<(), String> {
         self.leave(Some(net));
         self.joining = net;
-        let at = at.trim();
+        // An invite can stand where the server is asked for.
+        let (at, code) = match (net, code.trim(), Code::read(at.trim())) {
+            (Net::Tacnet, "", Ok(Code::Invite(..))) => ("", at.trim()),
+            (_, code, _) => (at.trim(), code),
+        };
         let server = |profile: &Profile| match profile.server(at) {
             Some(server) => Ok(server),
             None if at.is_empty() => Err("Choose a server, or paste the code of one.".to_string()),
-            None => match Code::read(at)? { Code::Server(server) => Ok(server), _ => Err("This is not a server code. One starts with tps2.".into()) },
+            None => match Code::read(at)? { Code::Server(server) | Code::Invite(server, ..) => Ok(server), _ => Err("This is not a server code. One starts with tps2.".into()) },
         };
-        let (server, entry) = match (net, code.trim()) {
+        let (server, entry) = match (net, code) {
             (Net::Iff | Net::Stations, _) | (_, "") => (server(&self.profile)?, Entry::New),
             (_, code) => match read_short(code) {
                 Some((squad, secret)) => (server(&self.profile)?, Entry::Code { squad, secret: Secret::Short(secret) }),
@@ -716,6 +791,29 @@ impl Desk {
                 Ok(())
             }
         }
+    }
+
+    /// Another squad, on the page of the Tacnet. The player has to agree to it like to every other one.
+    fn squad(&mut self, code: &str) -> Result<(), String> {
+        let Some(plan) = self.seats[Net::Tacnet as usize].plan.clone() else { return Ok(()) };
+        let code = code.trim();
+        let entry = match (read_short(code), code) {
+            (_, "") => Ok(Entry::New),
+            (Some((squad, secret)), _) => Ok(Entry::Code { squad, secret: Secret::Short(secret) }),
+            _ if !code.contains('.') => Err("A squad code has nine letters and digits, such as K7M2Q-83TF.".to_string()),
+            _ => match Code::read(code) {
+                Ok(Code::Invite(server, ..)) if server != plan.server => return self.join(Net::Tacnet, "", code, &plan.callsign, plan.choice),
+                Ok(Code::Invite(_, squad, secret)) => Ok(Entry::Code { squad, secret: Secret::Long(secret) }),
+                Ok(_) => Err("This is no invite to a squad.".into()),
+                Err(why) => Err(why),
+            },
+        };
+        let entry = entry.unwrap_or_else(|why| { self.say(json!({ "is": "squad", "net": Net::Tacnet, "problem": why })); Entry::New });
+        let seat = &mut self.seats[Net::Tacnet as usize];
+        if let Some(plan) = &mut seat.plan { plan.entry = entry }
+        seat.fresh = true;
+        if let Some((server, den)) = seat.den.take() { give_up(server, den, &self.jobs) }
+        self.offer(Net::Tacnet)
     }
 
     /// The player looked at the certificate and trusts the server.
@@ -748,7 +846,7 @@ impl Desk {
     fn passphrase(&mut self, text: Zeroizing<String>) -> Result<(), String> {
         let Some(port) = self.asking.filter(|_| self.seats[self.joining as usize].plan.is_some()) else { return Ok(()) };
         self.say(json!({ "is": "busy", "text": "Reading telemetry" }));
-        let source = Source { port, passphrase: Zeroizing::new(text.trim().to_string()), folder: None };
+        let source = Source { port, passphrase: Zeroizing::new(text.trim().to_string()), folder: None, log: None };
         match share::listen_with(source.clone()) {
             Ok(game) => {
                 *lock(&self.typed) = Some(source);
@@ -785,20 +883,21 @@ impl Desk {
 
     /// Shows the terms for the next connection. Earlier ones cannot be agreed to any more.
     fn offer(&mut self, net: Net) -> Result<(), String> {
+        let api = self.api_port();
         let seat = &mut self.seats[net as usize];
         seat.open = None;
         // While its module still ends, this waits for `ended`.
         let (Some(plan), None) = (&seat.plan, seat.running) else { return Ok(()) };
         let Some(game) = lock(&self.watched).game.clone() else { return Ok(()) };
         let now = share::now_words(&game, plan).map_err(Ending::text)?;
-        let port = (!self.options.no_api).then(|| self.options.api_port.unwrap_or(api::PORT));
         let more = [("In this window", vec!["The log shows every message as it is sent. It is not saved.".to_string()])];
-        let terms = share::terms(plan, port, &now, &more, "Hold the button to the end, every time.", "Press the button again to end a transmission. Disconnect or close this window to end the connection.");
+        let terms = share::terms(plan, api, &now, &more, "Hold the button to the end, every time.", "Press the button again to end a transmission. Hold Disconnect beside it for a second, or close this window, to end the connection.");
+        let squad = match &plan.entry { Entry::Code { squad, .. } | Entry::Back(squad) if net == Net::Tacnet => Some(String::from_utf8_lossy(squad).into_owned()), _ => None };
         let terms: Vec<Value> = terms.iter().map(|(head, lines)| json!({ "head": head, "lines": lines })).collect();
         lock(&self.watched).plans[net as usize] = Some(plan.clone());
         let id = ISSUED.fetch_add(1, Ordering::SeqCst) + 1;
         seat.open = Some(id);
-        let message = json!({ "is": "terms", "id": id, "terms": terms, "net": net, "server": plan.server.address, "callsign": plan.callsign, "starts": net == Net::Tacnet && matches!(plan.entry, Entry::New), "back": matches!(plan.entry, Entry::Back(_)) });
+        let message = json!({ "is": "terms", "id": id, "terms": terms, "net": net, "server": plan.server.address, "callsign": plan.callsign, "starts": net == Net::Tacnet && matches!(plan.entry, Entry::New), "back": matches!(plan.entry, Entry::Back(_)), "squad": squad });
         self.say(message);
         Ok(())
     }
@@ -825,8 +924,9 @@ impl Desk {
 
     /// The page and API for this computer.
     fn open_local(&mut self) -> Result<(), String> {
-        if self.local.is_none() && !self.options.no_api {
-            self.local = Some(api::open(&self.home.join("api.json"), api::open_door(self.options.api_port)?, self.board.clone())?);
+        if let (None, Some(port)) = (&self.local, self.api_port()) {
+            self.local = Some(api::open(&self.home.join("api.json"), api::open_door(Some(port))?, self.board.clone())?);
+            self.show_api(None);
         }
         Ok(())
     }
@@ -882,9 +982,8 @@ impl Desk {
             }
             _ => {}
         }
-        if self.seats.iter().all(|seat| seat.running.is_none()) {
-            self.local = None;
-        }
+        self.rest_local();
+        self.show_api(None);
         self.rest();
         let (text, failed) = match end { Ok(text) => (text, false), Err(text) => (text, true) };
         self.say(json!({ "is": "ended", "net": net, "text": text, "failed": failed }));

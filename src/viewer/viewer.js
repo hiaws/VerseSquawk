@@ -41,6 +41,7 @@ function line(body, who, notes, heard) {
 }
 
 function draw(group) {
+  document.title = group.demo ? "VerseSquawk, demo" : "VerseSquawk";
   if (!group.me) return hide(Object.values(group.nets).some((net) => net?.connected) ? "You are not transmitting. Nobody sees you, and you see nobody." : "The server cannot be reached. Trying again.");
   const body = $("list").tBodies[0];
   body.replaceChildren();
@@ -50,7 +51,7 @@ function draw(group) {
   }
   $("list").hidden = false;
   const others = group.contacts.length;
-  $("state").textContent = Object.values(group.nets).some((net) => net && !net.connected) ? "A server cannot be reached. Trying again."
+  $("state").textContent = group.demo ? "Demo: everybody here is made up. Switch it off in VerseSquawk to see your contacts." : Object.values(group.nets).some((net) => net && !net.connected) ? "A server cannot be reached. Trying again."
     : others === 0 ? "Nobody else is here yet." : others === 1 ? "1 other player is here." : others + " other players are here.";
   const { silent = 0, away = 0 } = group.nets.tacnet || {};
   $("silent").hidden = silent + away === 0;

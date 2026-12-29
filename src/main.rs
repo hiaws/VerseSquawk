@@ -29,6 +29,7 @@ const USAGE: &str = "usage:
   versesquawk-terminal servers forget ADDRESS
   versesquawk-terminal mirror                    pass your own telemetry on to programs on this computer
   versesquawk-terminal mirror --actions          the same, and let them press actions in the game
+  versesquawk-terminal demo                      made-up players in the API, to try your own program with
   versesquawk-terminal update                    get the newest version from GitHub
 
 options:
@@ -104,6 +105,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
         ["servers", "forget", address] => forget_server(&file, address),
         ["mirror"] => mirror(&o, false),
         ["mirror", "--actions"] => mirror(&o, true),
+        ["demo"] => demo(&o, &home),
         _ => Err(USAGE.into()),
     }
 }
@@ -118,6 +120,21 @@ fn mirror(o: &Options, actions: bool) -> Result<(), String> {
     println!("Your telemetry is at 127.0.0.1:{}, for programs on this computer that have the game's passphrase.", mirror.port);
     println!("It is the game's own service, byte by byte, with everything in it, also your money and CrimeStat.");
     println!("{}", if actions { "These programs can also press actions in the game." } else { "Actions in the game are refused. To allow them: versesquawk-terminal mirror --actions" });
+    println!("Ctrl+C stops it.");
+    tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?.block_on(stop());
+    Ok(())
+}
+
+/// The API with made-up players, for whoever writes a program that reads it, until Ctrl+C.
+fn demo(o: &Options, home: &Path) -> Result<(), String> {
+    let board = Board::default();
+    board.demo(true, std::time::Instant::now());
+    std::fs::create_dir_all(home).map_err(|e| format!("{}: {e}", home.display()))?;
+    let file = home.join("api.json");
+    let local = api::open(&file, api::open_door(o.api_port)?, board)?;
+    println!("The API answers with made-up players. Nothing is sent, and nobody real is in it.");
+    println!("Look at them in a browser: {}", local.url);
+    println!("Address and password for your program: {}", file.display());
     println!("Ctrl+C stops it.");
     tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?.block_on(stop());
     Ok(())
@@ -308,7 +325,7 @@ fn find_game(o: &Options) -> Result<watch::Receiver<Game>, String> {
         (_, Found::Game(game, _)) => Ok(game),
         (port, Found::Ask(why)) => {
             why.iter().for_each(|why| println!("{why}"));
-            share::listen_with(Source { port, passphrase: ask_passphrase()?, folder: None }).map_err(|ending| ending.text().into())
+            share::listen_with(Source { port, passphrase: ask_passphrase()?, folder: None, log: None }).map_err(|ending| ending.text().into())
         }
     }
 }

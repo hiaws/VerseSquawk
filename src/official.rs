@@ -20,6 +20,8 @@ static EMPTY: LazyLock<Value> = LazyLock::new(|| serde_json::from_str(include_st
 /// What this program knows about a player besides the message.
 pub struct About<'a> {
     pub me: bool,
+    /// Made up, see `demo`.
+    pub demo: bool,
     /// The name that the player gave this friend.
     pub friend: Option<&'a str>,
     /// Whether they are in the player's squad.
@@ -111,6 +113,7 @@ pub fn frame(beacon: &Beacon, about: &About) -> Value {
         "callsign": Some(&beacon.callsign).filter(|callsign| !callsign.is_empty()),
         "handle": beacon.handle,
         "me": about.me,
+        "demo": about.demo,
         // Two facts that do not depend on each other. A net that comes later needs no new meaning.
         "friend": about.friend.is_some(),
         "friend_name": about.friend,
@@ -136,7 +139,7 @@ mod tests {
     use super::*;
     use crate::model::{Condition, Craft};
 
-    const ABOUT: About = About { me: false, friend: None, group: true, nets: &[Net::Tacnet], age_s: 1, lost: false };
+    const ABOUT: About = About { me: false, demo: false, friend: None, group: true, nets: &[Net::Tacnet], age_s: 1, lost: false };
 
     #[test]
     fn has_the_names_of_the_game_and_never_claims_what_was_not_sent() {

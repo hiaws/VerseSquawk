@@ -13,7 +13,7 @@
   <span id="lamp"></span><h1 id="name"></h1><span id="who"></span>
   <button type="button" id="sound" class="small icon" aria-pressed="true" aria-label="Sound" title="Sound"><svg viewBox="0 0 12 12"><path d="M1 4.2V7.8H3L6 10.3V1.7L3 4.2Z"/><path class="on" d="M8 4Q9.4 6 8 8M9.8 2.4Q12 6 9.8 9.6"/><path class="off" d="M8 4.2L11.4 7.8M11.4 4.2L8 7.8"/></svg></button>
   <button type="button" id="pin" class="small icon" aria-pressed="false" aria-label="Keep above other windows" title="Keep above other windows"><svg viewBox="0 0 12 12"><path d="M3.5 1H8.5M4.5 1V5L2.5 7.2H9.5L7.5 5V1M6 7.2V11.5"/></svg></button>
-  <button type="button" id="gear" class="small icon" aria-label="Mirror and updates" title="Mirror and updates"><svg viewBox="0 0 12 12"><path d="M1 3H4M7 3H11M1 9H6M9 9H11M5.5 1.5V4.5M7.5 7.5V10.5"/></svg></button>
+  <button type="button" id="gear" class="small icon" aria-label="Settings" title="Settings"><svg viewBox="0 0 12 12"><path d="M1 3H4M7 3H11M1 9H6M9 9H11M5.5 1.5V4.5M7.5 7.5V10.5"/></svg></button>
   <button type="button" id="wide" class="small">Wide</button>
   <button type="button" id="dock" class="small">Dock</button>
   <button type="button" id="minimize" class="small icon" aria-label="Minimize"><svg viewBox="0 0 12 12"><path d="M1 9.5H11"/></svg></button>
@@ -25,7 +25,7 @@
 <div id="news" hidden role="status"><span id="news-text"></span><button type="button" id="news-yes" class="small"></button><button type="button" id="news-no" class="small"></button></div>
 
 <div id="settings" class="screen page">
-  <div class="row"><h2>Mirror and updates</h2><button type="button" id="from-settings" class="small">Go back</button></div>
+  <div class="row"><h2>Settings</h2><button type="button" id="from-settings" class="small">Go back</button></div>
   <div class="part">
     <h3>Mirror of your own telemetry</h3>
     <p>For overlays and tools on this computer that are made for the game's telemetry. They connect here instead, with the same passphrase, and get everything exactly as the game sends it. That includes your money and CrimeStat, which VerseSquawk never sends to others.</p>
@@ -39,18 +39,44 @@
     <div class="switches"><button type="button" id="watch"></button><button type="button" id="look">Check now</button></div>
     <p id="update-note" role="status"></p>
   </div>
+  <details id="dev"><summary>For developers<span id="dev-state"></span></summary>
+    <div class="part">
+      <h3>API on this computer</h3>
+      <p>Your own programs can read who is there, on all nets. It is read only, answers this computer only, and is open while a net is connected or the demo is on.</p>
+      <div class="switches"><button type="button" id="api"></button><label for="api-port">Port</label><input id="api-port" inputmode="numeric" maxlength="5" autocomplete="off" spellcheck="false"><button type="button" id="api-set">Use port</button></div>
+      <p id="api-state" role="status"></p>
+    </div>
+    <div class="part">
+      <h3>Demo</h3>
+      <p>Fills the API with made-up friends, squad members and strangers, to try an overlay without a squad, a server or the game. They fight, jump, go down and lose the connection. All have Demo in their name. Nothing is sent, and your real contacts are not in the API meanwhile.</p>
+      <div class="switches"><button type="button" id="demo"></button></div>
+    </div>
+    <div class="part" id="docs">
+      <h3>How to read it</h3>
+      <p>Address and password are in this file while the API is open. The password is a new one every time, so read the file again after a <code>401</code>.</p>
+      <div class="row"><input id="api-file" readonly aria-label="File with address and password"><button type="button" id="copy-file" class="small">Copy path</button></div>
+      <p>An example for PowerShell:</p>
+      <div class="row"><pre id="example" tabindex="0"></pre><button type="button" id="copy-example" class="small">Copy</button></div>
+      <dl>
+        <dt>GET /v1/contacts</dt><dd>Everybody in short: <code>me</code>, <code>contacts</code>, and in <code>nets</code> how each net is. What was not sent is <code>null</code> or left out.</dd>
+        <dt>GET /v1/telemetry</dt><dd>The same people by their temporary id, in the shape of the game's own telemetry, such as <code>vehicle.state.name</code>. What only VerseSquawk knows is in <code>transponder</code>.</dd>
+        <dt>friend, group, nets</dt><dd>Added each other, in your squad, and where they are heard. They do not depend on each other.</dd>
+        <dt>lost, age_s</dt><dd>The connection is gone or nothing came for 35 seconds, and for how long. Up to 15 is normal.</dd>
+        <dt>demo</dt><dd><code>true</code> while everybody is made up.</dd>
+        <dt>id</dt><dd>Changes with every squad or transmission. To know a friend again, use <code>friend_name</code>.</dd>
+      </dl>
+      <p>Twice a second is often enough. All fields are in MANUAL.md, under "The API on this computer". For your own telemetry as the game sends it, switch on the mirror above.</p>
+    </div>
+  </details>
 </div>
 
 <form id="setup" class="screen page">
   <div class="row"><h2>Choose a net</h2><button type="button" id="to-console" class="small" hidden>Go back</button><button type="button" id="to-friends" class="small">Friends</button></div>
   <div class="nets"></div><p class="meaning"></p>
-  <div id="for-group" class="field"><label for="group">Squad code. Leave it empty to start a new squad</label>
-  <input id="group" spellcheck="false" autocomplete="off" placeholder="New squad"></div>
   <div id="for-server" class="field"><label for="servers" id="servers-label">Server</label>
   <select id="servers"></select>
-  <label for="code" id="code-label">Server code. The owner of the server has it</label>
+  <label for="code" id="code-label">Server code from its owner, or an invite to a squad</label>
   <textarea id="code" rows="3" spellcheck="false" autocomplete="off"></textarea></div>
-  <p id="by-invite" class="quiet">This invite already names the server and the squad.</p>
   <label for="callsign" id="callsign-label"></label>
   <input id="callsign" maxlength="24" spellcheck="false" autocomplete="off">
   <fieldset><legend>What the others may see</legend><p class="always"></p><div class="choices"></div></fieldset>
@@ -121,15 +147,22 @@
       <svg id="scope" data-wake=".05" data-dim=".45" viewBox="0 0 184 184" role="img" aria-label="Signal is off"></svg>
       <div id="checks"></div>
     </div>
-    <button type="button" id="fire" data-wake="0" data-dim="1">
-      <span class="core"></span><span class="jaw a"><i></i></span><span class="jaw b"><i></i></span>
-      <span class="says"><b id="plate">Hold to agree</b><span id="note"></span></span>
-    </button>
+    <div id="power">
+      <button type="button" id="fire" data-wake="0" data-dim="1">
+        <span class="core"></span><span class="jaw a"><i></i></span><span class="jaw b"><i></i></span>
+        <span class="says"><b id="plate">Hold to agree</b><span id="note"></span></span>
+      </button>
+      <button type="button" id="off" class="off" hidden title="Hold it for one second"><i></i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5V11M7 5.6A8 8 0 1 0 17 5.6"/></svg><b>Disconnect</b><small>Hold 1 s</small></button>
+    </div>
     <div id="send" data-wake=".2" data-dim=".78" role="group" aria-label="What you send"><p class="always"></p><div class="choices"></div></div>
   </section>
   <section id="right">
     <div id="crew" data-wake=".44" data-dim=".8">
-      <div class="head"><span id="count">Squad</span></div>
+      <div class="head"><span id="count">Squad</span><button type="button" id="quit" class="small" hidden>Leave squad</button></div>
+      <div id="entry" hidden>
+        <div class="row"><input id="group" spellcheck="false" autocomplete="off" placeholder="Squad code or invite" aria-label="Squad code or invite. Leave it empty to start a new squad" aria-describedby="entry-note"><button type="button" id="fresh" class="small" hidden>New squad</button></div>
+        <p id="entry-note" role="status"></p>
+      </div>
       <div id="door" hidden><button type="button" id="group-code" title="Click to show or hide it. Whoever knows it can join, so keep it out of streams"></button><span id="shut" hidden>Closed after too many wrong codes. Nobody can join</span>
         <button type="button" id="copy-code" class="small" title="Tell it to your squad. They also need the server">Copy code</button><button type="button" id="invite" class="small" title="Longer than the code, but it names the server as well">Copy invite</button><button type="button" id="new-code" class="small" title="The old code stops working. Who is in the squad stays">New code</button></div>
       <div id="members"></div></div>
@@ -137,7 +170,7 @@
       <button type="button" role="tab" id="tab-terms" aria-controls="terms">Terms</button>
       <button type="button" role="tab" id="tab-log" aria-controls="log">Live log</button>
       <button type="button" role="tab" id="tab-ally" aria-controls="ally" hidden>Friend</button>
-      <button type="button" id="leave" class="small">Leave</button>
+      <button type="button" id="leave" class="small" title="Server, callsign and net">Set up</button>
     </div>
     <div id="terms" data-wake=".3" data-dim="1" role="tabpanel" aria-labelledby="tab-terms">
       <div id="text" tabindex="0"></div>
@@ -154,7 +187,7 @@
   </section>
 </main>
 
-<div id="strip"><div data-wake=".2" data-dim=".75"><div class="top"><b id="strip-net"></b><span id="strip-note"></span></div><span id="strip-more"></span><button type="button" id="strip-ally" hidden></button><div id="strip-checks"></div></div><button type="button" id="fire-small">Hold to send</button></div>
+<div id="strip"><div data-wake=".2" data-dim=".75"><div class="top"><b id="strip-net"></b><span id="strip-note"></span></div><span id="strip-more"></span><button type="button" id="strip-ally" hidden></button><div id="strip-checks"></div></div><button type="button" id="fire-small">Hold to send</button><button type="button" id="off-small" class="off" hidden aria-label="Disconnect. Hold it for one second" title="Disconnect: hold it for one second"><i></i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5V11M7 5.6A8 8 0 1 0 17 5.6"/></svg></button></div>
 <footer data-wake=".86" data-dim=".7"><span id="foot" aria-live="polite">Ready</span><span id="timer">T+00:00</span></footer>
 <div id="glow" aria-hidden="true"></div><div id="surge" aria-hidden="true"></div>
 <div id="wipe" aria-hidden="true"></div><div id="flash" aria-hidden="true"></div>

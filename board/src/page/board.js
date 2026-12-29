@@ -102,7 +102,7 @@ function empty(all, list) {
 function around() {
   const { all } = s, nets = Object.entries(all?.nets ?? {}).filter(([, n]) => n), live = nets.some(([, n]) => n.on_air), broken = nets.some(([, n]) => !n.connected);
   body.dataset.link = s.off || !nets.length ? 'off' : broken || !live ? 'wait' : 'on';
-  const me = all?.me; put($('who'), me && !s.demo ? `Received by ${nameOf(me)}` : ''); $('simulated').hidden = !s.demo;
+  const me = all?.me; put($('who'), me && !s.demo && !all.demo ? `Received by ${nameOf(me)}` : ''); $('simulated').hidden = !(s.demo || all?.demo);
   const theme = makerNamed(me?.ship) ?? NEUTRAL; if (theme !== s.theme) { s.theme = theme; paint(theme); }
   const quiet = nets.reduce((n, [, v]) => n + v.silent, 0), away = nets.reduce((n, [, v]) => n + v.away, 0);
   put($('foot'), s.demo ? 'Made-up contacts. Nothing is received.' : s.off ? 'Read only. Nothing is sent from here.' : [`Reads ${s.address}`, ...nets.map(([id, n]) => `${NETS[id] ?? id}: ${!n.connected ? 'link lost' : n.on_air ? 'on air' : 'connected'}`), quiet && `${quiet} silent, can read you`, away && `${away} away`].filter(Boolean).join('.  '));

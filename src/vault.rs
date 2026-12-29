@@ -19,6 +19,16 @@ pub struct Profile {
     /// The address of the server that was used last.
     #[serde(default)]
     pub last: Option<String>,
+    /// How the player set the API of the window.
+    #[serde(default)]
+    pub api: ApiChoice,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct ApiChoice {
+    pub off: bool,
+    /// None is the usual one.
+    pub port: Option<u16>,
 }
 
 impl Drop for Profile {
@@ -29,7 +39,7 @@ impl Drop for Profile {
 
 impl Default for Profile {
     fn default() -> Profile {
-        Profile { secret: crate::FRIENDS.then(random), friends: Vec::new(), servers: BTreeMap::new(), last: None }
+        Profile { secret: crate::FRIENDS.then(random), friends: Vec::new(), servers: BTreeMap::new(), last: None, api: ApiChoice::default() }
     }
 }
 

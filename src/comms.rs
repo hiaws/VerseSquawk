@@ -45,7 +45,7 @@ const GRACE: Duration = Duration::from_secs(90);
 const PAST: Duration = Duration::from_secs(10);
 /// How often we ask again for a change that the server seems to hide from us.
 const BEHIND: Duration = Duration::from_secs(10);
-/// Without the game's shard for so long, we are on none.
+/// Without the game's shard for so long, we are on none. If its log says that the player left, at once.
 const NO_SHARD: Duration = Duration::from_secs(60);
 const OUT: &str = "You are out of the squad: the connection was lost for too long, or the server was restarted. Join again with the code.";
 const OTHER_VERSION: &str = "The server runs another version of VerseSquawk, and the two do not understand each other. Update the older one.";
@@ -552,7 +552,7 @@ impl Module {
         let seen = share::shard(&self.game);
         if seen.is_some() { self.shard_at = Instant::now() }
         // The game may say nothing for a moment, such as in a loading screen.
-        if seen.is_some() || self.shard_at.elapsed() >= NO_SHARD {
+        if seen.is_some() || share::has_left_shard(&self.game) || self.shard_at.elapsed() >= NO_SHARD {
             if self.tuned.is_some() && self.tuned != seen {
                 (self.tuned, self.room) = (None, None);
                 if self.on_air.is_some() {

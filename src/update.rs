@@ -5,6 +5,8 @@
 //! else is read. The list of checksums in a release has to be signed by its authors, see `signed.rs`.
 //! The programs are then downloaded next to the old ones, compared with that list, and started once to
 //! see that they work. Only then do they change places. The old ones stay in the folder `old-version`.
+//!
+//! For Windows, a client is one .zip with all its programs and papers. Everything else is single programs.
 use crate::signed;
 use sha2::{Digest, Sha256};
 use std::future::Future;
@@ -30,6 +32,14 @@ const STORE: &str = ".githubusercontent.com";
 const SUMS: &str = "SHA256SUMS";
 /// The signature for it.
 const PROOF: &str = "SHA256SUMS.sig";
+/// The client for Windows. All in it is in this folder.
+#[cfg(windows)]
+const BUNDLE: &str = "VerseSquawk-windows.zip";
+#[cfg(windows)]
+const INSIDE: &str = "VerseSquawk/";
+/// Where this one is, somebody unpacked the whole .zip.
+#[cfg(windows)]
+const PAPER: &str = "THIRD-PARTY-LICENCES.txt";
 /// The programs of a player. Those that are there are updated together, as they have to fit.
 const CLIENTS: [&str; 3] = ["versesquawk", "versesquawk-terminal", "versesquawk-board"];
 const WORKPLACE: &str = "update-in-progress";
@@ -223,6 +233,13 @@ pub fn prepare(program: &str, version: &str, cancel: &AtomicBool, say: impl FnMu
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     let folder = me.parent().ok_or("The program is in no folder.")?.to_path_buf();
     let mine = me.file_name().and_then(|name| name.to_str()).ok_or("The program has a strange name.")?.to_string();
+    #[cfg(windows)]
+    if CLIENTS.contains(&program) {
+        let mut package = Package { folder, files: vec![mine], version: version.into() };
+        let done = package.fill_from_bundle(&Site::new(), &format!("{program}.exe"), cancel, say);
+        if done.is_err() { package.forget() }
+        return done.map(|()| package);
+    }
     let mut wanted = vec![(asset(program), mine)];
     if CLIENTS.contains(&program) {
         wanted.extend(CLIENTS.iter().filter(|other| **other != program && folder.join(local(other)).is_file()).map(|other| (asset(other), local(other))));
@@ -238,7 +255,55 @@ impl Package {
         self.folder.join(WORKPLACE)
     }
 
-    fn fill(&self, site: &Site, wanted: &[(String, String)], cancel: &AtomicBool, mut say: impl FnMut(u64)) -> Result<(), String> {
+    fn fill(&self, site: &Site, wanted: &[(String, String)], cancel: &AtomicBool, say: impl FnMut(u64)) -> Result<(), String> {
+        self.load(site, wanted, cancel, say)?;
+        self.try_all(self.files.iter(), cancel)
+    }
+
+    fn try_all<'a>(&self, programs: impl Iterator<Item = &'a String>, cancel: &AtomicBool) -> Result<(), String> {
+        for name in programs {
+            try_out(&self.workplace().join(name), &self.version)?;
+        }
+        if cancel.load(Ordering::SeqCst) { return Err(CANCELLED.into()) }
+        Ok(())
+    }
+
+    /// `program` is the name in the .zip of the one that runs, which may have another name here.
+    #[cfg(windows)]
+    fn fill_from_bundle(&mut self, site: &Site, program: &str, cancel: &AtomicBool, say: impl FnMut(u64)) -> Result<(), String> {
+        self.load(site, &[(BUNDLE.into(), BUNDLE.into())], cancel, say)?;
+        let bundle = self.workplace().join(BUNDLE);
+        self.unpack(&bundle, program)?;
+        std::fs::remove_file(bundle).map_err(|e| e.to_string())?;
+        let programs = self.files.iter().enumerate().filter(|(n, name)| *n == 0 || name.ends_with(".exe"));
+        self.try_all(programs.map(|(_, name)| name), cancel)
+    }
+
+    /// Takes out all, or if somebody has only some of the files here, the same ones.
+    #[cfg(windows)]
+    fn unpack(&mut self, bundle: &Path, program: &str) -> Result<(), String> {
+        use std::io::Read;
+        let broken = || format!("{BUNDLE} cannot be read. Nothing has changed.");
+        let mut bundle = zip::ZipArchive::new(std::fs::File::open(bundle).map_err(|e| e.to_string())?).map_err(|_| broken())?;
+        let (whole, mut found) = (self.folder.join(PAPER).is_file(), false);
+        for n in 0..bundle.len() {
+            let file = bundle.by_index(n).map_err(|_| broken())?;
+            if file.is_dir() { continue }
+            let path = file.name().map_err(|_| broken())?.replace('\\', "/");
+            let plain = |name: &&str| !name.starts_with('.') && name.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
+            let name = path.strip_prefix(INSIDE).filter(plain).ok_or_else(broken)?.to_string();
+            let to = if name == program { self.files[0].clone() } else { name.clone() };
+            if name == program { found = true } else if name.eq_ignore_ascii_case(&self.files[0]) || !whole && !self.folder.join(&name).is_file() { continue } else { self.files.push(to.clone()) }
+            let mut out = std::fs::File::create(self.workplace().join(to)).map_err(|e| e.to_string())?;
+            let size = file.size();
+            let copied = std::io::copy(&mut file.take(MAX_FILE), &mut out).map_err(|_| broken())?;
+            if copied != size { return Err(broken()) }
+            out.sync_all().map_err(|e| e.to_string())?;
+        }
+        if found { Ok(()) } else { Err(format!("The release has no {program}.")) }
+    }
+
+    fn load(&self, site: &Site, wanted: &[(String, String)], cancel: &AtomicBool, mut say: impl FnMut(u64)) -> Result<(), String> {
         self.forget();
         std::fs::create_dir(self.workplace()).map_err(|e| format!("The program may not write to its folder: {e}"))?;
         wait(async {
@@ -269,12 +334,7 @@ impl Package {
                 }
             }
             Ok(())
-        })??;
-        for (_, name) in wanted {
-            try_out(&self.workplace().join(name), &self.version)?;
-        }
-        if cancel.load(Ordering::SeqCst) { return Err(CANCELLED.into()) }
-        Ok(())
+        })?
     }
 
     /// Puts the new programs in the place of the old ones, or changes nothing. Windows and Linux both
@@ -299,7 +359,9 @@ impl Package {
         }
         let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
         for name in &self.files {
-            for (from, to) in [(self.folder.join(name), old.join(name)), (new.join(name), self.folder.join(name))] {
+            let here = self.folder.join(name);
+            let before = here.exists().then(|| (here.clone(), old.join(name))); // a file can be new in this version
+            for (from, to) in before.into_iter().chain([(new.join(name), here)]) {
                 if let Err(why) = rename(&from, &to) {
                     // Back to where they were, the last one first.
                     let back = moved.iter().rev().all(|(from, to)| rename(to, from).is_ok());
@@ -519,5 +581,84 @@ mod tests {
         assert_eq!((read("old-version/one"), read("old-version/two")), ("old one".into(), "old two".into()));
         assert!(!new.exists());
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// A .zip like that of a release.
+    #[cfg(windows)]
+    fn bundle(files: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for (name, bytes) in files {
+            zip.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(bytes).unwrap();
+        }
+        zip.finish().unwrap().into_inner()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_client_takes_its_files_out_of_the_zip() {
+        let papers: [(&str, &[u8]); 3] = [("VerseSquawk/versesquawk.exe", b"new window"), ("VerseSquawk/versesquawk-terminal.exe", b"new terminal"), ("VerseSquawk/LICENSE", b"new words")];
+        let good = bundle(&papers);
+        for (what, zip, here, expected) in [
+            ("alone and renamed", good.clone(), vec!["squawk.exe"], Ok(vec!["squawk.exe"])),
+            ("two of them", good.clone(), vec!["squawk.exe", "versesquawk-terminal.exe"], Ok(vec!["squawk.exe", "versesquawk-terminal.exe"])),
+            ("all", good.clone(), vec!["squawk.exe", PAPER], Ok(vec!["squawk.exe", "versesquawk-terminal.exe", "LICENSE"])),
+            ("way out", bundle(&[papers[0], ("VerseSquawk/../evil.exe", b"evil")]), vec!["squawk.exe", PAPER], Err("cannot be read")),
+            ("backslash", bundle(&[papers[0], ("VerseSquawk\\..\\evil.exe", b"evil")]), vec!["squawk.exe", PAPER], Err("cannot be read")),
+            ("elsewhere", bundle(&[papers[0], ("evil.exe", b"evil")]), vec!["squawk.exe", PAPER], Err("cannot be read")),
+            ("no program", bundle(&papers[1..]), vec!["squawk.exe"], Err("no versesquawk.exe")),
+            ("no zip", b"nonsense".to_vec(), vec!["squawk.exe"], Err("cannot be read")),
+        ] {
+            let folder = std::env::temp_dir().join(format!("versesquawk-bundle-{}-{}", std::process::id(), what.replace(' ', "-")));
+            let _ = std::fs::remove_dir_all(&folder);
+            std::fs::create_dir(&folder).unwrap();
+            for name in &here { std::fs::write(folder.join(name), "old").unwrap() }
+            let mut package = Package { folder: folder.clone(), files: vec!["squawk.exe".into()], version: "9.0.0".into() };
+            std::fs::create_dir(package.workplace()).unwrap();
+            let file = folder.join(WORKPLACE).join(BUNDLE);
+            std::fs::write(&file, zip).unwrap();
+            match (package.unpack(&file, "versesquawk.exe"), expected) {
+                (Ok(()), Ok(names)) => {
+                    assert_eq!(package.files, names, "{what}");
+                    package.install().unwrap();
+                    assert_eq!(std::fs::read_to_string(folder.join("squawk.exe")).unwrap(), "new window");
+                    assert_eq!(std::fs::read_to_string(folder.join("old-version/squawk.exe")).unwrap(), "old");
+                    assert_eq!(folder.join("LICENSE").exists(), what == "all", "{what}");
+                    assert!(!folder.join("old-version/LICENSE").exists() && !folder.join(WORKPLACE).exists() && !folder.join("versesquawk.exe").exists());
+                }
+                (Err(why), Err(expected)) => {
+                    assert!(why.contains(expected), "{what}: {why}");
+                    package.forget();
+                    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), here.len(), "{what}");
+                }
+                (result, _) => panic!("{what}: {result:?}"),
+            }
+            assert!(!folder.join("evil.exe").exists() && !std::env::temp_dir().join("evil.exe").exists());
+            std::fs::remove_dir_all(&folder).unwrap();
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_damaged_or_unsigned_zip_is_never_opened() {
+        let zip = bundle(&[("VerseSquawk/one", b"new one")]);
+        let sums = format!("{}  {BUNDLE}\n", sum(&zip)).into_bytes();
+        let proof = |seed| ("SHA256SUMS.sig", signed::pretend::sign(seed, Some(5), "9.0.0", &sums).into_bytes());
+        let mut damaged = zip.clone();
+        *damaged.last_mut().unwrap() ^= 1;
+        for (what, files, problem) in [
+            ("damaged", vec![("SHA256SUMS", sums.clone()), proof(1), (BUNDLE, damaged)], "is damaged"),
+            ("stranger", vec![("SHA256SUMS", sums.clone()), proof(2), (BUNDLE, zip.clone())], "not signed by"),
+            ("missing", vec![("SHA256SUMS", sums.clone()), proof(1)], "no VerseSquawk-windows.zip"),
+            ("no program", vec![("SHA256SUMS", sums.clone()), proof(1), (BUNDLE, zip.clone())], "does not start"),
+        ] {
+            let (mut package, _) = package(&format!("zip-{what}"));
+            package.files.truncate(1);
+            let why = package.fill_from_bundle(&site(files), "one", &AtomicBool::new(false), |_| {}).unwrap_err();
+            assert!(why.contains(problem), "{what}: {why}");
+            package.forget();
+            assert_eq!(std::fs::read_to_string(package.folder.join("one")).unwrap(), "old one");
+            std::fs::remove_dir_all(&package.folder).unwrap();
+        }
     }
 }

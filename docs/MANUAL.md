@@ -6,10 +6,11 @@ What is not in the [README](../README.md): every net in detail, a server for oth
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File build.ps1
-dist\VerseSquawk\versesquawk-server.exe
+dist\versesquawk-server.exe
 ```
 
-The server shows a *server code*. Start the client, paste it, and leave the squad code empty to start a squad:
+The server shows a *server code*. Start the client and paste it. On the page of the Tacnet, leave the squad code empty to
+start a squad:
 
 ```powershell
 dist\VerseSquawk\versesquawk.exe
@@ -60,16 +61,23 @@ to, its own hold and cut, and its own temporary id. They can use different serve
 
 ## All stations
 
-- **Who hears you.** The game says which shard you are on, if *Game Telemetry Debug Info* is on under *Options > Comms,
-  FOIP, VR & Head Tracking*. Your program works out a room and a key from the shard's ID and the server's certificate
+- **Which shard.** The game writes it into its log, `Game.log`, whenever you enter the game world. Your program looks only
+  for that in there. If it cannot find the log, *Game Telemetry Debug Info* helps, under *Options > Comms, FOIP, VR & Head
+  Tracking*: then the telemetry says it too.
+- **Comm array disconnected** means that you are on no shard, such as in the menu. You can stay connected. When you enter
+  the game world, it connects by itself, but it never transmits by itself.
+- **Who hears you.** Your program works out a room and a key from the shard's ID and the server's certificate
   (Argon2id, on purpose slowly). Only who has the same ID finds the same room.
 - **The server never gets the ID,** and neither the window nor the API shows it. A server that learns the ID in another
   way, for example by playing on that shard, can read along. So can everybody else who learns it.
 - **Treat it as public.** That is why only the callsign and the location can be sent there, and only if you want.
-- **Another shard ends the transmission.** You have to hold the button again to be seen there.
+- **Another shard, or the menu, ends the transmission.** You have to hold the button again to be seen there.
 
 ## Squads
 
+- **Joining and leaving** happens on the page of the Tacnet. Type or paste a code or an invite there, or leave the field
+  empty for a new squad, and hold the button. *Leave squad* gives up your place, and the field is there again for the
+  next one. An invite also works where the first page asks for the server.
 - **The code.** The first five characters are the squad's name, given by the server. The last four are a secret that
   the server never gets. Your program proves that it knows them without showing them (SPAKE2).
 - **Guessing.** After 5 wrong tries the short code is closed, and everybody in the squad is told about each. The invite
@@ -112,13 +120,13 @@ backup on the friends page or with `versesquawk-terminal friends backup FILE`. I
 The server speaks HTTP and HTTPS (WebSocket) on one port. In your own network:
 
 ```powershell
-dist\VerseSquawk\versesquawk-server.exe --listen 0.0.0.0:8470 --address http://192.168.1.20:8470
+dist\versesquawk-server.exe --listen 0.0.0.0:8470 --address http://192.168.1.20:8470
 ```
 
 Behind Cloudflare, with a tunnel that points to `http://127.0.0.1:8470`:
 
 ```powershell
-dist\VerseSquawk\versesquawk-server.exe --cloudflare --address https://squawk.example.org
+dist\versesquawk-server.exe --cloudflare --address https://squawk.example.org
 ```
 
 - `--address` is what the codes tell the clients. `--cloudflare` accepts only requests that came through Cloudflare, and
@@ -139,7 +147,7 @@ installs it itself. It takes only versions that are signed with the project's ow
 
 ## The window
 
-1. **Choose a net, a server and a squad, and what the others may see.** The optional parts are off.
+1. **Choose a net, a server, and what the others may see.** The optional parts are off. The squad comes on the next page.
 2. **Read the terms and hold the button to agree.** The dark window comes to life with it, and goes dark again if you let go.
    Then it connects to the server, checks its certificate and goes into the squad. The squad sees that somebody is there,
    but not who.
@@ -147,6 +155,8 @@ installs it itself. It takes only versions that are signed with the project's ow
    is really out.
 4. **Press to cut.** You can transmit again with another full hold, until you disconnect. Another choice
    disconnects this net, and needs a new agreement.
+5. **Hold *Disconnect* for one second** to end the connection. It is beside the big button, also in the dock, and works
+   in every state. Let go early, and nothing happens. Cutting the transmission never needs a hold.
 
 - **The squad code is covered** until you click it, so that it does not show in a stream. *Copy code* works without showing it.
 - **The net buttons** show how each net is, also when another one is in front: connected, on air or link lost. The big
@@ -205,7 +215,7 @@ game's telemetry only needs another port:
 | `ListTriggerableActions` | yes | passed on to the game |
 | `TriggerGameAction` | yes | refused with `PERMISSION_DENIED`, unless you allow it |
 
-- Switch it on in the window under *Mirror and updates*, or run `versesquawk-terminal mirror`. It is off at every start.
+- Switch it on in the window's settings, or run `versesquawk-terminal mirror`. It is off at every start.
 - **It has everything in it,** also your money and CrimeStat, which VerseSquawk never sends to others. That is why it asks
   for the game's passphrase, and why it is open to this computer only.
 - Any number of programs share one connection to the game. If the game ends, they get `UNAVAILABLE`, as from the game.
@@ -214,8 +224,32 @@ game's telemetry only needs another port:
 
 ## The API on this computer
 
-While the client runs, `%LOCALAPPDATA%\VerseSquawk\api.json` holds `url` and `token`. Read only, and every request needs
-`Authorization: Bearer <token>`. Without a transmission there is nobody in it, not even you.
+While a net is connected, `%LOCALAPPDATA%\VerseSquawk\api.json` holds `url` and `token`. Read only, and every request needs
+`Authorization: Bearer <token>`. The token is a new one every time. Without a transmission there is nobody in it, not even
+you.
+
+In the window, *Settings > For developers* has a switch for the API, its port, an example to copy, and the demo. The port
+and the switch are kept. `--api-port` and `--no-api` count more, for that start.
+
+**The demo** fills the API with made-up players, so that you can test your program without a squad, a server or the game:
+in the window under *For developers*, or without a window with `versesquawk-terminal demo`. It never starts by itself.
+
+- Nothing is sent or received. While it is on, only made-up players are in the API, and your real ones are not. The window
+  goes on showing the real ones.
+- `demo` is `true` in `/v1/contacts`, and in every `transponder` in `/v1/telemetry`. All callsigns begin with *Demo*.
+- Together they show every case within three and a half minutes:
+
+| Who | What they show |
+|---|---|
+| Demo Falcon, Demo Raven | Pilot, who is a friend, and gunner in one ship: a missile, fire, damage, falling shields and hull, warnings, repairs |
+| Demo Comet | On foot, EVA, hurt, downed, dead, and back |
+| Demo Granite | Flying, quantum travel with destination and countdown, landed |
+| Demo Nomad | A friend on all three nets, and still one entry |
+| Demo Lantern | A friend on IFF only |
+| Demo Ember | In the squad, but shares only the callsign |
+| Demo Harbor | Loses the connection, is gone, and comes back with another id |
+| Demo Onyx, and one without a name | Strangers on All stations |
+| `nets` | Silent and away members, and an IFF server that cannot be reached for a moment |
 
 **`GET http://127.0.0.1:8480/v1/telemetry`** has everybody by their temporary id, in the shape of the game's own telemetry
 (`TelemetryStreamResponse` of the Star Citizen SDK 5.0.4). So `<id>.vehicle.state.name` is that player's ship:
@@ -223,7 +257,7 @@ While the client runs, `%LOCALAPPDATA%\VerseSquawk\api.json` holds `url` and `to
 ```json
 {
   "q3Vx…": {
-    "transponder": { "callsign": "Bob", "handle": "Bob_L", "me": false,
+    "transponder": { "callsign": "Bob", "handle": "Bob_L", "me": false, "demo": false,
                      "friend": true, "friend_name": "Bobby", "group": true, "nets": ["tacnet", "iff"],
                      "age_s": 1, "lost": false, "status": "flying", "alert": null, "warnings": [] },
     "actor": { "vitals": { "health": { "current": 87, "max": 100 }, "oxygen": { "current": null, "max": null } } },
@@ -248,6 +282,7 @@ While the client runs, `%LOCALAPPDATA%\VerseSquawk\api.json` holds `url` and `to
 ```json
 {
   "version": 5,
+  "demo": false,
   "nets": {
     "tacnet": { "server": "http://127.0.0.1:8470", "connected": true, "on_air": true, "silent": 0, "away": 0 },
     "iff": null,

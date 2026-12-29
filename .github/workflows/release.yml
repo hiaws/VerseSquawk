@@ -60,5 +60,5 @@ jobs:
           gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --dir files
           mkdir release && mv files/windows/* files/linux/* release/ && cd release
           sha256sum * > SHA256SUMS
-          printf '%s\n' 'Players download **VerseSquawk-windows.zip**. Whoever has VerseSquawk already gets it with *Update now*. The other files are for these updates and for servers.' '' 'See CHANGELOG.md for what is new.' > ../notes
+          printf '%s\n' 'Players download **VerseSquawk-windows.zip** and unpack it. Whoever has 0.5.2 or newer gets the next versions with *Update now*. The other files are for servers and for Linux.' '' 'See CHANGELOG.md for what is new.' > ../notes
           gh release create "$GITHUB_REF_NAME" * --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "VerseSquawk $GITHUB_REF_NAME" --notes-file ../notes

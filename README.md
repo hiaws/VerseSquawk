@@ -20,10 +20,10 @@ VerseSquawk reads Star Citizen's own telemetry and shows your squad live what yo
 - **Find your friends.** Friends see each other on any server they share, without a squad code.
 - **Know what you send.** The window shows every value before you agree, and logs every message while you are on air.
 - **See everybody at once.** The [Board](board/README.md) is a second window for big groups, and an example of what the API can do.
-- **Build on it.** A read-only API on your own computer offers your contacts in the shape of the game's telemetry. A mirror passes on your own telemetry unchanged, so tools made for the game work with it as they are.
+- **Build on it.** A read-only API on your own computer offers your contacts in the shape of the game's telemetry. A demo mode fills it with made-up players, so you can test an overlay alone. A mirror passes on your own telemetry unchanged, so tools made for the game work with it as they are.
 - **Stay up to date.** Client and server tell you about a new version, and install it when you say so.
 
-From the game it reads only the telemetry, and the passphrase for it from the game's settings. It never presses anything in the game by itself. Only if you switch it on in the mirror, other programs on your computer can.
+From the game it reads only the telemetry, the passphrase for it from the game's settings, and the shard from the game's log. It never presses anything in the game by itself. Only if you switch it on in the mirror, other programs on your computer can.
 
 ## The nets
 
@@ -35,13 +35,14 @@ From the game it reads only the telemetry, and the passphrase for it from the ga
 
 You can be on all nets at once. Each has its own agreement and its own off switch.
 
-All stations needs one setting in the game, so that it says which shard you are on: *Game Telemetry Debug Info*, under *Options > Comms, FOIP, VR & Head Tracking*. The shard's ID never leaves your computer. If you change the shard, the transmission ends.
+For All stations, VerseSquawk looks up your shard in the game's log. In the menu you are on none, and the window says *Comm array disconnected* until you enter the game world. The shard's ID never leaves your computer. If you change the shard, the transmission ends.
 
 ## You stay in control
 
 1. **Read the terms, then hold the button to agree.** This connects you. The squad sees that somebody is there, but not who.
 2. **Hold again to transmit.** If you let go early, nothing is sent.
 3. **Press once to stop.** To transmit again, you have to hold again.
+4. **Hold *Disconnect* for a second to leave.** It is right beside the big button.
 
 Nothing starts by itself, and you have to agree again after every disconnect.
 
@@ -111,13 +112,13 @@ You need Windows, [Rust](https://rustup.rs) and Star Citizen with telemetry swit
 powershell -ExecutionPolicy Bypass -File build.ps1
 ```
 
-That puts all programs into `dist\VerseSquawk`. Start a server on your own computer. It shows a *server code*:
+That puts the client into `dist\VerseSquawk`, and the server beside it. Start a server on your own computer. It shows a *server code*:
 
 ```powershell
-dist\VerseSquawk\versesquawk-server.exe
+dist\versesquawk-server.exe
 ```
 
-Start the app, paste the server code, and leave the squad code empty to start a new squad:
+Start the app and paste the server code. On the Tacnet page you then type a squad code to join, or leave it empty to start a new squad:
 
 ```powershell
 dist\VerseSquawk\versesquawk.exe
@@ -133,13 +134,15 @@ For a server that others can reach, the terminal client and the API, see the [ma
 
 ## Updates
 
-The client asks GitHub every 15 minutes whether there is a newer version, and the server every 6 hours. GitHub sees your internet address then, and nothing else about you. You can switch it off: in the client under *Mirror and updates*, for the server with `--no-update-check`.
+The client asks GitHub every 15 minutes whether there is a newer version, and the server every 6 hours. GitHub sees your internet address then, and nothing else about you. You can switch it off: in the client's settings, for the server with `--no-update-check`.
 
-Nothing is installed by itself, and nothing without the signature of the project's own security key. So the GitHub account alone is not enough to send you a program. In the client you click *Update now*, for the server you run:
+Nothing is installed by itself, and nothing without the signature of the project's own security key. So the GitHub account alone is not enough to send you a program. In the client you click *Update now*, and it takes the whole `.zip`. For the server you run:
 
 ```powershell
 versesquawk-server.exe update
 ```
+
+Version 0.5.0 cannot do that step, because the client came in single files then. Download the `.zip` of 0.5.2 once by hand.
 
 Client and server have to speak the same protocol. If they do not, the client says so. The version before stays in the folder `old-version`.
 

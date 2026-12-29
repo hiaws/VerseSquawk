@@ -9,6 +9,7 @@
 //! token keeps out websites, and other users of this computer.
 use crate::codes::Key;
 use crate::crypto::random;
+use crate::demo::Demo;
 use crate::model::{Beacon, Condition, Net, Status};
 use crate::official::{self, About};
 use crate::roster::Roster;
@@ -50,7 +51,11 @@ pub fn lock(group: &Shared) -> MutexGuard<'_, Group> {
 
 /// All nets that run. Each has its own connection, and this is where they come together.
 #[derive(Clone, Default)]
-pub struct Board(Arc<Mutex<Vec<Shared>>>);
+pub struct Board {
+    nets: Arc<Mutex<Vec<Shared>>>,
+    /// While it is on, the API answers with its made-up players instead. The window never does.
+    demo: Arc<Mutex<Option<Demo>>>,
+}
 
 /// The place of one net on the board, for as long as it runs.
 pub struct Seat {
@@ -112,6 +117,8 @@ struct NetState {
 #[derive(Serialize)]
 struct Answer {
     version: u8,
+    /// Everybody in this answer is made up, see `demo`.
+    demo: bool,
     /// Null for a net that is off.
     nets: BTreeMap<Net, Option<NetState>>,
     me: Option<Contact>,
@@ -169,7 +176,7 @@ impl Board {
     }
 
     fn nets(&self) -> MutexGuard<'_, Vec<Shared>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.nets.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn answer(&self, now: Instant) -> Answer {
@@ -216,7 +223,7 @@ impl Board {
         }
         let mut contacts: Vec<Contact> = people.into_iter().filter_map(|(signals, _)| contact(signals)).collect();
         contacts.sort_by(|a, b| (&a.beacon.callsign, &a.id).cmp(&(&b.beacon.callsign, &b.id)));
-        Answer { version: 5, nets, me: contact(mine), contacts }
+        Answer { version: 5, demo: false, nets, me: contact(mine), contacts }
     }
 
     /// The player's own temporary id on All stations, while they transmit there.
@@ -232,11 +239,36 @@ impl Board {
         serde_json::to_value(self.answer(Instant::now())).unwrap_or_default()
     }
 
+    fn stage(&self) -> MutexGuard<'_, Option<Demo>> {
+        self.demo.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Made-up players for whoever asks the API, or the real ones again.
+    pub fn demo(&self, on: bool, now: Instant) {
+        *self.stage() = on.then(|| Demo::new(now));
+    }
+
+    pub fn has_demo(&self) -> bool {
+        self.stage().is_some()
+    }
+
+    /// What the API says: either the demo or what is real, never both.
+    fn public(&self, now: Instant) -> Answer {
+        let Some(demo) = &*self.stage() else { return self.answer(now) };
+        demo.play(now);
+        Answer { demo: true, ..demo.board.answer(now) }
+    }
+
+    #[cfg(test)]
+    pub fn contacts_json(&self, now: Instant) -> serde_json::Value {
+        serde_json::to_value(self.public(now)).unwrap()
+    }
+
     /// Everybody by their temporary id, the player as well while they transmit.
-    fn frames(&self, now: Instant) -> serde_json::Value {
-        let Answer { me, contacts, .. } = self.answer(now);
+    pub(crate) fn frames(&self, now: Instant) -> serde_json::Value {
+        let Answer { me, contacts, demo, .. } = self.public(now);
         let all: Vec<(bool, Contact)> = contacts.into_iter().map(|c| (false, c)).chain(me.map(|c| (true, c))).collect();
-        official::frames(all.iter().map(|(me, c)| (&c.id, &c.beacon, About { me: *me, friend: c.friend_name.as_deref(), group: c.group, nets: &c.nets, age_s: c.age_s, lost: c.lost })))
+        official::frames(all.iter().map(|(me, c)| (&c.id, &c.beacon, About { me: *me, demo, friend: c.friend_name.as_deref(), group: c.group, nets: &c.nets, age_s: c.age_s, lost: c.lost })))
     }
 }
 
@@ -253,7 +285,7 @@ pub type Door = (u16, TcpListener);
 pub fn open_door(port: Option<u16>) -> Result<Door, String> {
     let port = port.unwrap_or(PORT);
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port));
-    Ok((port, listener.map_err(|e| format!("Port {port} cannot be used: {e}\nTry another one with --api-port, or --no-api."))?))
+    Ok((port, listener.map_err(|e| format!("Port {port} cannot be used: {e}\nTry another one: for the window in its settings, under For developers, for the terminal with --api-port."))?))
 }
 
 pub fn open(file: &Path, (port, listener): Door, board: Board) -> Result<Local, String> {
@@ -297,7 +329,7 @@ pub fn router(board: Board, token: &str, port: u16) -> Router {
 }
 
 async fn show(State(api): State<Api>, headers: HeaderMap) -> Response {
-    api.allowed(&headers, |board| Json(board.answer(Instant::now())).into_response())
+    api.allowed(&headers, |board| Json(board.public(Instant::now())).into_response())
 }
 
 async fn telemetry(State(api): State<Api>, headers: HeaderMap) -> Response {

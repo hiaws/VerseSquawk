@@ -3,6 +3,7 @@
 //!
 //! The field numbers are those of TelemetryStreamResponse in the Star Citizen SDK 5.0.4. A game
 //! patch can change them.
+use crate::gamelog::GameLog;
 use crate::{http2, port};
 use crate::model::{Alert, Beacon, Choice, Condition, Craft, Mode, Net, Role, Status, System, Words, MAX_ETA};
 use std::path::PathBuf;
@@ -39,6 +40,10 @@ pub struct Sighting {
     events: Vec<u64>,
     /// Which shard of the game it is. The game says it only with "Game Telemetry Debug Info" on.
     shard: String,
+    /// The same from the game's log, which says it always. See `gamelog`.
+    pub(crate) logged: Option<String>,
+    /// The log says that the player is on none.
+    pub(crate) left: bool,
     // What follows from the frames before, see `Tracker`.
     downed: bool,
     alert: Option<Alert>,
@@ -169,9 +174,16 @@ impl Sighting {
         (self.in_game && self.vehicle).then_some((self.class.as_str(), self.ship.as_str()))
     }
 
-    /// Not sent as it is, see `Group::stations`.
+    /// Not sent as it is, see `Group::stations`. The log comes first, so that everybody gets it from the
+    /// same place.
     pub fn shard(&self) -> Option<&str> {
+        if self.logged.is_some() { return self.logged.as_deref() }
         Some(self.shard.trim()).filter(|shard| self.in_game && !shard.is_empty() && shard.len() <= 200)
+    }
+
+    /// Sure to be on no shard. Otherwise a missing one may come back with the next frame.
+    pub fn has_left_shard(&self) -> bool {
+        self.left && self.shard().is_none()
     }
 
     fn hp(&self) -> Option<f32> {
@@ -451,6 +463,8 @@ pub struct Source {
     /// The game's folder, if the passphrase was read there and not typed. Then only the program from
     /// this folder may get it.
     pub folder: Option<PathBuf>,
+    /// The folder with the game's log, if we know it.
+    pub log: Option<PathBuf>,
 }
 
 impl Source {
@@ -475,6 +489,7 @@ pub fn listen(source: Source) -> watch::Receiver<Game> {
 fn follow(source: &Source, tell: &watch::Sender<Game>) -> Ending {
     let mut heard = false;
     let mut tracker = Tracker::default();
+    let mut log = source.log.as_deref().map(GameLog::new);
     let ending = |status: http2::Status, heard: bool| match status {
         http2::Status::UNAUTHENTICATED => Ending::WrongPassphrase,
         http2::Status::INTERNAL => Ending::Unreadable,
@@ -492,6 +507,8 @@ fn follow(source: &Source, tell: &watch::Sender<Game>) -> Ending {
                 heard = true;
                 let Some(mut sighting) = Sighting::from_frame(&frame) else { return Ending::Unreadable };
                 tracker.add_to(&mut sighting, Instant::now());
+                sighting.logged = log.as_mut().and_then(GameLog::shard).map(str::to_string);
+                sighting.left = log.as_ref().is_some_and(GameLog::has_left);
                 tell.send_replace(Game::Playing(sighting, Instant::now()));
             }
             Err(status) => return ending(status, heard),
@@ -560,6 +577,8 @@ mod tests {
         assert_eq!(Sighting::from_frame(&debug(b"pub_1", 3)).unwrap().shard(), Some("pub_1"));
         assert_eq!(Sighting::from_frame(&debug(b" ", 3)).unwrap().shard(), None);
         assert_eq!(Sighting::from_frame(&debug(b"pub_1", 1)).unwrap().shard(), None, "not in the game");
+        let logged = Sighting { logged: Some("pub_2".into()), ..Sighting::from_frame(&debug(b"pub_1", 3)).unwrap() };
+        assert_eq!(logged.shard(), Some("pub_2"), "the log comes first");
     }
 
     #[test]

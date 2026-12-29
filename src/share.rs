@@ -103,7 +103,7 @@ pub fn find_game(port: Option<u16>, folder: Option<&Path>, say: impl Fn(&str)) -
         Ok(s) if !s.enabled => Err("Game Telemetry is off. Set it to Yes in Options > Comms, FOIP, VR & Head Tracking.".into()),
         Ok(s) => {
             say(&format!("Telemetry settings read from {}", s.folder.display()));
-            let source = Source { port, passphrase: s.passphrase, folder: Some(s.folder).filter(|_| !by_hand) };
+            let source = Source { port, passphrase: s.passphrase, log: Some(s.folder.clone()), folder: Some(s.folder).filter(|_| !by_hand) };
             let game = listen(source.clone());
             match first_words(&game) {
                 Ok(()) => Ok((port, Found::Game(game, source))),
@@ -119,11 +119,11 @@ pub fn find_game(port: Option<u16>, folder: Option<&Path>, say: impl Fn(&str)) -
 /// passphrase.
 pub fn source(port: Option<u16>, folder: Option<&Path>) -> Option<Source> {
     let s = game::settings(folder).ok()?;
-    Some(Source { port: port.unwrap_or(s.port), passphrase: s.passphrase, folder: Some(s.folder).filter(|_| port.is_none()) })
+    Some(Source { port: port.unwrap_or(s.port), passphrase: s.passphrase, log: None, folder: Some(s.folder).filter(|_| port.is_none()) })
 }
 
-/// What the player has to do so that the game says which shard it is.
-pub const SHARD_HINT: &str = "The game does not say which shard you are on. In the game, switch on \"Game Telemetry Debug Info\" under Options > Comms, FOIP, VR & Head Tracking.";
+/// Without a shard. The second half is for those whose log we cannot find or read.
+pub const SHARD_HINT: &str = "Comm array disconnected: you are on no shard. Enter the game world, and it reconnects by itself. If you are there already, switch on \"Game Telemetry Debug Info\" in the game, under Options > Comms, FOIP, VR & Head Tracking.";
 
 pub fn listen_with(source: Source) -> Result<watch::Receiver<Game>, Ending> {
     let game = listen(source);
@@ -152,6 +152,11 @@ pub fn now_words(game: &watch::Receiver<Game>, plan: &Plan) -> Result<Words, End
         Game::Playing(seen, at) if at.elapsed() < GAME_SILENT => Ok(say(Some(seen))),
         _ => Ok(say(None)),
     }
+}
+
+/// Whether the game's log says that the player has left their shard.
+pub fn has_left_shard(game: &watch::Receiver<Game>) -> bool {
+    matches!(&*game.borrow(), Game::Playing(seen, _) if seen.has_left_shard())
 }
 
 /// The shard that the player is on, if the game says it.
@@ -224,7 +229,7 @@ pub fn terms(plan: &Plan, api: Option<u16>, now: &Words, more: &[Term], send: &s
             "Your health and your ship's condition. ",
         ),
         Net::Stations => (
-            lines(&["Every player on your shard who listens on this server, so strangers.", "Treat it as public. Which shard you are on is worked out from the", "game's own data. Who wants to can claim another one, and listen there."]),
+            lines(&["Every player on your shard who listens on this server, so strangers.", "Treat it as public. Which shard you are on comes from the game's", "log or its telemetry. Who wants to can claim another one, and listen there."]),
             vec![
                 mark(choice.callsign, "your callsign"),
                 mark(choice.place, "your location, as the star map names it. Strangers can"),
@@ -264,7 +269,7 @@ pub fn terms(plan: &Plan, api: Option<u16>, now: &Words, more: &[Term], send: &s
     let mut all = vec![
         (net.name(), lines(&net.meaning())),
         ("What it does", connects),
-        ("Reads here", lines(&["The game's telemetry. Its passphrase comes from the game's settings,", "or from you, and goes back to the game only. It is not saved."])),
+        ("Reads here", lines(&["The game's telemetry. Its passphrase comes from the game's settings,", "or from you, and goes back to the game only. It is not saved. In the", "game's log, Game.log, it only looks up which shard you are on."])),
         ("Sent through", vec![plan.server.address.clone()]),
         ("Who sees it", sees),
         ("The server", server),

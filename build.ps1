@@ -1,5 +1,5 @@
-# Tests and builds everything for Windows. The result is in dist: the folder VerseSquawk, and the files
-# of a release. With -Quick it does not run the tests.
+# Tests and builds everything for Windows. The result is in dist: the folder VerseSquawk with the client,
+# the same as a .zip, and the server. The last two are the files of a release. With -Quick it does not run the tests.
 param([switch]$Quick)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
@@ -19,12 +19,11 @@ Invoke-Tool cargo build --release --locked --manifest-path board/Cargo.toml
 
 if (Test-Path dist) { Remove-Item dist -Recurse -Force }
 $folder = New-Item -ItemType Directory dist/VerseSquawk
-$programs = @('target/release/versesquawk.exe', 'target/release/versesquawk-terminal.exe', 'target/release/versesquawk-server.exe', 'board/target/release/versesquawk-board.exe')
-Copy-Item $programs $folder
+Copy-Item target/release/versesquawk.exe, target/release/versesquawk-terminal.exe, board/target/release/versesquawk-board.exe $folder
 Copy-Item docs/MANUAL.md, CHANGELOG.md, LICENSE, LICENSE-star-parable, src/window/oxanium-licence.txt $folder
 Invoke-Tool python tools/licences.py "$folder/THIRD-PARTY-LICENCES.txt" Cargo.toml board/Cargo.toml
 
-# For people there is the .zip. The programs themselves update from the single files.
+# The client also updates from this .zip. The names in it are part of that, see CONTRIBUTING.md.
 Compress-Archive $folder dist/VerseSquawk-windows.zip
-Copy-Item $programs dist
+Copy-Item target/release/versesquawk-server.exe dist
 Write-Host "VerseSquawk $version is in dist."

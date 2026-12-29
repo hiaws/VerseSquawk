@@ -82,7 +82,8 @@ legend{padding:0 0 6px}
 [data-phase=live] .check.good,[data-phase=live] #strip-checks i.good{--c:var(--green)}
 .check.poor{--c:var(--hot)}
 
-#fire{flex:none;position:relative;display:block;width:100%;height:96px;padding:0;overflow:hidden;background:var(--plate);border-color:var(--frame);touch-action:none;--jaw:80%;--edge:var(--frame);--core:var(--plate)}
+#power{display:flex;gap:4px;flex:none}
+#fire{flex:1;min-width:0;position:relative;display:block;height:96px;padding:0;overflow:hidden;background:var(--plate);border-color:var(--frame);touch-action:none;--jaw:80%;--edge:var(--frame);--core:var(--plate)}
 #fire>.core{position:absolute;inset:8px 56px;background:var(--core);clip-path:polygon(14px 0,calc(100% - 14px) 0,100% 14px,100% calc(100% - 14px),calc(100% - 14px) 100%,14px 100%,0 calc(100% - 14px),0 14px)}
 .jaw{position:absolute;top:0;bottom:0;width:50%;background:var(--edge)}
 .jaw i{position:absolute;inset:0;background:var(--jaw-color)}
@@ -97,6 +98,13 @@ legend{padding:0 0 6px}
 [data-phase=live] #fire{border-color:var(--green);--core:var(--green);--edge:var(--hot);color:var(--on-green)}
 [data-phase=lost] #fire{border-color:var(--hot);--core:var(--hot);--edge:var(--hot);color:#16100a}
 [data-ready=no][data-phase=safe] #fire{cursor:default;color:var(--dim)}
+
+.off{position:relative;flex:0 0 98px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:0;overflow:hidden;background:var(--plate);border-color:var(--frame);touch-action:none;--o:0%}
+.off svg{width:24px;height:24px;stroke:currentColor;stroke-width:2.4;fill:none;stroke-linecap:round}
+.off>*{position:relative}.off b{font-weight:600;font-size:13px}.off small{color:var(--dim)}
+.off>i{position:absolute;left:0;right:0;bottom:0;height:var(--o);background:#c5272d}
+.off:hover:not(:disabled){border-color:#e8656a}.off:disabled{color:var(--dim)}
+#off-small{flex:0 0 40px}
 
 #send{display:flex;flex-direction:column;gap:5px}
 #send button:disabled{opacity:1;border-style:dashed}
@@ -130,6 +138,13 @@ legend{padding:0 0 6px}
 #text p{margin:0 0 9px;white-space:pre-wrap;overflow-wrap:anywhere}
 #text .yes b,#text .always b{font-weight:700}#text .no,#text .no b{color:var(--dim);font-weight:500}
 #text .yes,#text .no,#text .always{display:grid;grid-template-columns:52px 1fr;margin-bottom:2px;font-size:14px;color:var(--ink)}#text .no{color:var(--dim)}
+#entry{display:flex;flex-direction:column;gap:4px;padding:6px 0 2px}
+#entry input{flex:1;min-width:0;height:38px;background:var(--plate);border:1px solid var(--frame);user-select:text;text-overflow:ellipsis}
+#entry input:disabled{color:var(--dim)}#fresh{height:38px}
+#entry-note{text-transform:none;letter-spacing:0;font-size:13px;color:var(--dim);overflow-wrap:anywhere}#entry-note.bad{color:var(--hot)}
+#entry.look input{animation:look .5s ease-out}
+@keyframes look{0%,60%{border-color:var(--hot);box-shadow:0 0 0 2px var(--hot)}}
+#quit{height:22px}
 #agree{flex:0 0 32px;padding:8px 10px 0;background:var(--btn);text-transform:none;letter-spacing:0;font-size:14px;font-weight:600}
 [data-module=up] #agree{color:var(--dim)}
 
@@ -196,6 +211,17 @@ footer{display:flex;justify-content:space-between;gap:8px;flex:0 0 28px;align-it
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 .ring{stroke:var(--scope);fill:none}
 .dot{fill:var(--green)}
+/* Without a shard the scope shows the broken line to the comm array instead of contacts. */
+.array{display:none;fill:none;stroke:var(--ink);stroke-width:2.4}
+[data-array=off] .array{display:block}[data-array=off] #scope :is(.rings,.rotor,.center){opacity:.16!important}
+.array .me{fill:var(--ink);stroke:none}.array .dish{stroke:var(--dim)}
+.array .line{stroke-dasharray:5 4;stroke:var(--hot);animation:reach .7s linear infinite}.array .far{stroke:var(--dim);animation:none}
+.array .gap{stroke:var(--hot);stroke-width:3;animation:gap 1.4s steps(1) infinite}
+.array text{fill:var(--ink);stroke:none;font-size:14px;font-weight:600;letter-spacing:.06em}.array .bad{fill:var(--hot)}
+[data-array=off][data-module=up][data-phase=safe] #fire-small{background:var(--plate);color:var(--dim);border-color:var(--frame)}
+@keyframes reach{from{stroke-dashoffset:9}to{stroke-dashoffset:0}}
+@keyframes gap{50%{opacity:.25}}
+[data-array=off][data-module=up][data-phase=safe] #fire{border-color:var(--hot)}[data-array=off][data-module=up][data-phase=safe] #plate{color:var(--hot)}
 .dot.hit{fill:var(--hot)}
 .rotor{stroke:var(--hot);transition:stroke .4s}
 [data-module=up] .rotor{stroke:var(--scope)}
@@ -214,7 +240,7 @@ footer{display:flex;justify-content:space-between;gap:8px;flex:0 0 28px;align-it
 select{font:inherit;color:inherit;border-radius:var(--round);color-scheme:dark;cursor:pointer}
 option{background:#1b1d20;color:#eceded;text-transform:none}
 #group{font-size:20px;letter-spacing:.1em;font-weight:600;padding:7px 10px 5px}
-#group::placeholder{color:var(--dim);font-weight:400}
+#group::placeholder{color:var(--dim);font-weight:400;font-size:15px;letter-spacing:0}
 .part{display:flex;flex-direction:column;gap:6px;border-top:1px solid var(--line);padding-top:10px}
 h3{margin:0;font-size:14px;font-weight:600}
 .page .row>input{flex:1;min-width:0}
@@ -259,6 +285,10 @@ input::file-selector-button{font:inherit;color:var(--ink);background:var(--btn);
 [data-size=dock] #news{display:none}
 .switches{display:flex;gap:6px}.switches button{flex:1;min-height:32px;padding:5px 8px 3px;text-transform:none;letter-spacing:0;font-size:14px}
 .switches button[aria-pressed=true]{background:var(--green);border-color:var(--green);color:var(--on-green);font-weight:600}
+.switches{align-items:center}.switches label{font-size:14px}#api-port{flex:0 0 74px;height:32px;text-align:center;font-variant-numeric:tabular-nums}#settings .switches #demo{flex:0 1 50%}
+#dev-state{margin-left:8px;color:var(--hot);font-size:13px}
+#dev code,#dev pre{font-family:Consolas,monospace;font-size:13px}#dev pre{flex:1;min-width:0;margin:0;padding:8px;overflow-x:auto;background:var(--plate);border:1px solid var(--line);user-select:text}
+#docs :is(dt,pre,code),#dev-state{text-transform:none;letter-spacing:0}#docs dt{font-weight:600;margin-top:6px}#docs dd{margin:0;color:var(--dim)}#docs code{user-select:text}#docs .row{align-items:flex-start}#api-file{user-select:text;font-size:13px}
 .switches button:disabled{color:var(--dim);border-style:dashed}
 #mirror-state:empty,#update-note:empty{display:none}
 .bad{color:var(--hot)}

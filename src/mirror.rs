@@ -337,7 +337,7 @@ mod tests {
     fn a_program_cannot_tell_it_from_the_game() {
         let (calls, over): (Arc<AtomicUsize>, Arc<AtomicBool>) = Default::default();
         let (port, _runtime) = game("made up", calls.clone(), over.clone());
-        let find = move || Some(Source { port, passphrase: Zeroizing::new("made up".into()), folder: None });
+        let find = move || Some(Source { port, passphrase: Zeroizing::new("made up".into()), folder: None, log: None });
         let mirror = Mirror::open(Some(0), false, Box::new(find)).unwrap();
         let open = |passphrase| Stream::open(mirror.port, passphrase).unwrap();
         for wrong in [None, Some("made u"), Some("made upp"), Some("")] {
@@ -377,7 +377,7 @@ mod tests {
     #[test]
     fn without_the_game_it_says_so() {
         let free = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        let mirror = Mirror::open(Some(0), false, Box::new(move || Some(Source { port: free, passphrase: Zeroizing::new("x".into()), folder: None }))).unwrap();
+        let mirror = Mirror::open(Some(0), false, Box::new(move || Some(Source { port: free, passphrase: Zeroizing::new("x".into()), folder: None, log: None }))).unwrap();
         assert_eq!(Stream::open(mirror.port, Some("x")).unwrap().next(WAIT), Err(Status::UNAVAILABLE));
         let nothing = Mirror::open(Some(0), false, Box::new(|| None)).unwrap();
         assert_eq!(Stream::open(nothing.port, Some("x")).unwrap().next(WAIT), Err(Status::UNAVAILABLE));
