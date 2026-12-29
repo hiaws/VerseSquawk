@@ -24,7 +24,7 @@ release of both.
    `powershell -ExecutionPolicy Bypass -File tools\publish.ps1 0.6.1`. From then on, everybody is told about it.
    Do not publish it on GitHub's page: without the signature, nobody can install it.
 
-The server is only in it if both have the same version. That was made for 0.6.0: older servers look there for theirs.
+The server is only in it if both have the same version. That was made for 0.7.0: older servers look there for theirs.
 
 ## A release of the server
 

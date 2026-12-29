@@ -225,8 +225,8 @@ many knocks at a squad or too much data are refused as well.
 **Updates:** The server has versions and releases of its own, and not every new client needs a new server. It asks GitHub at
 the start and every six hours, and says when there is a newer one, but never installs it itself. `versesquawk-server update`
 does that. It takes only versions that are signed with the project's own security key as a server. The new one runs from the
-next start on. Squads go on after it. If client and server do not fit together, the client says so. Servers before 0.6.0 look
-for updates among the clients' releases, where 0.6.0 is the last server.
+next start on. Squads go on after it. If client and server do not fit together, the client says so. Servers before 0.7.0 look
+for updates among the clients' releases, where 0.7.0 is the last server.
 
 ## The window
 

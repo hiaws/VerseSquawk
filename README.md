@@ -150,7 +150,7 @@ Nothing is installed by itself, and nothing without the signature of the project
 versesquawk-server.exe update
 ```
 
-The client 0.5.0 cannot do that step, because it came in single files then. Download the newest `.zip` once by hand. A server from before 0.6.0 finds only 0.6.0 this way. If there is a newer client by then, download the server once by hand.
+The client 0.5.0 cannot do that step, because it came in single files then. Download the newest `.zip` once by hand. A server from before 0.7.0 finds only 0.7.0 this way. If there is a newer client by then, download the server once by hand.
 
 Client and server need not have the same version, but they have to speak the same protocol. If they do not, the client says so. The version before stays in the folder `old-version`.
 

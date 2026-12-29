@@ -1,64 +1,36 @@
 # Changelog
 
-## Unreleased
+## 0.7.0
+
+**Everybody has to update together, the server too.** This version does not understand older ones, and says so. 0.6.0 was
+never released, so its changes are in here as well.
+
+**If you use the API, you have to do something:** the password in `api.json` is gone, only the address is there. Make a
+passphrase, as described below, and paste it into your program. Until there is one, the API stays closed. Your nets do not
+need it.
+
+**On the nets**
 
 - **Decide for each friend what they see** on IFF: 158 values, from your ship's hull to your money. *What friends may see* is on
   the page of IFF. More needs your hold, less counts at once. Without a choice of your own, friends get what they got before. A
-  friend's values show next to yours when you point at one. **This needs the new server and the new version on both sides.**
-- **Control from other programs**, such as one for a Stream Deck: connect, transmit, cut and disconnect from a key. It is off by
-  default, needs VerseSquawk's own passphrase, and answers this computer only. After each start, you allow it in the window with one
-  hold, for each net or together with *Hold to restore*. See the manual.
-- **The Board has a new view, *Everything*:** each value that the API has of everybody, sorted into friends, squad and strangers,
-  with what has just changed. Point at a value to see where your own program finds it. If you turn on control from other
-  programs, the Board can have buttons for your nets as well.
-- **The monitor has a place of its own** beside the console. It repeats your ship's instruments as your squad, your friends or
-  strangers get them: hull, a ring for the shields, fuel, location. Green goes out now. It also says who gets it, what they do
-  not get, and when the next message goes out. *Advanced* is a wall with all instruments, each with who gets it. A dark one
-  stays on your computer, and money, CrimeStat and contract are covered. *All values* has the full list. *Hide* and *Monitor*
-  close and open it, also for the next start. The tab beside the terms is now *Log*.
-- **One passphrase of VerseSquawk's own for all of your programs.** It opens the API, the control and the mirror. You make it
-  under *Settings > For developers*, or with `versesquawk-terminal passphrase`. It is shown once, and a new one ends the old one
-  everywhere. The mirror goes on taking the game's passphrase as well.
-- **If you use the API, you have to do something:** the password in `api.json` is gone, only the address is there. Make a
-  passphrase and paste it into your program. Until there is one, the API stays closed. Your nets do not need it. The page in
-  the browser and the Board ask for it too.
-- **VerseSquawk runs once.** If you start it again, the window that is already open comes to the front.
-- **Fixed:** the first click on the pin, which keeps the window above the game, could do nothing.
-- **Fixed:** a telemetry passphrase that you typed counts for the mirror too, also if the game's settings have another one.
-- **Fixed:** who gave up a kept place in a squad could stay in it as "away" for some minutes.
-- **The window always shows what is on**, whoever switched it, and a cut always wins over a transmission that is on its way.
-
-## 0.7.0
-
-**Everybody has to update together, the server too.** This version does not understand older ones, and says so.
-
+  friend's values show next to yours when you point at one.
 - **All stations has real keys.** Until now, one key made from the shard's ID opened everything that was said there, also in
   old recordings. Now everybody who listens has a key of their own for each visit, and you seal your messages for those who
   listen now. Who comes later can open only your last message and what follows. It is still a public call: any stranger on
   your shard can listen.
 - **You see how many listen** on All stations, also those who say nothing.
+- **Mute strangers** on All stations, or hide all their callsigns. Only you know about it. The API leaves them out as well.
 - **Copied callsigns are marked.** If somebody has the same callsign as your friend, your squad member or you, or one that
   looks almost the same, a note at the contact says so. Nobody is blocked. The API has it as `note`.
 - **Nobody can pass for somebody else on another net.** That a contact on All stations is a member of your squad now needs a
   proof from both.
-- **Private servers.** With `--private`, a server lets in only who has its code. `versesquawk-server new-code` makes the old
-  code worthless.
-- **Squads outlive a restart of the server.** They go on by themselves, with the same code and the same key. The server still
-  keeps nothing on its disk, and gets no key by it.
 - **Only one can take others out of the squad:** whoever has been in it the longest. When they leave, the role passes on. Until
   now, every member could do it. Letting others in and making a new code is still open to all.
-- **Mute strangers** on All stations, or hide all their callsigns. Only you know about it. The API leaves them out as well.
 - **Cleaner callsigns.** Every script is welcome. Signs that nobody can see, letters under a heap of marks, and names like
   *You* or *Server* are not. If two contacts have the same name, one shows as *Ada 2*.
 - **Friends see each other at once** after they have added each other. Until now it took up to 15 seconds.
-- **For developers:** contacts have `name`, a name to show that nobody else has, and `lead`. The nets have `muted` and `lead`.
-- **Harder to crowd out.** If the server is full, connections that do nothing make way, and squad members who have lost the
-  connection still get back in. Too many new connections from one address are slowed down.
-- **Fixed:** programs on the server's own computer are now recognised as such over IPv6 too.
 
-## 0.6.0
-
-It works together with 0.5.0 and later.
+**In the window**
 
 - **Restore your last state.** At the next start, the window offers once to bring back the nets you were last on air with. It
   lists what each would send and to whom, and one full hold does it all, with a start-up of its own. *No* forgets it.
@@ -67,17 +39,48 @@ It works together with 0.5.0 and later.
 - **Connect without the game.** It has to run only to transmit.
 - **A switch for each net.** Connecting has a switch of its own now, with another look and sound than the big button, which
   only transmits. Hold the switch for a second to disconnect.
-- **The monitor** says in plain words what you send to whom. *Advanced* lists everything the game says about you, with its
-  value and the nets that it goes to. *Hide* closes the terms and the monitor.
+- **The monitor has a place of its own** beside the console. It repeats your ship's instruments as your squad, your friends or
+  strangers get them: hull, a ring for the shields, fuel, location. Green goes out now. It also says who gets it, what they do
+  not get, and when the next message goes out. *Advanced* is a wall with all instruments, each with who gets it. A dark one
+  stays on your computer, and money, CrimeStat and contract are covered. *All values* has the full list. *Hide* and *Monitor*
+  close and open it, also for the next start. The tab beside the terms is now *Log*.
 - **Friends on the IFF page.** Add and remove them there.
 - **All stations is on the left now,** then IFF, then Tacnet. The first page no longer asks for the squad code.
-- **For developers:** choose how many made-up friends, squad members and strangers the demo has and what happens to them, and
-  open the Board with it.
+- **VerseSquawk runs once.** If you start it again, the window that is already open comes to the front.
 - **An icon** for all programs, and new sounds for clicks.
-- **The server has releases of its own from now on.** It changes less often than the client. If you run a server, update it to
-  0.6.0 with `versesquawk-server update`: after that it finds its own releases. Older servers cannot find them.
 - **A smaller folder.** The licences are inside the programs now instead of in files beside them.
   `versesquawk-terminal licences` shows them. If you update from 0.5.2, you can delete the old licence files.
+- **Fixed:** the first click on the pin, which keeps the window above the game, could do nothing.
+- **Fixed:** a telemetry passphrase that you typed counts for the mirror too, also if the game's settings have another one.
+
+**For other programs and developers**
+
+- **One passphrase of VerseSquawk's own for all of your programs.** It opens the API, the control and the mirror. You make it
+  under *Settings > For developers*, or with `versesquawk-terminal passphrase`. It is shown once, and a new one ends the old one
+  everywhere. The page in the browser and the Board ask for it too. The mirror goes on taking the game's passphrase as well.
+- **Control from other programs**, such as one for a Stream Deck: connect, transmit, cut and disconnect from a key. It is off by
+  default, needs VerseSquawk's own passphrase, and answers this computer only. After each start, you allow it in the window with
+  one hold, for each net or together with *Hold to restore*. The window always shows what is on, whoever switched it, and a cut
+  always wins over a transmission that is on its way. See the manual.
+- **The Board has a new view, *Everything*:** each value that the API has of everybody, sorted into friends, squad and strangers,
+  with what has just changed. Point at a value to see where your own program finds it. If you turn on control from other
+  programs, the Board can have buttons for your nets as well.
+- **The demo** lets you choose how many made-up friends, squad members and strangers it has and what happens to them, and can
+  open the Board with it.
+- **New in the API:** contacts have `name`, a name to show that nobody else has, and `lead`. The nets have `muted` and `lead`.
+
+**If you run a server**
+
+- **Update it to 0.7.0 with `versesquawk-server update`,** at the same time as the players. The server has releases of its own
+  from now on, because it changes less often than the client. 0.7.0 finds them, older servers cannot.
+- **Private servers.** With `--private`, a server lets in only who has its code. `versesquawk-server new-code` makes the old
+  code worthless.
+- **Squads outlive a restart of the server.** They go on by themselves, with the same code and the same key. The server still
+  keeps nothing on its disk, and gets no key by it.
+- **Harder to crowd out.** If the server is full, connections that do nothing make way, and squad members who have lost the
+  connection still get back in. Too many new connections from one address are slowed down.
+- **Fixed:** who gave up a kept place in a squad could stay in it as "away" for some minutes.
+- **Fixed:** programs on the server's own computer are now recognised as such over IPv6 too.
 
 ## 0.5.2
 
