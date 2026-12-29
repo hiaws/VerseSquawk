@@ -64,11 +64,12 @@ const shown = () => {
 };
 function draw() {
   const all = s.all?.contacts ?? [], list = shown(), how = ARRANGE[s.arrange];
-  for (const [id, r] of rows) if (!all.some((m) => m.id === id)) { r.e.remove(); rows.delete(id); }
+  for (const have of [rows, strips]) for (const [id, r] of have) if (!all.some((m) => m.id === id)) { r.e.remove(); have.delete(id); }
   // Tiles get smaller with the size of the group, not of the selection, so that a filter changes nothing else.
   body.dataset.view = s.view; body.dataset.fit = all.length <= 12 ? 'l' : all.length <= 40 ? 'm' : 's'; body.dataset.people = list.length ? 'yes' : 'no';
   let order = [];
-  if (how.part) {
+  if (s.view === 'all') order = everything(list);
+  else if (how.part) {
     const sets = new Map(); for (const m of list) { const at = how.part(m); if (!sets.has(at)) sets.set(at, []); sets.get(at).push(m); }
     for (const [at, some] of [...sets].sort((a, b) => !a[0] - !b[0] || b[1].length - a[1].length || a[0].localeCompare(b[0]))) {
       let p = parts.get(at); if (!p) { p = make('div', { className: 'part' }, make('i'), make('span'), make('b')); parts.set(at, p); }
@@ -79,6 +80,9 @@ function draw() {
   const box = $('people'), stay = new Set(order); for (const e of [...box.children]) if (!stay.has(e)) e.remove();
   order.forEach((e, i) => { if (box.children[i] !== e) box.insertBefore(e, box.children[i] ?? null); });
   for (const r of rows.values()) { r.e.ariaPressed = r.m.id === s.open; heard(r); }
+  for (const r of strips.values()) r.e.ariaPressed = r.m.id === s.open;
+  if (s.view === 'all') around_all();
+  if (pointed) tip(pointed.isConnected ? pointed : null);
   $('filters').replaceChildren(...Object.entries(FILTERS).map(([id, f]) => {
     const n = all.filter(f.is).length, b = make('button', { type: 'button', className: (n ? '' : 'none ') + (f.call ? 'call' : '') }, make('b', { textContent: n }), f.name); b.ariaPressed = id === s.filter; b.dataset.filter = id;
     b.onclick = () => { s.filter = s.filter === id ? 'all' : id; draw(); $('filters').querySelector(`[data-filter=${id}]`).focus({ focusVisible: false }); }; return b;
@@ -92,6 +96,7 @@ function empty(all, list) {
     s.problem ? ['This cannot work', s.problem]
     : s.off === 'strange' ? ['VerseSquawk answers strangely', 'This window and VerseSquawk may be of different versions. Update both.']
     : s.off === 'waiting' ? ['Looking for VerseSquawk', '']
+    : s.off && desk.state ? ['No net is connected', 'Connect to a net, and transmit.']
     : s.off ? ['VerseSquawk is not running', 'Start it and transmit. This window finds it by itself.']
     : all.length ? ['Nobody matches', s.find ? 'Nobody here fits what you search for.' : `Nobody is under "${FILTERS[s.filter].name}" right now.`]
     : !nets.length ? ['No net is connected', 'Connect to a net in VerseSquawk, and transmit.']
@@ -105,7 +110,7 @@ function around() {
   const me = all?.me; put($('who'), me && !s.demo && !all.demo ? `Received by ${nameOf(me)}` : ''); $('simulated').hidden = !(s.demo || all?.demo);
   const theme = makerNamed(me?.ship) ?? NEUTRAL; if (theme !== s.theme) { s.theme = theme; paint(theme); }
   const quiet = nets.reduce((n, [, v]) => n + v.silent, 0), away = nets.reduce((n, [, v]) => n + v.away, 0);
-  put($('foot'), s.demo ? 'Made-up contacts. Nothing is received.' : s.off ? 'Read only. Nothing is sent from here.' : [`Reads ${s.address}`, ...nets.map(([id, n]) => `${NETS[id] ?? id}: ${!n.connected ? 'link lost' : n.on_air ? 'on air' : 'connected'}`), quiet && `${quiet} silent, can read you`, away && `${away} away`].filter(Boolean).join('.  '));
+  put($('foot'), s.demo ? 'Made-up contacts. Nothing is received.' : s.off ? desk.state ? 'The buttons switch VerseSquawk. Nothing else is sent from here.' : 'Read only. Nothing is sent from here.' : [`Reads ${s.address}`, ...nets.map(([id, n]) => `${NETS[id] ?? id}: ${!n.connected ? 'link lost' : n.on_air ? 'on air' : 'connected'}`), quiet && `${quiet} silent, can read you`, away && `${away} away`].filter(Boolean).join('.  '));
 }
 
 // ---- one contact in full
@@ -116,7 +121,7 @@ function dress(e, theme) { // the colours of their ship, on the pane only
 }
 function open(id) {
   s.open = id; s.frame = id && s.demo?.frame(id) || null; if (!s.demo) tell('watch', { id }); draw();
-  if (id) rows.get(id)?.e.scrollIntoView({ block: 'nearest' });
+  if (id) (s.view === 'all' ? strips : rows).get(id)?.e.scrollIntoView({ block: 'nearest' });
 }
 const at = (a, r) => `${(75 + Math.cos(a) * r).toFixed(1)} ${(75 + Math.sin(a) * r).toFixed(1)}`;
 function shields(faces, hull) {
@@ -149,7 +154,7 @@ function detail() {
   const stock = [k?.decoys !== undefined && `${k.decoys} decoys`, k?.noise !== undefined && `${k.noise} noise`].filter(Boolean).join(', ');
   fill($('d-facts'), [
     ['Location', m.place || 'Not shared'], ...(k?.destination ? [['Travels to', k.destination + (k.eta_s ? `, in ${span(k.eta_s)}` : '')]] : []), ...(k?.mode ? [['Mode', k.mode]] : []), ...(stock ? [['Stock', stock]] : []), ...(k?.warnings?.length ? [['Warnings', k.warnings.join(', '), 'hot']] : []),
-    ...(m.friend ? [['Friend', m.friend_name, 'good']] : []), ...(m.handle ? [['Says they are', m.handle]] : []), ['Heard on', [...m.nets.map((id) => NETS[id] ?? id), m.group && !m.nets.includes('tacnet') && 'in your squad'].filter(Boolean).join(', ')], ['Last heard', heardText(m)]
+    ...(m.note ? [['Note', m.note, 'hot']] : []), ...(m.friend ? [['Friend', m.friend_name, 'good']] : []), ...(m.handle ? [['Says they are', m.handle]] : []), ['Heard on', [...m.nets.map((id) => NETS[id] ?? id), m.group && !m.nets.includes('tacnet') && 'in your squad'].filter(Boolean).join(', ')], ['Last heard', heardText(m)]
   ]);
   const values = flat(s.frame); fill($('d-values'), values.length ? values : [['Nothing yet', '']]);
 }
@@ -160,12 +165,14 @@ const heardText = (m) => { const t = age(m); return t < 3 ? 'Now' : t < 60 ? `${
 for (const b of $('views').children) b.onclick = () => { s.view = b.dataset.view; draw(); };
 $('search').oninput = () => { s.find = $('search').value; draw(); };
 $('arrange').onchange = () => { s.arrange = $('arrange').value; $('board').scrollTop = 0; draw(); };
-$('d-close').onclick = () => { const e = rows.get(s.open)?.e; open(null); e?.focus({ focusVisible: false }); };
+$('d-close').onclick = () => { const e = (s.view === 'all' ? strips : rows).get(s.open)?.e; open(null); e?.focus({ focusVisible: false }); };
 $('bar').onpointerdown = (e) => { if (e.button === 0 && !e.target.closest('button')) tell(e.detail === 2 ? 'maximize' : 'drag'); };
 $('bar').ondblclick = (e) => { if (!e.target.closest('button')) tell('maximize'); };
 for (const id of ['minimize', 'maximize', 'close']) $(id).onclick = () => tell(id);
 for (const e of $('edges').children) e.onpointerdown = (p) => { if (p.button === 0) tell('resize', { edge: e.dataset.edge }); };
 $('pin').onclick = () => { const on = $('pin').ariaPressed !== 'true'; $('pin').ariaPressed = on; tell('pin', { on }); };
+for (const [on, held] of [['pointerenter', true], ['pointerleave', false]]) $('feed').addEventListener(on, () => { news.held = held; if (!held) feed(); });
+$('board').onscroll = () => tip(null);
 $('demo').onclick = () => demo(100);
 $('simulated').onclick = () => demo(0);
 oncontextmenu = (e) => { if (!e.target.closest('input,#d-facts,#d-values')) e.preventDefault(); };
@@ -173,15 +180,15 @@ ondragover = ondrop = (e) => e.preventDefault();
 onkeydown = (e) => {
   if (e.key === 'Escape') { if (s.open) return $('d-close').click(); if (s.find) { s.find = $('search').value = ''; draw(); } return; }
   if (e.key === 'f' && e.ctrlKey) { e.preventDefault(); return $('search').focus(); }
-  const from = e.target.closest?.('.one'), way = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]; if (!from || !way) return;
-  e.preventDefault(); const all = [...$('people').querySelectorAll('.one')], across = s.view === 'tiles' && e.key.match(/Up|Down/) ? all.filter((o) => o.offsetTop === from.offsetTop).length : 1;
+  const from = e.target.closest?.('.one,.strip'), way = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]; if (!from || !way) return;
+  e.preventDefault(); const all = [...$('people').querySelectorAll('.one,.strip')], across = s.view === 'tiles' && e.key.match(/Up|Down/) ? all.filter((o) => o.offsetTop === from.offsetTop).length : 1;
   all[all.indexOf(from) + way * across]?.focus();
 };
 
 function demo(count) {
-  clearInterval(s.ticking); s.demo = count ? Demo(count) : null; s.open = s.frame = null; s.all = null; s.off = 'waiting'; s.at = performance.now(); rows.forEach((r) => r.e.remove()); rows.clear();
+  clearInterval(s.ticking); s.demo = count ? Demo(count) : null; s.open = s.frame = null; s.all = null; s.off = 'waiting'; s.at = performance.now(); for (const have of [rows, strips]) { have.forEach((r) => r.e.remove()); have.clear(); } forget();
   if (!count) { tell('watch', { id: null }); return draw(); }
-  const show = () => { s.all = s.demo.answer(); s.off = ''; s.at = performance.now(); s.frame = s.open && s.demo.frame(s.open); draw(); };
+  const show = () => { s.all = s.demo.answer(); s.off = ''; s.at = performance.now(); arrive(s.all.contacts); s.frame = s.open && s.demo.frame(s.open); draw(); };
   s.ticking = setInterval(() => { s.demo.step(); show(); }, 1000); show();
 }
 
@@ -189,9 +196,9 @@ function demo(count) {
 
 const said = {
   start(m) { if (m.problem) { s.problem = m.problem; draw(); } else if (m.demo) demo(m.demo); },
-  contacts(m) { s.all = m.all; s.at = performance.now(); s.address = m.address; s.off = ''; draw(); },
-  off(m) { s.all = null; s.off = m.why; s.frame = null; draw(); },
+  contacts(m) { s.all = m.all; s.at = performance.now(); s.address = m.address; s.off = ''; arrive(s.all.contacts); draw(); },
+  off(m) { s.all = null; news.before = null; news.fresh.clear(); s.off = m.why; s.frame = null; draw(); },
   frame(m) { if (m.id === s.open) { s.frame = m.frame; detail(); } }
 };
-function receive(m) { if (!s.demo || m.is === 'start') said[m.is]?.(m); }
+function receive(m) { if (!s.demo || m.is === 'start') (said[m.is] ?? desked[m.is])?.(m); }
 paint(NEUTRAL); draw(); tell('hello');

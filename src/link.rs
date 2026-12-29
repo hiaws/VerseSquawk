@@ -112,6 +112,18 @@ impl Link {
         self.write(kind::LEAVE, &[]).await
     }
 
+    /// Leaves for good, and returns when the server has read it. If a connection is closed while something from
+    /// the server is still unread, the system may throw away what we said last, and our place would stay.
+    pub async fn part(&mut self, within: Duration) {
+        let _ = timeout(within, async {
+            self.leave().await?;
+            self.to.shutdown().await?;
+            while self.from.recv().await.is_some() {}
+            Ok::<_, std::io::Error>(())
+        })
+        .await;
+    }
+
     /// Tells the server that we are still here.
     pub async fn wait(&mut self) -> std::io::Result<()> {
         self.write(kind::WAIT, &[]).await

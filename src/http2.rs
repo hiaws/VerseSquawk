@@ -1,7 +1,7 @@
 //! Taken over from The Star Parable (MIT, see LICENSE-star-parable).
 //!
 //! Calls the game's telemetry service: one gRPC call over plain HTTP/2 (RFC 9113) to this PC.
-//! VerseSquawk itself makes only one kind of call, the stream. The others are there for programs
+//! VerseSquawk itself makes the stream, and what `hands` allows. The others are there for programs
 //! that use the mirror, see `mirror`. It connects only to 127.0.0.1.
 
 use crate::hpack;

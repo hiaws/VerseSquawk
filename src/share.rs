@@ -4,7 +4,9 @@
 //! The player agrees once for a connection to a server. Every transmission needs an order of its own.
 use crate::codes::{fingerprint_text, Address, Name, Server};
 use crate::knock::Secret;
-use crate::model::{Choice, Net, Words};
+use crate::drawers::{self, Set, GROUPS, ITEMS};
+use crate::hands::{Right, Rights};
+use crate::model::{Beacon, Choice, Net, Words};
 use crate::sighting::{words, Ending, Game, Guard, Source};
 use crate::vault::Profile;
 use crate::{game, names, FRIENDS, REMOTE_SERVERS};
@@ -37,6 +39,17 @@ pub struct Plan {
     pub callsign: String,
     /// Always with what belongs to the net, see `Plan::new`.
     pub choice: Choice,
+    /// On IFF, the friends who get something else than the choice says, and what.
+    pub drawers: Vec<(String, Set)>,
+    /// The friends who may press something in the game, or ask for it. Only the window fills it, see `hands`.
+    pub hands: Vec<(String, Rights)>,
+    /// Whether the player's own program can press for friends.
+    pub presses: bool,
+}
+
+/// Those friends for whom the player has made a choice of their own.
+pub fn drawers(profile: &Profile) -> Vec<(String, Set)> {
+    profile.friends.iter().filter(|_| FRIENDS).filter_map(|friend| Some((friend.name.clone(), friend.gives?))).collect()
 }
 
 impl Plan {
@@ -47,7 +60,7 @@ impl Plan {
         if typed && callsign.is_empty() {
             return Err(names::NO_CALLSIGN.into());
         }
-        let mut plan = Plan { net, server, entry, callsign, choice };
+        let mut plan = Plan { net, server, entry, callsign, choice, drawers: Vec::new(), hands: Vec::new(), presses: false };
         plan.choose(net, choice, profile)?;
         Ok(plan)
     }
@@ -63,6 +76,7 @@ impl Plan {
         let on = choice.on(net);
         self.choice = Choice { callsign: on.callsign && !self.callsign.is_empty(), ..on };
         self.net = net;
+        self.drawers = if net == Net::Iff { drawers(profile) } else { Vec::new() };
         Ok(())
     }
 }
@@ -134,6 +148,17 @@ pub fn now_words(game: &watch::Receiver<Game>, plan: &Plan) -> Words {
     }
 }
 
+/// All values as they are now, and the beacon with everything that a friend can be given. What of it goes to
+/// whom is `Given::new`.
+pub fn now_all(game: &watch::Receiver<Game>) -> (Beacon, Vec<Option<String>>) {
+    let all = Choice { callsign: false, handle: true, ship: true, place: true, friends: true };
+    let (beacon, frame) = match &*game.borrow() {
+        Game::Playing(seen, at) if at.elapsed() < GAME_SILENT => (words(Some(seen), Net::Iff, "", all).friends, Some(seen.frame())),
+        _ => (None, None),
+    };
+    (beacon.unwrap_or_default(), drawers::read(frame.as_deref()))
+}
+
 /// Whether the game runs and has said something. Without it, nobody transmits.
 pub fn has_game(game: &watch::Receiver<Game>) -> bool {
     matches!(&*game.borrow(), Game::Playing(..))
@@ -177,6 +202,40 @@ const BRIDGE_MORE: &str = "        so that you are not shown twice";
 /// The one case in which something is sent without a new hold.
 const PAUSE: [&str; 3] = ["If the game's telemetry stops while you transmit, you are silent.", "If it is back within 2 minutes, the transmission goes on by", "itself, unless you cut it. After that it has ended."];
 
+/// What a friend gets who has a choice of their own. A short list has the names, a long one says how many.
+fn drawer(name: &str, set: &Set) -> Vec<String> {
+    let groups: Vec<String> = GROUPS.iter().filter_map(|(key, group)| {
+        let (mut all, mut on) = (0, Vec::new());
+        for (at, item) in ITEMS.iter().enumerate().filter(|(_, item)| item.group == *key) {
+            all += 1;
+            if set.has(at) { on.push(item.label) }
+        }
+        // These are the ones that nobody should overlook.
+        let named = on.len() <= 4 || matches!(*key, "private" | "job");
+        match on.len() {
+            0 => None,
+            n if named => Some(format!("{group}: {}{}", on.join(", "), if n == all { " (all)" } else { "" })),
+            n if n == all => Some(format!("{group}: all {all}")),
+            n => Some(format!("{group}: {n} of {all}")),
+        }
+    }).collect();
+    let mut lines = vec![format!("{:<8}to {name}, instead of your handle, ship and location: {} of {} values.", "own", set.count(), ITEMS.len())];
+    lines.extend(groups.into_iter().map(|line| format!("        {line}.")));
+    lines
+}
+
+/// Which friends control what.
+fn hands(all: &[(String, Rights)]) -> Vec<String> {
+    let mut lines = Vec::new();
+    for (name, rights) in all {
+        let (yes, ask) = (rights.names(Right::Yes).join(", "), rights.names(Right::Ask).join(", "));
+        if !yes.is_empty() { lines.push(format!("{:<8}{name} presses, and it happens at once, without you: {yes}.", "yes")) }
+        if !ask.is_empty() { lines.push(format!("{:<8}{name} may ask, and you press: {ask}.", "ask")) }
+    }
+    lines.push("Only while you transmit on this net. \"Yes\" is against CIG's terms, which say that the player controls each action. Your account is at risk.".into());
+    lines
+}
+
 /// All that the player agrees to. `send` and `stop` say how in the terminal or the window.
 pub fn terms(plan: &Plan, api: Option<u16>, now: &Words, more: &[Term], send: &str, stop: &str) -> Vec<Term> {
     let Plan { net, choice, .. } = plan;
@@ -209,7 +268,7 @@ pub fn terms(plan: &Plan, api: Option<u16>, now: &Words, more: &[Term], send: &s
         }
         Net::Iff => (
             lines(&["Only friends that you added and who added you, wherever they are", "on this server. No code is needed."]),
-            vec![
+            [vec![
                 always("your in-game handle, as soon as the game names it"),
                 always("a sign by which only your friends recognise you, also those"),
                 "        that you add while you are connected".into(),
@@ -218,7 +277,10 @@ pub fn terms(plan: &Plan, api: Option<u16>, now: &Words, more: &[Term], send: &s
                 mark(choice.place, "your location, as the star map names it"),
                 BRIDGE.into(),
                 BRIDGE_MORE.into(),
-            ],
+            ], plan.drawers.iter().flat_map(|(name, set)| drawer(name, set)).collect(), match plan.drawers.is_empty() {
+                true => vec![],
+                false => vec!["        The callsign and which contact there is you: as above, for all friends.".into()],
+            }].concat(),
             "Your health and your ship's condition. ",
         ),
         Net::Stations => (
@@ -235,7 +297,7 @@ pub fn terms(plan: &Plan, api: Option<u16>, now: &Words, more: &[Term], send: &s
     };
     let server = match net {
         Net::Tacnet => lines(&["Cannot read it. It sees your internet address, when you are", "connected, and who is in the squad together."]),
-        Net::Iff => lines(&["Cannot read it. It sees your internet address, when you are", "connected, and that you use IFF, but not who your friends are."]),
+        Net::Iff => lines(&["Cannot read it. It sees your internet address, when you are", "connected, and that you use IFF, but not who your friends are. If", "friends have a choice of their own, it sees that there are some."]),
         Net::Stations => lines(&["Does not get the shard's id, only a value made from it. But its owner", "could try all ids until one fits, or simply play on your shard, and", "then listen like everybody there. What was said before that stays", "closed to them. It sees your internet address."]),
     };
     let mut server = server;
@@ -261,18 +323,29 @@ pub fn terms(plan: &Plan, api: Option<u16>, now: &Words, more: &[Term], send: &s
     if *net != Net::Tacnet {
         kept.extend(lines(&["While you transmit, the server keeps your last message, sealed and in", "memory only, for those who come later."]));
     }
+    let own = !plan.drawers.is_empty();
+    let turns = own || !plan.hands.is_empty();
+    let mut often = vec!["While you transmit: when something changes, at most twice a second,".to_string(), "and every 15 seconds as a sign of life. Right now it would be:".into(), now.text(*net)];
+    if turns { often.push("Friends with a choice of their own take turns: one of them every 2 seconds.".into()) }
+    let nothing = if own {
+        vec![format!("Your telemetry passphrase. To all friends but {}:", plan.drawers.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>().join(", ")), format!("{}your money, CrimeStat, contracts, hunger or", never.replace("Your", "your").replace(". ", ", ")), "heart rate. Your permanent id goes only to a friend you add, after both of".into(), "you have compared the number.".into()]
+    } else {
+        vec![format!("{never}Your money, CrimeStat, contracts, cargo, hunger"), "or heart rate, or your telemetry passphrase. Your permanent id goes only".into(), "to a friend you add, after both of you have compared the number.".into()]
+    };
+    if plan.presses { often.push("If you press something for a friend, that goes out at once, as one message more. The server can tell that it was a press, but not which or for whom.".into()) }
     let mut all = vec![
         (net.name(), lines(&net.meaning())),
         ("What it does", connects),
-        ("Reads here", lines(&["The game's telemetry. Its passphrase comes from the game's settings,", "or from you, and goes back to the game only. It is not saved. In the", "game's log, Game.log, it only looks up which shard you are on.", "The advanced monitor shows you the rest of the telemetry as well,", "while it is open, and nobody else."])),
+        ("Reads here", lines(&["The game's telemetry. Its passphrase comes from the game's settings,", "or from you, and goes back to the game only. It is not saved. In the", "game's log, Game.log, it only looks up which shard you are on.", "The advanced monitor shows you the rest of the telemetry as well,", "while it is open. Nobody else gets it, unless you gave it to a friend."])),
         ("Sent through", vec![plan.server.address.clone()]),
         ("Who sees it", sees),
         ("The server", server),
         ("What is sent", sent),
-        ("How often", vec!["While you transmit: when something changes, at most twice a second,".into(), "and every 15 seconds as a sign of life. Right now it would be:".into(), now.text(*net)]),
-        ("Never sent", vec![format!("{never}Your money, CrimeStat, contracts, cargo, hunger"), "or heart rate, or your telemetry passphrase. Your permanent id goes only".into(), "to a friend you add, after both of you have compared the number.".into()]),
+        ("How often", often),
+        ("Never sent", nothing),
         ("Kept", kept),
     ];
+    if !plan.hands.is_empty() { all.insert(4, ("High risk: friends at your controls", hands(&plan.hands))) }
     if let Some(port) = api {
         all.push(("On this PC", vec![format!("Programs of yours can read who is there at http://127.0.0.1:{port}"), "while this runs. They need a password that is new at every start.".into()]));
     }
@@ -280,7 +353,8 @@ pub fn terms(plan: &Plan, api: Option<u16>, now: &Words, more: &[Term], send: &s
     all.push(("To transmit", vec![send.into()]));
     all.push(("To stop", vec![stop.into()]));
     all.push(("You agree", lines(&["To this, for this net only, until you disconnect. Another net or", "another choice needs an agreement of its own."])));
-    all.push(("Limits", lines(&["Unofficial prototype for a demonstration. Not made or endorsed by", "Cloud Imperium. It never presses anything in the game by itself."])));
+    let limit = if plan.hands.is_empty() { "Cloud Imperium. It never presses anything in the game by itself." } else { "Cloud Imperium. In the game it presses only what is under \"High risk\"." };
+    all.push(("Limits", lines(&["Unofficial prototype for a demonstration. Not made or endorsed by", limit])));
     all
 }
 
@@ -377,9 +451,28 @@ mod tests {
         let stations = Plan::new(Net::Stations, server.clone(), Entry::New, String::new(), Choice { callsign: true, handle: true, ship: true, place: true, friends: true }, &profile).ok().unwrap();
         assert_eq!(stations.choice, Choice { place: true, ..Choice::default() });
         if FRIENDS {
-            profile.friends.push(crate::friends::Friend { name: "Bob".into(), id: [9; 32] });
+            profile.friends.push(crate::friends::Friend { name: "Bob".into(), id: [9; 32], gives: None, lets: Default::default() });
             let iff = plan(Net::Iff, "", &profile).ok().unwrap();
             assert!(iff.choice.friends && iff.choice.handle && !iff.choice.ship && !iff.choice.callsign);
         }
+    }
+
+    #[test]
+    fn the_terms_say_who_controls_what_and_else_not_a_word() {
+        let server = Server { address: "http://127.0.0.1:1".into(), fingerprint: [1; 32], pass: None };
+        let mut profile = Profile::default();
+        profile.friends.push(crate::friends::Friend { name: "Bob".into(), id: [9; 32], gives: None, lets: Default::default() });
+        let mut plan = Plan::new(Net::Iff, server, Entry::New, String::new(), Choice::default(), &profile).ok().unwrap();
+        let text = |plan: &Plan| format!("{:?}", terms(plan, None, &Words::default(), &[], "send", "stop"));
+        let plain = text(&plan);
+        assert!(plain.contains("never presses anything in the game by itself") && !plain.contains("High risk") && !plain.contains("press something for a friend"));
+        plan.presses = true;
+        assert!(text(&plan).contains("If you press something for a friend") && !text(&plan).contains("High risk"));
+        let mut some = Rights::default();
+        (some.0[1], some.0[6]) = (Right::Yes, Right::Ask);
+        plan.hands.push(("Bob".into(), some));
+        let all = text(&plan);
+        for part in ["High risk", "Bob presses, and it happens at once, without you: Landing gear.", "Bob may ask, and you press: Self-destruct.", "against CIG's terms", "Your account is at risk", "take turns"] { assert!(all.contains(part), "{part}") }
+        assert!(!all.contains("never presses"));
     }
 }

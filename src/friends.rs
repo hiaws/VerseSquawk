@@ -8,7 +8,9 @@
 //! there are or whether it is the same player as yesterday.
 //! It takes both: a player who only one side has added is not recognised and can open nothing.
 use crate::codes::{Code, Key};
+use crate::drawers::Set;
 use crate::crypto::{random, FriendKey, MAX_FRIENDS, SLOT, SLOTS};
+use crate::hands::Rights;
 use crate::model::MAX_CALLSIGN;
 use crate::names::named;
 use hmac::{Hmac, KeyInit, Mac};
@@ -24,6 +26,12 @@ const TAG: usize = SLOT / 2;
 pub struct Friend {
     pub name: String,
     pub id: Key,
+    /// What the player chose to give them on IFF. None is the standard, which is the same for all.
+    #[serde(default)]
+    pub gives: Option<Set>,
+    /// What they may do at the player's controls, see `hands`. It is worth nothing without what else that needs.
+    #[serde(default)]
+    pub lets: Rights,
 }
 
 pub struct Identity(StaticSecret);
@@ -86,8 +94,10 @@ pub fn add(me: &Identity, friends: &mut Vec<Friend>, name: &str, id: Key) -> Res
     if left >= MAX_FRIENDS {
         return Err(format!("{MAX_FRIENDS} friends are the limit."));
     }
+    // Somebody else under the same name does not get what the other one got.
+    let (gives, lets) = friends.iter().find(|friend| friend.id == id).map_or_else(Default::default, |friend| (friend.gives, friend.lets));
     friends.retain(|friend| friend.name != name && friend.id != id);
-    friends.push(Friend { name: name.clone(), id });
+    friends.push(Friend { name: name.clone(), id, gives, lets });
     Ok(name)
 }
 
@@ -103,18 +113,38 @@ impl Circle {
         Circle { id: me.id(), friends: friends.take(MAX_FRIENDS).collect() }
     }
 
-    /// The places for this transmission. Each friend's one holds the key.
-    pub fn slots(&self, key: &FriendKey, room: &Key, session: &Key, salt: &Key) -> [u8; SLOTS] {
+    /// The places for this transmission. Each friend's one holds the key. With `apart`, those with a choice of
+    /// their own get one that opens nothing: they still recognise the player, and the rest is in their drawer.
+    pub fn slots(&self, key: &FriendKey, room: &Key, session: &Key, salt: &Key, apart: bool) -> [u8; SLOTS] {
         let mut slots = random();
         // Every friend gets a random place, so that the order says nothing either.
         let mut places: Vec<(u64, usize)> = (0..MAX_FRIENDS).map(|at| (u64::from_be_bytes(random()), at)).collect();
         places.sort();
         for ((friend, secret), (_, at)) in self.friends.iter().zip(places) {
             let mut slot = Zeroizing::new(mask(secret, [&self.id, &friend.id, room, session, salt]));
+            let none = FriendKey::new();
+            let key = if apart && friend.gives.is_some() { &none } else { key };
             slot[TAG..].iter_mut().zip(key.0.iter()).for_each(|(hidden, key)| *hidden ^= key);
             slots[at * SLOT..][..SLOT].copy_from_slice(&*slot);
         }
         slots
+    }
+
+    /// The key to a drawer from the first of these to the second, in one transmission. Both can work it out.
+    fn drawer(&self, friend: &Key, from: &Key, to: &Key, room: &Key, session: &Key) -> Option<FriendKey> {
+        let mut mac = self.friends.iter().find(|(known, _)| known.id == *friend)?.1.clone();
+        mac.update(b"transponder v5 drawer");
+        [from, to, room, session].iter().for_each(|part| mac.update(*part));
+        let whole = Zeroizing::new(<[u8; 32]>::from(mac.finalize().into_bytes()));
+        Some(FriendKey(Zeroizing::new(std::array::from_fn(|at| whole[at]))))
+    }
+
+    pub(crate) fn drawer_to(&self, friend: &Key, room: &Key, session: &Key) -> Option<FriendKey> {
+        self.drawer(friend, &self.id, friend, room, session)
+    }
+
+    pub(crate) fn drawer_from(&self, friend: &Key, room: &Key, session: &Key) -> Option<FriendKey> {
+        self.drawer(friend, friend, &self.id, room, session)
     }
 
     /// The friend who sent these places, if it is one, and the key for us.
@@ -141,7 +171,7 @@ mod tests {
     use super::*;
 
     fn friend(name: &str, of: &Identity) -> Friend {
-        Friend { name: name.into(), id: of.id() }
+        Friend { name: name.into(), id: of.id(), gives: None, lets: Default::default() }
     }
 
     fn name(who: &Identity, friends: &[Friend], slots: &[u8; SLOTS], room: &Key, session: &Key) -> Option<String> {
@@ -149,7 +179,7 @@ mod tests {
     }
 
     fn slots(who: &Identity, friends: &[Friend], room: &Key, session: &Key) -> [u8; SLOTS] {
-        Circle::new(who, friends).slots(&FriendKey::new(), room, session, &[1; 32])
+        Circle::new(who, friends).slots(&FriendKey::new(), room, session, &[1; 32], false)
     }
 
     #[test]
@@ -178,7 +208,7 @@ mod tests {
         let others: Vec<Identity> = (0..MAX_FRIENDS).map(|_| Identity::new(random())).collect();
         let friends: Vec<Friend> = others.iter().map(|other| friend("x", other)).collect();
         let (key, room, session) = (FriendKey::new(), random(), random());
-        let sent = Circle::new(&ada, &friends).slots(&key, &room, &session, &[2; 32]);
+        let sent = Circle::new(&ada, &friends).slots(&key, &room, &session, &[2; 32], false);
         for other in &others {
             let circle = Circle::new(other, &[friend("Ada", &ada)]);
             assert_eq!(*circle.recognise(&sent, &room, &session, &[2; 32]).unwrap().1.0, *key.0);
@@ -187,18 +217,54 @@ mod tests {
     }
 
     #[test]
+    fn a_friend_with_a_choice_of_their_own_gets_no_key_and_only_their_drawer_opens() {
+        let (ada, bob, eve) = (Identity::new(random()), Identity::new(random()), Identity::new(random()));
+        let friends = [Friend { gives: Some(Set::of([9])), ..friend("Bob", &bob) }, friend("Eve", &eve)];
+        let (key, room, session, salt) = (FriendKey::new(), random(), random(), random());
+        let ours = Circle::new(&ada, &friends);
+        let got = |who: &Identity, apart| {
+            let circle = Circle::new(who, &[friend("Ada", &ada)]);
+            let sent = ours.slots(&key, &room, &session, &salt, apart);
+            let (friend, got) = circle.recognise(&sent, &room, &session, &salt).unwrap();
+            assert_eq!(friend.name, "Ada");
+            *got.0 == *key.0
+        };
+        assert_eq!((got(&bob, true), got(&eve, true), got(&bob, false)), (false, true, true));
+        let sealed = ours.drawer_to(&bob.id(), &room, &session).unwrap().seal_drawer(&session, 3, b"for Bob").unwrap();
+        let open = |who: &Identity, room: &Key, session: &Key| Circle::new(who, &[friend("Ada", &ada)]).drawer_from(&ada.id(), room, session).unwrap().open_drawer(session, 3, &sealed);
+        assert_eq!(open(&bob, &room, &session).unwrap().as_slice(), b"for Bob");
+        assert!(open(&eve, &room, &session).is_none() && open(&bob, &random(), &session).is_none() && open(&bob, &room, &random()).is_none());
+        // What Ada says to Bob does not come back as what Bob says to Ada.
+        assert!(ours.drawer_from(&bob.id(), &room, &session).unwrap().open_drawer(&session, 3, &sealed).is_none());
+        assert!(ours.drawer_to(&ada.id(), &room, &session).is_none());
+    }
+
+    #[test]
+    fn the_choice_stays_with_the_person_and_not_with_the_name() {
+        let (me, bob, eve) = (Identity::new(random()), Identity::new(random()), Identity::new(random()));
+        let lets = Rights([crate::hands::Right::Yes; 7]);
+        let mut friends = vec![Friend { gives: Some(Set::of([9])), lets, ..friend("Bob", &bob) }];
+        add(&me, &mut friends, "Bobby", bob.id()).unwrap();
+        assert_eq!(friends, [Friend { gives: Some(Set::of([9])), lets, ..friend("Bobby", &bob) }]);
+        add(&me, &mut friends, "Bobby", eve.id()).unwrap();
+        assert_eq!(friends, [friend("Bobby", &eve)]);
+        let old: Friend = serde_json::from_str(&format!("{{\"name\":\"Bob\",\"id\":{:?}}}", [5; 32])).unwrap();
+        assert_eq!(old.gives, None, "from a version without it");
+    }
+
+    #[test]
     fn the_salt_alone_changes_everything() {
         let (ada, bob) = (Identity::new(random()), Identity::new(random()));
         let circle = Circle::new(&ada, &[friend("Bob", &bob)]);
         let (room, session) = (random(), random());
-        let (one, two) = (circle.slots(&FriendKey::new(), &room, &session, &[1; 32]), circle.slots(&FriendKey::new(), &room, &session, &[2; 32]));
+        let (one, two) = (circle.slots(&FriendKey::new(), &room, &session, &[1; 32], false), circle.slots(&FriendKey::new(), &room, &session, &[2; 32], false));
         assert!(!one.chunks(TAG).any(|part| two.chunks(TAG).any(|other| other == part)));
         assert!(Circle::new(&bob, &[friend("Ada", &ada)]).recognise(&one, &room, &session, &[2; 32]).is_none());
     }
 
     #[test]
     fn a_taken_name_gets_a_number() {
-        let friends = [Friend { name: "Bob".into(), id: [1; 32] }, Friend { name: "Bob 2".into(), id: [2; 32] }];
+        let friends = [Friend { name: "Bob".into(), id: [1; 32], gives: None, lets: Default::default() }, Friend { name: "Bob 2".into(), id: [2; 32], gives: None, lets: Default::default() }];
         assert_eq!(free_name(&friends, "Ada", &[3; 32]), "Ada");
         assert_eq!(free_name(&friends, "Bob", &[3; 32]), "Bob 3");
         assert_eq!(free_name(&friends, "Robert", &[2; 32]), "Bob 2");

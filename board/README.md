@@ -2,7 +2,7 @@
 
 A second window for VerseSquawk that shows everybody you receive, from one person to a hundred. It is a small program of its own, made to be shipped next to VerseSquawk, and also an example of what others can build with VerseSquawk's local API.
 
-It only reads. It opens no port, sends nothing to the internet, saves no settings, and changes nothing in VerseSquawk or the game.
+It only reads. It opens no port, sends nothing to the internet, saves no settings, and changes nothing in VerseSquawk or the game. The one exception are the [buttons for your nets](#buttons-for-your-nets), which are not there until you turn them on in VerseSquawk.
 
 ## Start
 
@@ -34,6 +34,7 @@ You see others only while you transmit yourself. That is VerseSquawk's rule, not
 ## What it shows
 
 - **Tiles** get smaller as the group grows, so that 100 people fit in the window at its normal size. **List** has one line for each person.
+- **Everything** has every value of everybody, see below.
 - The three bars are health, hull and shields (the average of all sides).
 - A filled tile is under attack. A bright frame means downed or dead. A dashed one means that the signal is lost, with the time since the last message.
 - The numbers at the top are filters. You can also search for names, ships and places, and arrange by name, location, ship, or worst first.
@@ -42,8 +43,30 @@ You see others only while you transmit yourself. That is VerseSquawk's rule, not
 
 "Says they are" is what the other player's program claims. Nobody checks it.
 
-## How it reads the API
+## Everything
 
-[src/api.rs](src/api.rs) is all of it: read the address and password from `api.json` in VerseSquawk's folder, then ask `/v1/contacts` once a second. It asks for `/v1/telemetry` only while a contact is open. The password stays in the program and is not given to the page. The page may load nothing from the network, and shows names of other players as plain text only.
+This view shows every value that the API has of the others, one strip for each callsign, in up to four groups: **Squad + friend**, **Squad**, **Friend** and **All stations**.
+
+- A value that has just changed lights up for a moment. **Just in** at the bottom lists the changes, the newest first. It stands still while the pointer is on it.
+- A dash means that this was not sent. Friends outside your squad send less than your squad, and strangers send hardly anything.
+- A value that this window does not know is written out under its own name. So nothing is left out, also after an update of VerseSquawk.
+- What a friend shows you beyond the standard, with *What friends may see*, is not in the API. You see it in VerseSquawk's own window only.
+- Put the pointer on a value to see where a program of your own finds it: the call, such as `GET /v1/contacts`, and the path, such as `contacts[].condition.craft.hull`. Where the game's own telemetry has a place for it, that one in `/v1/telemetry` is there too.
+
+## Buttons for your nets
+
+With buttons, you can connect, transmit, cut and disconnect from here, in the view **Everything**. They are not there by default.
+
+1. In VerseSquawk, open *Settings > For developers > Control from other programs*, turn it on, and copy the passphrase.
+2. Paste it at the top of the view **Everything**.
+3. To connect and transmit, allow it in VerseSquawk next to the terms of that net, after each start of VerseSquawk. To cut and disconnect always works.
+
+*Cut* works at once. For the others, hold the button until it is full. If you cut in VerseSquawk itself, you have to allow it there again.
+
+The board saves the passphrase in the folder `VerseSquawk Board`, next to VerseSquawk's own, and Windows encrypts it for your Windows account. A program that runs under your account can still read it. *Remove buttons* deletes it.
+
+## How it uses the API
+
+[src/api.rs](src/api.rs) is all of it: read the address and password from `api.json` in VerseSquawk's folder, then ask `/v1/contacts` once a second. It asks for `/v1/telemetry` only while a contact is open. The password stays in the program and is not given to the page. [src/control.rs](src/control.rs) is all of the buttons, and an example for a program that switches the nets. The page may load nothing from the network, and shows names of other players as plain text only.
 
 The Oxanium font is under the SIL Open Font License, see [oxanium-licence.txt](../src/window/oxanium-licence.txt). An unofficial fan project, not affiliated with Cloud Imperium Games.

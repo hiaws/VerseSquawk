@@ -3,12 +3,14 @@
 //!   signature   with the sender's temporary key: members cannot pretend to be each other
 //!   encryption  on the Tacnet with the squad's changing key, see `squad`; on All stations with the
 //!               sender's own, see `stations`; on IFF with the net's, which hides nothing
-//!   for friends a second encryption inside, with a key that only friends get, see `friends`
+//!   for friends a second encryption inside, with a key that only friends get, see `friends`. Who has a
+//!               choice of their own gets a message that only they can open, see `drawers`
 //!   TLS         to the server: others on the network do not even see the temporary ids
 //!
 //! Every state has the same length, so the server cannot guess the ship from it. The marks for friends
-//! are longer, and go out only when somebody needs them, see docs/MESSAGES.md.
+//! are longer, and go out only when somebody needs them. So are the drawers, see docs/MESSAGES.md.
 use crate::codes::Key;
+use crate::drawers::Set;
 use crate::model::{Beacon, Net};
 use crate::wire::{self, Also};
 use argon2::{Algorithm, Argon2, Params, Version};
@@ -33,6 +35,9 @@ pub const MARKS: usize = 8 + 8 + 32 + SLOTS;
 /// The same, sealed for the nets without a squad. One byte says which of both it is.
 pub const SEALED_STATE: usize = NONCE + SIGNATURE + STATE + 1 + TAG;
 pub const SEALED_MARKS: usize = NONCE + SIGNATURE + MARKS + 1 + TAG;
+/// What one friend gets who has a choice of their own, on IFF only. See `drawers`.
+pub const DRAWER: usize = 2560 + crate::hands::HEAD;
+pub const SEALED_DRAWER: usize = NONCE + SIGNATURE + 8 + 8 + DRAWER + TAG + 1 + TAG;
 /// What a listener on All stations says first: the key to seal for them with.
 pub const SEALED_HELLO: usize = NONCE + SIGNATURE + 32 + TAG;
 
@@ -148,7 +153,7 @@ impl Group {
 
     /// None if anything about it is wrong: another key, another sender, or a changed byte.
     pub fn open(&self, from: &Key, sealed: &[u8]) -> Option<Message> {
-        if sealed.len() != SEALED_STATE && sealed.len() != SEALED_MARKS {
+        if ![SEALED_STATE, SEALED_MARKS, SEALED_DRAWER].contains(&sealed.len()) {
             return None;
         }
         Message::read(&self.unclose(SIGN_MESSAGE, from, sealed)?)
@@ -217,9 +222,18 @@ pub struct Marks {
     pub slots: [u8; SLOTS],
 }
 
+/// What the player gives one friend. Only the two of them can open it, and only that friend notices whom it
+/// is for.
+pub struct Drawer {
+    pub number: u64,
+    pub time_ms: u64,
+    pub sealed: Vec<u8>,
+}
+
 pub enum Message {
     State(State),
     Marks(Box<Marks>),
+    Drawer(Drawer),
 }
 
 impl Marks {
@@ -234,9 +248,10 @@ pub fn mark(salt: &Key) -> Mark {
 
 const A_STATE: u8 = 0;
 const SOME_MARKS: u8 = 1;
+const A_DRAWER: u8 = 2;
 
 impl Message {
-    /// Always `STATE` or `MARKS` bytes, and one that says which.
+    /// Always as long as others of its kind, and one byte that says which.
     pub(crate) fn write(&self) -> Result<Vec<u8>, String> {
         let (mut body, kind) = match self {
             Message::State(s) => {
@@ -249,6 +264,8 @@ impl Message {
                 (body, A_STATE)
             }
             Message::Marks(m) => ([&m.number.to_be_bytes()[..], &m.time_ms.to_be_bytes(), &m.salt, &m.slots].concat(), SOME_MARKS),
+            Message::Drawer(d) if d.sealed.len() == DRAWER + TAG => ([&d.number.to_be_bytes()[..], &d.time_ms.to_be_bytes(), &d.sealed].concat(), A_DRAWER),
+            Message::Drawer(_) => return Err("The message for a friend has the wrong length.".into()),
         };
         body.push(kind);
         Ok(body)
@@ -271,6 +288,7 @@ impl Message {
                 let (salt, slots) = rest.split_first_chunk::<32>()?;
                 Some(Message::Marks(Box::new(Marks { number, time_ms, salt: *salt, slots: slots.try_into().ok()? })))
             }
+            A_DRAWER if rest.len() == DRAWER + TAG => Some(Message::Drawer(Drawer { number, time_ms, sealed: rest.to_vec() })),
             _ => None,
         }
     }
@@ -281,12 +299,13 @@ impl Message {
 fn private(net: Net) -> usize {
     match net {
         Net::Tacnet => wire::HANDLE,
-        Net::Iff => wire::PLAIN + wire::ALSO,
+        Net::Iff => wire::PLAIN + wire::ALSO + 1, // and what of the standard is on
         Net::Stations => 0,
     }
 }
 
-/// The key to what a player sends only to friends. It is new with every new set of marks.
+/// The key to what a player sends only to friends. It is new with every new set of marks. That to a drawer
+/// belongs to two friends and one transmission instead.
 pub struct FriendKey(pub(crate) Zeroizing<[u8; 16]>);
 
 impl FriendKey {
@@ -307,17 +326,30 @@ impl FriendKey {
         nonce
     }
 
-    pub fn seal(&self, net: Net, from: &Key, number: u64, beacon: &Beacon, also: Option<&Also>) -> Result<Vec<u8>, String> {
+    /// `standard` is what all friends are given on IFF. A ship that nobody flies now is given all the same.
+    pub fn seal(&self, net: Net, from: &Key, number: u64, beacon: &Beacon, also: Option<&Also>, standard: Set) -> Result<Vec<u8>, String> {
         let mut body = Zeroizing::new(wire::write(beacon, also));
         if body.len() > private(net) {
             return Err("The message for friends is too long.".into());
         }
         body.resize(private(net), 0);
+        if net == Net::Iff { body[private(net) - 1] = <[u8; 32]>::from(standard)[0] }
         self.cipher().encrypt(&FriendKey::nonce(number).into(), Payload { msg: &body, aad: from }).map_err(|_| "Sealing failed.".into())
     }
 
-    pub fn open(&self, from: &Key, number: u64, sealed: &[u8]) -> Option<(Beacon, Option<Also>)> {
-        wire::read(&self.cipher().decrypt(&FriendKey::nonce(number).into(), Payload { msg: sealed, aad: from }).ok()?)
+    pub fn open(&self, from: &Key, number: u64, sealed: &[u8]) -> Option<(Beacon, Option<Also>, Set)> {
+        let body = self.cipher().decrypt(&FriendKey::nonce(number).into(), Payload { msg: sealed, aad: from }).ok()?;
+        let standard = body.last().map_or(0, |bits| bits & 0b111);
+        let (beacon, also) = wire::read(&body)?;
+        Some((beacon, also, Set::from(std::array::from_fn(|at| if at == 0 { standard } else { 0 }))))
+    }
+
+    pub(crate) fn seal_drawer(&self, from: &Key, number: u64, body: &[u8]) -> Result<Vec<u8>, String> {
+        self.cipher().encrypt(&FriendKey::nonce(number).into(), Payload { msg: body, aad: from }).map_err(|_| "Sealing failed.".into())
+    }
+
+    pub(crate) fn open_drawer(&self, from: &Key, number: u64, sealed: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
+        self.cipher().decrypt(&FriendKey::nonce(number).into(), Payload { msg: sealed, aad: from }).ok().map(Zeroizing::new)
     }
 }
 
@@ -349,7 +381,7 @@ mod tests {
     }
 
     fn beacon(message: Option<Message>) -> Option<Beacon> {
-        match message? { Message::State(state) => Some(state.beacon), Message::Marks(_) => None }
+        match message? { Message::State(state) => Some(state.beacon), _ => None }
     }
 
     #[test]
@@ -388,7 +420,7 @@ mod tests {
             let handle = Beacon { handle: longest().handle, ..Beacon::default() };
             let (all, private) = match net { Net::Tacnet => (longest(), Some(handle)), Net::Iff => (Beacon::default(), Some(plain)), Net::Stations => (Beacon { ship: None, ..plain }, None) };
             let state = |beacon: &Beacon, private: &Option<Beacon>| {
-                let for_friends = private.as_ref().map_or_else(|| nothing_for_friends(net), |private| key.seal(net, &ada.id(), 1, private, Some(&also).filter(|_| net == Net::Iff)).unwrap());
+                let for_friends = private.as_ref().map_or_else(|| nothing_for_friends(net), |private| key.seal(net, &ada.id(), 1, private, Some(&also).filter(|_| net == Net::Iff), Set::standard(true, false)).unwrap());
                 Message::State(State { number: 1, time_ms: 2, mark: random(), for_friends, beacon: beacon.clone(), also: Some(also.clone()).filter(|_| net == Net::Tacnet) })
             };
             let sealed = group.seal(&ada, &state(&all, &private)).unwrap();
@@ -396,17 +428,23 @@ mod tests {
             let Some(Message::State(back)) = group.open(&ada.id(), &sealed) else { panic!() };
             assert_eq!((&back.beacon, back.for_friends.len()), (&all, nothing_for_friends(net).len()));
             assert_eq!(private.is_some().then(|| key.open(&ada.id(), 1, &back.for_friends).unwrap().0), private);
+            if net == Net::Iff { assert_eq!(key.open(&ada.id(), 1, &back.for_friends).unwrap().2, Set::standard(true, false)) }
         }
         let marks = Message::Marks(Box::new(Marks { number: 1, time_ms: 2, salt: random(), slots: random() }));
         assert_eq!(group.seal(&ada, &marks).unwrap().len(), SEALED_MARKS);
+        let drawer = |body: usize| Message::Drawer(Drawer { number: 9, time_ms: 2, sealed: key.seal_drawer(&ada.id(), 9, &vec![0; body]).unwrap() });
+        let sealed = group.seal(&ada, &drawer(DRAWER)).unwrap();
+        assert_eq!(sealed.len(), SEALED_DRAWER);
+        assert!(matches!(group.open(&ada.id(), &sealed), Some(Message::Drawer(Drawer { number: 9, time_ms: 2, sealed })) if key.open_drawer(&ada.id(), 9, &sealed).is_some() && key.open_drawer(&ada.id(), 8, &sealed).is_none()));
+        assert!(group.seal(&ada, &drawer(DRAWER - 1)).is_err());
     }
 
     #[test]
     fn what_is_for_friends_opens_only_with_their_key_and_for_its_sender() {
         let (ada, eve, key) = (Session::new(), Session::new(), FriendKey::new());
         let beacon = Beacon { handle: Some("Ada_Lovelace".into()), ..Beacon::default() };
-        let sealed = key.seal(Net::Tacnet, &ada.id(), 7, &beacon, None).unwrap();
-        assert_eq!(key.open(&ada.id(), 7, &sealed), Some((beacon, None)));
+        let sealed = key.seal(Net::Tacnet, &ada.id(), 7, &beacon, None, Set::standard(false, false)).unwrap();
+        assert_eq!(key.open(&ada.id(), 7, &sealed), Some((beacon, None, Set::standard(false, false))));
         assert_eq!(FriendKey::new().open(&ada.id(), 7, &sealed), None);
         assert_eq!(key.open(&ada.id(), 8, &sealed), None, "it belongs to one message");
         assert_eq!(key.open(&eve.id(), 7, &sealed), None, "Eve cannot pass it off as her own");

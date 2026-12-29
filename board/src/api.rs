@@ -31,14 +31,16 @@ impl Off {
 }
 
 #[derive(Deserialize)]
-struct Way {
+pub struct Way {
     url: String,
+    /// Not in control.json: that passphrase is never in a file of VerseSquawk.
+    #[serde(default)]
     token: String,
 }
 
 impl Way {
     /// The port. The password is for this computer only, so no other address counts.
-    fn port(&self) -> Option<u16> {
+    pub fn port(&self) -> Option<u16> {
         self.url.strip_prefix("http://127.0.0.1:")?.split('/').next()?.parse().ok()
     }
 }
@@ -61,20 +63,31 @@ impl Api {
         if !way.token.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b)) {
             return Err(Off::Strange);
         }
-        let mut stream = TcpStream::connect_timeout(&SocketAddr::from((Ipv4Addr::LOCALHOST, port)), PATIENCE).map_err(|_| Off::NotRunning)?;
-        let request = format!("GET /v1/{what} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {}\r\nConnection: close\r\n\r\n", way.token);
-        let mut answer = Vec::new();
-        let done = stream.set_read_timeout(Some(PATIENCE)).and_then(|()| stream.write_all(request.as_bytes())).and_then(|()| stream.take(MAX_ANSWER).read_to_end(&mut answer));
-        done.map_err(|_| Off::NotRunning)?;
-        Ok((format!("127.0.0.1:{port}"), body(&answer).ok_or(Off::Strange)?))
+        match call(port, "GET", what, &way.token, None)? {
+            (200, answer) => Ok((format!("127.0.0.1:{port}"), answer)),
+            _ => Err(Off::Strange),
+        }
     }
 }
 
-/// What a good answer says. VerseSquawk always gives its length and never sends it in pieces.
-fn body(answer: &[u8]) -> Option<Value> {
+/// One request to this computer: the status, and what the answer says.
+pub fn call(port: u16, method: &str, what: &str, token: &str, body: Option<&Value>) -> Result<(u16, Value), Off> {
+    let mut stream = TcpStream::connect_timeout(&SocketAddr::from((Ipv4Addr::LOCALHOST, port)), PATIENCE).map_err(|_| Off::NotRunning)?;
+    let body = body.map(|body| body.to_string());
+    let more = body.as_ref().map_or(String::new(), |body| format!("Content-Type: application/json\r\nContent-Length: {}\r\n", body.len()));
+    let request = format!("{method} /v1/{what} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\n{more}Connection: close\r\n\r\n{}", body.unwrap_or_default());
+    let mut answer = Vec::new();
+    let done = stream.set_read_timeout(Some(PATIENCE)).and_then(|()| stream.write_all(request.as_bytes())).and_then(|()| stream.take(MAX_ANSWER).read_to_end(&mut answer));
+    done.map_err(|_| Off::NotRunning)?;
+    read(&answer).ok_or(Off::Strange)
+}
+
+/// VerseSquawk always gives the length and never sends an answer in pieces.
+fn read(answer: &[u8]) -> Option<(u16, Value)> {
     let end = answer.windows(4).position(|part| part == b"\r\n\r\n")?;
     let head = std::str::from_utf8(&answer[..end]).ok()?;
-    head.starts_with("HTTP/1.1 200 ").then(|| serde_json::from_slice(&answer[end + 4..]).ok())?
+    let status = head.strip_prefix("HTTP/1.1 ")?.get(..3)?.parse().ok()?;
+    Some((status, serde_json::from_slice(&answer[end + 4..]).ok()?))
 }
 
 #[cfg(test)]
@@ -114,6 +127,7 @@ mod tests {
             std::fs::remove_file(api.file).unwrap();
         }
         assert_eq!(Api::new("not/there".into()).get("contacts").err(), Some(Off::NotRunning));
-        assert_eq!(body(b"HTTP/1.1 401 Unauthorized\r\n\r\n{}"), None);
+        assert_eq!(read(b"HTTP/1.1 401 Unauthorized\r\n\r\n{}").map(|(status, _)| status), Some(401));
+        assert_eq!(read(b"HTTP/1.1 200 OK\r\n\r\nnot json"), None);
     }
 }

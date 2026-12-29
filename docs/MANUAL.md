@@ -48,7 +48,7 @@ to, its own hold and cut, and its own temporary id. They can use different serve
 | Net | What the name means | Who can read you | Always sent | You choose |
 |---|---|---|---|---|
 | **All stations** | The radio call to everybody who listens | Strangers: everyone on the same shard and server, up to 100 people | That somebody is there | Callsign, location |
-| **IFF** | Identification, friend or foe: how a military transponder tells friends from strangers | Only people who added you and whom you added. No invite | In-game handle | Callsign, ship, location |
+| **IFF** | Identification, friend or foe: how a military transponder tells friends from strangers | Only people who added you and whom you added. No invite | In-game handle | Callsign, ship, location. For each friend also anything else, see "What friends may see" |
 | **Tacnet** | Tactical network: a squad's own radio net | Everyone who was let in with the squad code or the invite, up to 32 people | Callsign, ship, status, condition | Location, in-game handle |
 
 - On the Tacnet the handle is off for the squad. It always goes along sealed for your friends, and
@@ -134,6 +134,29 @@ backup in the window's settings or with `versesquawk-terminal friends backup FIL
 10 characters. Whoever has the file and the password can pretend to be you towards your friends.
 
 Once both of you have added each other while on air, you see each other as friends within a second or two.
+
+### What friends may see
+
+By default, all friends get the same on IFF: your handle, and callsign, ship and location if you switched them on. For each
+friend you can choose differently. On the page of IFF, press *What friends may see*, or *Values* at a friend.
+
+- There are 158 values in eight groups: everything the game says about you. Open a group and switch each one, or use *None*
+  and *All*. The handle always goes along.
+- **More needs your agreement:** hold *Hold to agree* until it is full. Until then nothing of it is sent. **Less counts at
+  once,** also while you are on air.
+- Point at a value to see what it says now: yours first, and below it your friend's, if they give it to you.
+- *Match* sets your side to what your friend gives you. *Back to standard* gives them again what all friends get.
+- Friends with a choice of their own are marked *Custom*. For them, the ship and location switches of IFF do not count, only
+  what you chose here. The callsign switch still does.
+- **Money, CrimeStat and contracts can be given too.** They are off until you switch them on, and the terms name them for
+  each friend who gets them. Think of the shard and the location as well: they say where to find you.
+- It works on IFF only. On the Tacnet, a friend gets what the squad gets, and your handle.
+- Your friend sees the values on this page. They are not in the API, and nobody else gets them.
+- One friend at a time gets a message, every 2 seconds. So with five friends of their own choice, each one gets new values
+  about every 10 seconds, and those who are not heard more rarely. Who has just come is first.
+- Your permission for other programs on IFF ends when you change what a friend gets. Allow them again next to the terms.
+- The choice is kept with your friends, encrypted for your Windows user, and is in their backup. In the terminal,
+  `versesquawk-terminal friends` shows how many values somebody gets. To change it, use the window.
 
 ## Names
 
@@ -221,14 +244,22 @@ for updates among the clients' releases, where 0.6.0 is the last server.
 
 - **The net buttons** show how each net is, also when another one is in front: connected, on air, paused or link lost. The
   switch, the big button, the terms and the choices belong to the net in front. The contacts and the monitor are for all nets.
-- **The monitor** says for every net what goes to whom, and what you do not share there. Below that is the log: every
-  message as it is sent, with its number and its sealed size. A message goes out when something changes, and every 15
-  seconds otherwise. The log is only in the window's memory, at most 200 lines, and gone when you close it.
-- **Advanced** makes the window wider and lists everything that the game says about you: name, value, and the nets that it
-  goes to. A bright net gets it now, a dim one when you transmit there. What has no net never leaves your computer. Your
-  money is in that list too, so close it when you stream. It is only read while it is open.
-- ***Hide*** closes the terms and the monitor, and the window gets smaller.
-- **IFF** has your friends on its page. Add one by code there, or take one off the list with *Remove*.
+- **The monitor** stands beside the console and shows what others get of you: *Squad* (Tacnet), *Friends* (IFF) or *Strangers*
+  (All stations). It follows the net in front, and you can look at the others too. Green goes out now. Without green nobody
+  gets it, and you see what would go out. The ring has the four sides of your shields: front is up, back is down. *Not sent*
+  is what you do not share there. If you chose for a friend what they see, a button says how much that is and leads there.
+- **A message goes out** when something changes, and every 15 seconds otherwise. The monitor counts down to the next one.
+- ***Advanced*** turns the window into a wall with all instruments. Each says who gets it: a filled label gets it now, an
+  outlined one would when you transmit there, a dashed one is sealed for your friends. A dark instrument stays on your computer.
+  Money, CrimeStat and contract are covered. The nets and the big button are at the bottom. *Simple* leads back.
+- ***All values*** on that wall lists everything that the game says about you, by name and value, and who gets it. Your money
+  is in that list, so close it when you stream. These values are only read while the wall is open, and for friends to whom you
+  give more than the standard.
+- ***Hide*** in the monitor takes it away, and *Monitor* above the log brings it back. The window remembers that.
+- **The log** has every message as it is sent. It is only in the window's memory, at most 200 lines, and gone when you
+  close it. The other *Hide* closes the terms and the log.
+- **IFF** has your friends on its page. Add one by code there, or take one off the list with *Remove*. *Values*
+  opens the page on which you choose what this friend gets.
 - **The squad code is covered** until you click it, so that it does not show in a stream. *Copy code* works without showing it.
 - **On air** the button breathes, and a wave leaves the scope with every message.
 
@@ -257,8 +288,10 @@ Windows' setting for fewer animations makes the start a short fade.
 - **The colours follow your ship.** The game names the vehicle by class, such as `DRAK_Cutlass_Black`, and the part
   before the first `_` is the maker. On foot it is neutral. The class stays on your computer. The colours are guesses,
   not official ones. Green always means that somebody can see you.
+- **It runs once.** If you start VerseSquawk again, the window that is already open comes to the front. Only a start with
+  another folder for its settings (`--home`) opens a second one. Builds for development are not limited.
 - **The scope shows who is there, not where.** No directions are sent. Nearer to the middle means heard more recently.
-- **Dock** makes the window a strip, **Wide** puts the monitor beside the controls, the needle keeps it above the game.
+- **Dock** makes the window a strip, **Wide** puts the contacts and the log beside the controls, the needle keeps it above the game.
 
 The window uses Windows' WebView2. Its page is part of the program: it opens no port, may load nothing from the network,
 and never gets the API's password. The program decides what is sent, with the same code as the terminal client.
@@ -275,14 +308,15 @@ and never gets the API's password. The program decides what is sent, with the sa
 | Members cannot pretend to be each other | Every message is signed with the sender's temporary key (Ed25519). |
 | Nobody can say that they are you on another net | Both temporary ids sign that they belong together. Without that, they stay two contacts. |
 | Old messages cannot be played again | Each has a number and a time. The clocks may differ by 2 minutes. |
-| The size gives nothing away | Every state has the same length, whatever is in it. |
+| The size gives nothing away | Every state has the same length, whatever is in it. So has what goes to a friend with a choice of their own. |
+| A friend gets only what you chose for them | Who has a choice of their own gets a message that only they can open, and cannot open the one for the other friends. If you take something away, it is in no message from then on. |
 | Only the server that you trust | Each has its own certificate. You are asked once. With another one, the client stops before it says anything. |
 | The passphrase goes to the game only | Before it is sent, the program checks that it is StarCitizen.exe in the game's folder that listens there. Not if you type the passphrase or the port yourself. |
 | Strangers cannot follow you | The temporary id is new for every connection on the Tacnet, and for every transmission on IFF and All stations. The permanent id goes only to people whom you add as friends, sealed for them. |
 | Friends recognise you | Both must have added each other. Everybody else sees random bytes. |
 | You notice silent readers | The window and the page count who is connected to the squad without saying who they are, as far as the server is honest. |
-| You decide every time | No autostart. You agree to the terms once per connection, and every transmission needs its own full hold. The terminal needs a keyboard. Two exceptions are in the terms: telemetry that is back within 2 minutes, and one hold at the start that restores what the window lists. |
-| Nothing is stored about the squad | The server has no log and no files but its certificate and, if it is private, its secret. Squads are in its memory only. The client keeps your id, friends, trusted servers and the choices of your last transmission, encrypted for your Windows user. No values from the game are among them. |
+| You decide every time | No autostart. You agree to the terms once per connection, and every transmission needs its own full hold. The terminal needs a keyboard. There are three exceptions, and you agree to each: telemetry that is back within 2 minutes, one hold at the start that restores what the window lists, and one hold that lets your other programs connect and transmit until VerseSquawk closes. |
+| Nothing is stored about the squad | The server has no log and no files but its certificate and, if it is private, its secret. Squads are in its memory only. The client keeps your id, friends and what each of them gets, trusted servers and the choices of your last transmission, encrypted for your Windows user. No values from the game are among them. |
 
 ## The two ids
 
@@ -308,10 +342,10 @@ game's telemetry only needs another port:
 | `TriggerGameAction` | yes | refused with `PERMISSION_DENIED`, unless you allow it |
 
 - Switch it on in the window's settings, or run `versesquawk-terminal mirror`. It is off at every start.
-- **It has everything in it,** also your money and CrimeStat, which VerseSquawk never sends to others. That is why it asks
+- **It has everything in it,** also your money and CrimeStat, which VerseSquawk sends to nobody, unless you choose it for a friend. That is why it asks
   for the game's passphrase, and why it is open to this computer only.
 - Any number of programs share one connection to the game. If the game ends, they get `UNAVAILABLE`, as from the game.
-- Actions, such as the landing gear, are a switch of their own (`mirror --actions`). VerseSquawk never presses anything.
+- Actions, such as the landing gear, are a switch of their own (`mirror --actions`). VerseSquawk presses nothing by itself.
 - It needs no server and no net. Nothing leaves your computer.
 
 ## The API on this computer
@@ -420,6 +454,80 @@ in the window under *For developers*, or without a window with `versesquawk-term
   without transmitting, or listen on All stations and say nothing. `away` have lost the connection and still have their place.
 - A net is `null` while it is off. `me` is `null` while you do not transmit on any.
 
+## Control from other programs
+
+For a Stream Deck and the like: other programs on this computer can switch the nets. It is off by default, and never presses
+anything in the game. Not tested yet with the Stream Deck software itself.
+
+1. *Settings > For developers > Control from other programs*: switch it on. The window shows a passphrase once. Paste it into
+   the settings of the other program. VerseSquawk keeps only its hash, encrypted for your Windows user.
+2. At the end of the terms of a net, hold **Hold to allow other programs** with the mouse. That is for this net and these
+   terms, until you close VerseSquawk. *Hold to restore* can do it for all nets that it lists.
+3. From then on, the other program can connect and transmit there as often as you press its keys.
+
+- **After every start you allow it again.** The switch, the port and the passphrase are kept, but never what other programs
+  may do. It also ends with another choice of what you share, another callsign, server or certificate, a restored backup, a
+  new passphrase, and when you switch the control off.
+- **If you cut or disconnect in the window,** other programs are paused on that net until you click *Allow again*. A cut by
+  them does not do that.
+- **You hear it whenever another program puts you on air**, also with VerseSquawk's sound off. The log says what other
+  programs did.
+- **The player at the window comes first.** Their hold ends one from outside, and a cut from anywhere ends every hold.
+- A corner on the button of a net shows that other programs may switch it. While you are on air and in the settings, there
+  is a *Cut* button at the top.
+- Only one VerseSquawk at a time has the control. A second one says so.
+- The [Board](../board/README.md) can be such a program. Its view *Everything* asks for the passphrase once the control is
+  on, and then has buttons for your nets. It keeps the passphrase encrypted for your Windows user.
+
+| They can | It needs |
+|---|---|
+| Read how each net is, cut, bring up the window, dock it, keep it above others | the passphrase |
+| Disconnect | a hold of 1 second |
+| Connect, transmit | your yes in the window, and a hold of 2.6 seconds for each |
+
+They can do nothing else: no choices, callsign, server, squad codes, friends, updates or settings. A squad whose code you typed
+has to be joined in the window. They cannot switch off the sound either.
+
+**What it does not protect against:** a program that runs as you. That one can read the passphrase where the other program
+keeps it. It protects you from websites, other users of the computer, and mistakes. The hold stops a slip, not a script that waits.
+
+### For whoever writes such a program
+
+`%LOCALAPPDATA%\VerseSquawk\control.json` holds `url`, and not the passphrase. It is there only while the control is open, so
+**send the passphrase only while the file is there**. Every request needs `Authorization: Bearer <passphrase>`, and every `POST`
+needs `Content-Type: application/json` and a body. The token of `api.json` does not work here, nor this passphrase there.
+
+```
+GET  /v1/control                    how each net is
+GET  /v1/control/events             the same as a stream (SSE), at once and at every change
+POST /v1/control/cut                {"net":"tacnet"}, or {} for all
+POST /v1/control/hold               {"net":"tacnet","do":"connect"}, or "transmit" or "disconnect"
+POST /v1/control/hold/<id>/finish   {}
+POST /v1/control/window             {"do":"show"}, {"do":"dock","on":true} or {"do":"pin","on":true}
+```
+
+- **The nets** are `tacnet`, `iff` and `stations`. To disconnect, there is also `all`. Each has:
+  - `state`: `off`, `connecting`, `connected`, `on_air`, `paused` (the game is gone), `waiting` (restored, waits for the
+    game) or `link_lost`.
+  - `grant`: `none`, `given` or `paused`.
+  - `heard_by`: how many can read you now, or `null` if you are not on air.
+- **A hold has two requests.** Send `hold` when the key goes down. The answer has the hold's `hold`, `ready_ms` and `until_ms`. Send
+  `finish` when the key goes up. It counts between those two times, only once. Whoever can send only one request per press
+  needs two presses.
+- **What is refused** answers with a word in `error` and a sentence in `text`: `not_granted`, `suspended`, `terms_changed`,
+  `not_connected`, `already`, `too_early`, `too_late`, `called_off`, `busy`, `no_game`, `no_shard`, `too_many`, `unauthorized`,
+  `forbidden`, `bad_request`, `not_found`.
+- 10 requests per second and 4 streams at the same time. A cut is never limited.
+- For a Stream Deck plugin: send from its Node part, because requests from a web page are refused. Keep the passphrase in the
+  global settings. The settings of a single key are part of profiles that people pass on.
+
+An example for PowerShell, which cuts everything:
+
+```powershell
+$url = (Get-Content "$env:LOCALAPPDATA\VerseSquawk\control.json" | ConvertFrom-Json).url
+Invoke-RestMethod "$url/cut" -Method Post -ContentType 'application/json' -Body '{}' -Headers @{ Authorization = "Bearer $pass" }
+```
+
 ## If Cloud Imperium wants less
 
 Two parts can be left out of the program entirely. Leave out both, or name the one to keep:
@@ -460,6 +568,9 @@ These builds have no window. Add it with `--features window`.
 - The alerts for missiles, fire and damage were checked against recordings without a fight only.
 - If you use two nets on one server, it can tell from the address and the times that both are you.
 - The server sees *when* something changes. Many messages in a short time look like a fight.
+- The server can tell that you chose something of your own for some friend, because then a second kind of message goes out on
+  IFF. It cannot tell for whom, for how many, or what.
+- **What a friend got, they have.** You can stop giving, but not take back. A changed program could also save it.
 - The server sees internet addresses, times, and who is in a squad together. It could also hold back messages,
   and close the short code by trying wrong ones.
 - Nobody outside has reviewed the encryption. OpenMLS had an outside audit, the `spake2` library
@@ -475,7 +586,7 @@ server in `tests/clients.rs`. `src/http2.rs`, `src/hpack.rs` and part of
 `src/game.rs` come from The Star Parable (MIT, `../LICENSE-star-parable`).
 
 `src/telemetry.json`, the empty frame of the local API, comes from the SDK with `tools/shape.py`, and `src/fields.json`, the
-names in the advanced monitor, with `tools/fields.py`. The icon is drawn by `tools/icon.py`.
+names in the monitor's list of all values, with `tools/fields.py`. The icon is drawn by `tools/icon.py`.
 
 The window's sounds were made with ElevenLabs sound effects and mixed with synthesized tones. Its font is Oxanium
 (SIL Open Font License, `src/window/oxanium-licence.txt`).

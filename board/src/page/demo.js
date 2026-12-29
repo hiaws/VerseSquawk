@@ -8,10 +8,12 @@ function Demo(count) {
   const SHIPS = [['Aegis Gladius', 1], ['Aegis Redeemer', 4], ['Aegis Sabre', 1], ['Anvil F7C Hornet Mk II', 1], ['Anvil Carrack', 4], ['Anvil Valkyrie', 4], ['Argo RAFT', 2], ['Crusader C2 Hercules', 3], ['Crusader Spirit C1', 2], ['Drake Cutlass Black', 3], ['Drake Corsair', 4], ['Drake Vulture', 1], ['MISC Prospector', 1], ['MISC Freelancer', 3], ['Mirai Guardian', 1], ['Origin 300i', 1], ['Origin 600i', 4], ['RSI Constellation Andromeda', 4], ['RSI Zeus Mk II ES', 3], ['RSI Polaris', 4], ['Esperia Prowler', 2], ['Gatac Railen', 4]];
   const PLACES = ['Stanton > Hurston > Lorville', 'Stanton > Hurston > Everus Harbor', 'Stanton > Crusader > Seraphim Station', 'Stanton > microTech > New Babbage', 'Stanton > ArcCorp > Area18', 'Stanton > Crusader > Yela', 'Pyro > Bloom > Orbituary', 'Pyro > Ruin Station'];
   const clamp = (v) => Math.max(0, Math.min(100, Math.round(v)));
+  // A squad has room for 32 with the player. The others are friends elsewhere, and strangers on the shard.
+  const squad = Math.min(31, Math.ceil(count * .7)), friends = Math.ceil((count - squad) / 3);
   const people = Array.from({ length: count + 1 }, (_, i) => {
-    const me = i === count, home = Math.floor(i / 5) % PLACES.length, [ship, seats] = me ? ['Drake Cutlass Black', 3] : pick(SHIPS), foot = !me && chance(.14), friend = !me && i % 11 === 3;
+    const me = i === count, home = Math.floor(i / 5) % PLACES.length, [ship, seats] = me ? ['Drake Cutlass Black', 3] : pick(SHIPS), foot = !me && chance(.14), group = i < squad || me, friend = !me && (group ? i % 6 === 3 : i < squad + friends);
     return {
-      me, ship, foot, friend, fight: home === 5 || home === 6, away: 0, down: 0, place: PLACES[home], shares: !chance(.12), id: `demo-${i}`, name: me ? 'You' : count > WINGS.length ? `${WINGS[Math.floor(i / 5) % 20]} ${i % 5 + 1 + Math.floor(i / 100) * 5}` : WINGS[i],
+      me, ship, foot, friend, group, lead: i === 0, note: !me && !friend && !group && i % 17 === 0, fight: home === 5 || home === 6, away: 0, down: 0, place: PLACES[home], shares: !chance(.12), id: `${String(i).padStart(3, '0')}xx-demo`, name: me ? 'You' : count > WINGS.length ? `${WINGS[Math.floor(i / 5) % 20]} ${i % 5 + 1 + Math.floor(i / 100) * 5}` : WINGS[i],
       role: seats > 1 && chance(.35) ? pick(['gunner', 'crew']) : 'pilot', hp: 100, hull: chance(.2) ? 60 + random() * 40 : 100, shields: seats > 2 ? [100, 100, 100, 100] : [100, 100], hydrogen: 25 + random() * 75, quantum: 20 + random() * 80, decoys: 8 + Math.floor(random() * 40), noise: Math.floor(random() * 12),
       state: foot ? pick(['on foot', 'EVA']) : pick(['flying', 'flying', 'flying', 'landed', 'quantum travel']), eta: 30 + Math.floor(random() * 300), to: pick(PLACES), alert: null, until: 0, age: 0
     };
@@ -37,24 +39,26 @@ function Demo(count) {
     }
   }
   const contact = (p) => {
-    const craft = p.foot || p.down ? undefined : { hull: clamp(p.hull), shields: p.shields.map(clamp), hydrogen: clamp(p.hydrogen), quantum: clamp(p.quantum), mode: p.state === 'quantum travel' ? 'NAV' : 'SCM', decoys: p.decoys, noise: p.noise, warnings: p.hull < 40 ? ['shields', 'power'] : undefined, ...(p.state === 'quantum travel' && p.shares ? { destination: p.to.split(' > ').at(-1), eta_s: Math.ceil(p.eta / 10) * 10 } : {}) };
+    const craft = p.foot || p.down ? undefined : { hull: clamp(p.hull), shields: p.shields.map(clamp), hydrogen: clamp(p.hydrogen), quantum: clamp(p.quantum), mode: p.state === 'quantum travel' ? 'NAV' : p.ship.includes('Sabre') ? 'stealth' : 'SCM', decoys: p.decoys, noise: p.noise, warnings: p.hull < 40 ? ['shields', 'power'] : undefined, ...(p.state === 'quantum travel' && p.shares ? { destination: p.to.split(' > ').at(-1), eta_s: Math.ceil(p.eta / 10) * 10 } : {}) };
+    // The squad hears how somebody is. Friends elsewhere get handle, ship and place, strangers only the place.
     return {
-      id: p.id, callsign: p.name, handle: p.friend ? p.name.replace(' ', '_') : null, ship: craft ? p.ship : null, place: p.shares ? p.place : null, status: p.down ? p.dead ? 'dead' : 'downed' : p.state,
-      condition: { hp: p.hp, role: craft ? p.role : undefined, alert: p.alert ?? undefined, craft }, friend: p.friend, friend_name: p.friend ? p.name : null, group: true, nets: p.friend ? ['tacnet', 'iff'] : ['tacnet'], age_s: p.away || p.age, lost: p.away > 0
+      id: p.id, name: p.name, callsign: p.name, handle: p.friend ? p.name.replace(' ', '_') : null, ship: craft && (p.group || p.friend) ? p.ship : null, place: p.shares ? p.place : null, status: p.group ? p.down ? p.dead ? 'dead' : 'downed' : p.state : null,
+      condition: p.group ? { hp: p.hp, role: craft ? p.role : undefined, alert: p.alert ?? undefined, craft } : null, friend: p.friend, friend_name: p.friend ? p.name.split(' ')[0] : null, group: p.group, lead: p.lead,
+      nets: [p.group && 'tacnet', p.friend && 'iff', !p.group && !p.friend && 'stations'].filter(Boolean), age_s: p.away || p.age, lost: p.away > 0, note: p.note ? 'Almost the same callsign as somebody else here' : null
     };
   };
   for (let i = 0; i < 40; i++) step();
   return {
     step,
-    answer() { const all = people.map(contact); return { version: 4, nets: { tacnet: { server: 'demo', connected: true, on_air: true, silent: 2, away: 1 }, iff: { server: 'demo', connected: true, on_air: true, silent: 0, away: 0 } }, me: all.at(-1), contacts: all.slice(0, -1) }; },
+    answer() { const all = people.map(contact); return { version: 5, demo: true, nets: { tacnet: { server: 'demo', connected: true, on_air: true, silent: 0, away: 0, muted: 0, lead: false }, iff: { server: 'demo', connected: true, on_air: true, silent: 0, away: 0, muted: 0, lead: false }, stations: { server: 'demo', connected: true, on_air: true, silent: 5, away: 0, muted: 1, lead: false } }, me: all.at(-1), contacts: all.slice(0, -1) }; },
     // A part of what /v1/telemetry has, under the same names.
     frame(id) {
-      const p = people.find((p) => p.id === id); if (!p) return null; const c = contact(p), k = c.condition.craft, part = (v) => v / 100;
+      const p = people.find((p) => p.id === id); if (!p) return null; const c = contact(p), k = c.condition?.craft, part = (v) => v / 100;
       return {
-        actor: { vitals: { health: { current: c.condition.hp, max: 100 } }, state: { player_name: c.handle, location: { hierarchy: c.place?.split(' > ').map((display_name) => ({ display_name })) } } },
+        actor: { vitals: { health: { current: c.condition?.hp, max: 100 } }, state: { player_name: c.handle, location: { hierarchy: c.place?.split(' > ').map((display_name) => ({ display_name })) } } },
         vehicle: k && { state: { name: c.ship, health: part(k.hull), shields: { level: part(k.shields.reduce((a, b) => a + b) / k.shields.length), faces: k.shields.map(part) }, flight: { instruments: { hydrogen_fuel: part(k.hydrogen), quantum_fuel: part(k.quantum) } }, master_mode: { mode: k.mode === 'NAV' ? 'VEHICLE_MASTER_MODE_NAVIGATION' : 'VEHICLE_MASTER_MODE_SCM' }, quantum_travel: k.destination && { destination: { display_name: k.destination }, eta_seconds: k.eta_s } } },
         weapons: k && { countermeasures: [{ type: 'COUNTERMEASURE_TYPE_DECOY', amount: k.decoys }, { type: 'COUNTERMEASURE_TYPE_NOISE', amount: k.noise }] },
-        transponder: { callsign: c.callsign, handle: c.handle, me: false, friend: c.friend, friend_name: c.friend_name, group: c.group, nets: c.nets, age_s: c.age_s, lost: c.lost, status: c.status, alert: c.condition.alert }
+        transponder: { callsign: c.callsign, handle: c.handle, me: false, friend: c.friend, friend_name: c.friend_name, group: c.group, nets: c.nets, age_s: c.age_s, lost: c.lost, status: c.status, alert: c.condition?.alert }
       };
     }
   };

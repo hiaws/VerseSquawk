@@ -6,6 +6,7 @@
 <link rel="stylesheet" href="/board.css">
 <script src="/themes.js"></script>
 <script src="/demo.js" defer></script>
+<script src="/all.js" defer></script>
 <script src="/board.js" defer></script>
 </head>
 <body data-view="tiles" data-link="off">
@@ -23,11 +24,13 @@
   <input id="search" type="search" placeholder="Find name, ship or place" aria-label="Find a contact by name, ship or place" spellcheck="false" autocomplete="off">
   <label for="arrange">Arrange by</label>
   <select id="arrange"><option value="name">Name</option><option value="place">Location</option><option value="ship">Ship</option><option value="worst">Worst first</option></select>
-  <div id="views" role="group" aria-label="Layout"><button type="button" data-view="tiles">Tiles</button><button type="button" data-view="list">List</button></div>
+  <div id="views" role="group" aria-label="Layout"><button type="button" data-view="tiles">Tiles</button><button type="button" data-view="list">List</button><button type="button" data-view="all" title="Every value that the API has">Everything</button></div>
 </div>
+<div id="nets" aria-label="Your nets"></div>
 <main>
   <section id="board" aria-label="Contacts">
     <div id="titles" aria-hidden="true"><span>Callsign</span><span>Ship</span><span>Status</span><span>Health</span><span>Hull</span><span>Shields</span><span>Location</span><span>Heard</span></div>
+    <div id="heads" aria-hidden="true"><span>Callsign<i>Handle, friend</i></span><span>Status<i>Seat, alert</i></span><span>Ship<i>Mode, warnings</i></span><span>Health<i>Hull</i></span><span>Shields</span><span>Hydrogen<i>Quantum</i></span><span>Decoys<i>Noise</i></span><span>Location<i>Travels to</i></span><span>Heard on<i>Last heard</i></span></div>
     <div id="people"></div>
     <div id="empty"><h2></h2><p></p><button type="button" id="demo">Show a demo with 100 contacts</button></div>
   </section>
@@ -45,7 +48,9 @@
     </div>
   </aside>
 </main>
+<section id="feed" aria-label="What came in just now"><h3>Just in</h3><div id="feed-lines"></div></section>
 <footer><span id="foot"></span><span id="legend"><i class="mark"></i>Friend <i class="key"></i>Health, hull, shields</span></footer>
+<div id="tip" hidden></div>
 <div id="edges" aria-hidden="true"><i data-edge="n"></i><i data-edge="e"></i><i data-edge="s"></i><i data-edge="w"></i><i data-edge="ne"></i><i data-edge="nw"></i><i data-edge="se"></i><i data-edge="sw"></i></div>
 </body>
 </html>

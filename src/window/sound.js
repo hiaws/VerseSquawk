@@ -23,6 +23,26 @@ const Sound = {
     source.connect(gain); gain.connect(this.out); source.start(0, from);
     return { source, gain };
   },
+  // Also with the sound off: another program has put the player on air, and they have to know.
+  always(name) {
+    if (this.on || !this.takes[name]) return this.play(name);
+    this.ctx.resume(); const source = this.ctx.createBufferSource(); source.buffer = this.takes[name]; source.connect(this.ctx.destination); source.start(); this.forced = (this.forced ?? 0) + 1;
+  },
+  // Until somebody has seen it, and also with the sound off.
+  alarm(on) {
+    clearInterval(this.alarming); this.alarming = 0; if (!on || !this.ctx) return;
+    const call = () => {
+      this.ctx.resume();
+      for (const [after, tone] of [[0, 392], [.34, 294]]) {
+        const at = this.ctx.currentTime + after, horn = this.ctx.createOscillator(), soft = this.ctx.createBiquadFilter(), gain = this.ctx.createGain();
+        horn.type = 'sawtooth'; horn.frequency.value = tone; soft.type = 'lowpass'; soft.frequency.value = 1500;
+        gain.gain.setValueAtTime(0, at); gain.gain.linearRampToValueAtTime(.4, at + .02); gain.gain.setValueAtTime(.4, at + .26); gain.gain.linearRampToValueAtTime(0, at + .32);
+        horn.connect(soft); soft.connect(gain); gain.connect(this.ctx.destination); horn.start(at); horn.stop(at + .34);
+      }
+      this.calls = (this.calls ?? 0) + 1;
+    };
+    call(); this.alarming = setInterval(call, 1300);
+  },
   charge(done, name = 'charge') { this.hush(); this.charging = this.play(name, 1, done * HOLD); },
   hush(slow = .05) {
     if (!this.charging) return;

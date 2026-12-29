@@ -9,7 +9,7 @@ VerseSquawk reads Star Citizen's own telemetry and shows your squad live what yo
 >
 > This project is unofficial and independent. It is neither endorsed nor supported by Roberts Space Industries or Cloud Imperium Games.
 
-![The VerseSquawk window while transmitting: two squad members with ship, condition and location, the squad code, and the monitor that says what goes to whom.](docs/images/window.png)
+![The VerseSquawk window while transmitting: two squad members with ship, condition and location, the squad code, the log, and the monitor with the ship's instruments as the squad gets them.](docs/images/window.png)
 
 *The window on air, with invented players.*
 
@@ -17,11 +17,12 @@ VerseSquawk reads Star Citizen's own telemetry and shows your squad live what yo
 
 - **See your squad.** Ship, status, health, hull, shields, fuel and alerts, and the location if they share it.
 - **Join with a short code.** Read out something like `K7M2Q-83TF`, and your squad is in. They need the server's code too, but only once.
-- **Find your friends.** Friends see each other on any server they share, without a squad code.
-- **Know what you send.** The monitor says what goes to whom, and logs every message while you are on air. Its advanced view lists everything the game says about you, and marks what is shared and on which net.
+- **Find your friends.** Friends see each other on any server they share, without a squad code. For each one you decide what they get, from only your handle to everything the game says about you.
+- **Know what you send.** The monitor shows your ship's instruments as your squad, friends or strangers get them, and who gets them now. Its advanced view shows everything the game says about you, and marks what goes to whom. The log has every message.
 - **Pick up where you left off.** At the next start, one hold brings back the nets you were last on air with.
 - **See everybody at once.** The [Board](board/README.md) is a second window for big groups, and an example of what the API can do.
 - **Build on it.** A read-only API on your own computer offers your contacts in the shape of the game's telemetry. A demo mode fills it with as many made-up players as you like, so you can test an overlay alone, or see them in the Board. A mirror passes on your own telemetry unchanged, so tools made for the game work with it as they are.
+- **Switch it from elsewhere.** If you allow it, other programs on your computer, such as one for a Stream Deck, can connect, transmit and cut. You allow it anew after each start.
 - **Stay up to date.** Client and server tell you about a new version, and install it when you say so.
 
 From the game it reads only the telemetry, the passphrase for it from the game's settings, and the shard from the game's log. It never presses anything in the game by itself. Only if you switch it on in the mirror, other programs on your computer can.
@@ -31,7 +32,7 @@ From the game it reads only the telemetry, the passphrase for it from the game's
 | Net | Who can read you | Always sent | You choose |
 |---|---|---|---|
 | **All stations**, the call to everybody who listens | Strangers: everyone with VerseSquawk on your shard and server, up to 100 people | That somebody is there | Callsign, location |
-| **IFF**, identification friend or foe | Only friends who added each other | In-game handle | Callsign, ship, location |
+| **IFF**, identification friend or foe | Only friends who added each other | In-game handle | Callsign, ship, location. For each friend also anything else |
 | **Tacnet**, a squad's own radio net | Everyone who came in with the squad code, up to 32 people | Callsign, ship, status, condition. Your in-game handle, sealed for friends | Location, handle for everyone |
 
 You can be on all nets at once. Each has its own agreement and its own off switch.
@@ -65,7 +66,7 @@ Each message is sealed in layers. Every stop on the way can open only the layer 
 | **Friends' key** | Squad members who are not your friends | X25519 and XChaCha20-Poly1305 |
 | **Signature** | Squad members who pretend to be you | Ed25519, with a temporary key |
 
-On IFF there is no squad key. Everything you share there is in the friends' layer.
+On IFF there is no squad key. Everything you share there is in the friends' layer. What you choose for one friend is sealed for that friend alone.
 
 ### How somebody joins
 

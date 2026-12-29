@@ -1,9 +1,11 @@
-//! Shows everybody whom VerseSquawk receives, in a window of its own. It only reads VerseSquawk's API
-//! on this computer, as any other program could, and shares no code with it but the font and colours.
+//! Shows everybody whom VerseSquawk receives, in a window of its own. It uses VerseSquawk's API on this
+//! computer, as any other program could, and shares no code with it but the font and colours. It only
+//! reads, unless the player has turned on control by other programs in VerseSquawk, see `control`.
 //!
 //! The page inside gets what the API says, but not its password, and may load nothing from the network.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod api;
+mod control;
 
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -22,6 +24,7 @@ use wry::{NewWindowResponse, WebContext, WebViewBuilder};
 const FILES: &[(&str, &str, &[u8])] = &[
     ("/", "text/html; charset=utf-8", include_bytes!("page/index.html")),
     ("/board.css", "text/css; charset=utf-8", include_bytes!("page/board.css")),
+    ("/all.js", "text/javascript; charset=utf-8", include_bytes!("page/all.js")),
     ("/board.js", "text/javascript; charset=utf-8", include_bytes!("page/board.js")),
     ("/demo.js", "text/javascript; charset=utf-8", include_bytes!("page/demo.js")),
     ("/themes.js", "text/javascript; charset=utf-8", include_bytes!("../../src/window/themes.js")),
@@ -45,6 +48,8 @@ enum Ask {
     Minimize,
     Maximize,
     Pin { on: bool },
+    /// One of the buttons for the nets, see `control`.
+    Control { act: control::Act },
     Close,
 }
 
@@ -104,6 +109,7 @@ fn main() {
         .expect("Windows can open a window");
 
     let (watch, watched) = channel();
+    let (press, pressed) = channel();
     // The browser part needs a folder, and keeps nothing in it. Not in VerseSquawk's own folder: that one
     // must not exist before VerseSquawk makes it, because it then takes over an older one.
     let mut context = WebContext::new(Some(std::env::temp_dir().join("versesquawk-board")));
@@ -132,7 +138,7 @@ fn main() {
         Ok(Options { home, demo }) => (json!({ "is": "start", "demo": demo }), Some(home)),
         Err(why) => (json!({ "is": "start", "problem": why }), None),
     };
-    let mut reader = home.map(|home| (home, watched));
+    let mut reader = home.map(|home| (home, watched, pressed));
     let news = events.create_proxy();
     events.run(move |event, _, flow| {
         *flow = ControlFlow::Wait;
@@ -143,8 +149,10 @@ fn main() {
                 // The page is there. Only now does it make sense to read anything.
                 Ask::Hello => {
                     let _ = news.send_event(ToWindow::Page(start.clone()));
-                    if let Some((home, watched)) = reader.take() {
-                        let news = news.clone();
+                    if let Some((home, watched, pressed)) = reader.take() {
+                        let (news, tell) = (news.clone(), news.clone());
+                        let control = control::Control::new(&home);
+                        std::thread::spawn(move || control.run(&pressed, |message| message.is_null() || tell.send_event(ToWindow::Page(message)).is_ok()));
                         std::thread::spawn(move || read(&api::Api::new(home.join("api.json")), &watched, &news));
                     }
                 }
@@ -154,6 +162,7 @@ fn main() {
                 Ask::Minimize => window.set_minimized(true),
                 Ask::Maximize => window.set_maximized(!window.is_maximized()),
                 Ask::Pin { on } => window.set_always_on_top(on),
+                Ask::Control { act } => drop(press.send(act)),
                 Ask::Close => *flow = ControlFlow::Exit,
             },
             _ => {}

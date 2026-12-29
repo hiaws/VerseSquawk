@@ -163,7 +163,7 @@ impl Demo {
                 // A sign of life comes every 15 seconds, and at once if something changes.
                 let age = lost.unwrap_or(if matches!(who, 1..=4) { t % 2 } else { (t + u64::from(who) * 4) % 15 });
                 let also = (net != Net::Stations && who == NOMAD && self.cast.strangers > 0).then(|| id(Net::Stations, NOMAD, 0));
-                (id(net, who, life), Member { beacon, friend, heard: now.checked_sub(Duration::from_secs(age)).unwrap_or(now), since: now, away: lost.is_some(), also })
+                (id(net, who, life), Member { beacon, friend, heard: now.checked_sub(Duration::from_secs(age)).unwrap_or(now), since: now, away: lost.is_some(), also, gift: None })
             }).collect();
             let me = if net == Net::Stations { only("Demo Me", None) } else { landed("Me", "Drake Cutlass Black", "Stanton > Hurston > Lorville") };
             group.me = Some((id(net, 0, 0), me));

@@ -26,9 +26,15 @@ pub struct Profile {
     /// How the player set the API of the window.
     #[serde(default)]
     pub api: ApiChoice,
+    /// Whether other programs here can switch the nets, see `control`. What they may do is never kept.
+    #[serde(default)]
+    pub control: ControlChoice,
     /// The window hides the terms and the log.
     #[serde(default)]
     pub folded: bool,
+    /// The window hides the monitor.
+    #[serde(default)]
+    pub no_monitor: bool,
     /// Callsigns of strangers on All stations are not shown.
     #[serde(default)]
     pub no_callsigns: bool,
@@ -36,6 +42,9 @@ pub struct Profile {
     /// Never the code of a squad: it is a new one after everybody who leaves.
     #[serde(default)]
     pub recall: Vec<Part>,
+    /// The player has read what it means that friends press in their game, and took the risk. See `hands`.
+    #[serde(default)]
+    pub risk: bool,
 }
 
 /// One net of the last transmission.
@@ -57,6 +66,15 @@ pub struct ApiChoice {
     pub port: Option<u16>,
 }
 
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct ControlChoice {
+    pub on: bool,
+    /// None is the usual one.
+    pub port: Option<u16>,
+    /// The SHA-256 of the passphrase. The passphrase itself is shown once and not kept.
+    pub hash: Option<Key>,
+}
+
 impl Drop for Profile {
     fn drop(&mut self) {
         self.secret.zeroize();
@@ -65,7 +83,7 @@ impl Drop for Profile {
 
 impl Default for Profile {
     fn default() -> Profile {
-        Profile { secret: crate::FRIENDS.then(random), friends: Vec::new(), servers: BTreeMap::new(), passes: BTreeMap::new(), last: None, api: ApiChoice::default(), folded: false, no_callsigns: false, recall: Vec::new() }
+        Profile { secret: crate::FRIENDS.then(random), friends: Vec::new(), servers: BTreeMap::new(), passes: BTreeMap::new(), last: None, api: ApiChoice::default(), control: ControlChoice::default(), folded: false, no_monitor: false, no_callsigns: false, recall: Vec::new(), risk: false }
     }
 }
 
@@ -233,7 +251,7 @@ mod tests {
         let file = folder.join("profile");
         assert!(load::<Profile>(&file).unwrap().is_none());
         let mut profile = Profile::default();
-        profile.friends.push(Friend { name: "Somebody".into(), id: [5; 32] });
+        profile.friends.push(Friend { name: "Somebody".into(), id: [5; 32], gives: None, lets: Default::default() });
         profile.recall.push(Part { net: Net::Iff, server: "http://192.0.2.1".into(), callsign: "Ada".into(), choice: Choice::default(), live: true });
         save(&file, &profile).unwrap();
         save(&file, &profile).unwrap();

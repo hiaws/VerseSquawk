@@ -430,7 +430,7 @@ fn say(callsign: &str) -> Message {
 
 fn heard(squad: &mut Squad, body: &[u8]) -> Option<String> {
     match squad.open(body[..32].try_into().unwrap(), &body[32..]).ok()? {
-        Heard::Message(m) => match *m { Message::State(state) => Some(state.beacon.callsign), Message::Marks(_) => None },
+        Heard::Message(m) => match *m { Message::State(state) => Some(state.beacon.callsign), _ => None },
         Heard::Talk(..) => None,
     }
 }

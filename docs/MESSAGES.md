@@ -1,6 +1,6 @@
 # Lean messages
 
-What the client sends, when, and how large it may be. Built in version 0.5, and with keys for All stations in 0.7.
+What the client sends, when, and how large it may be. Built in version 0.5, with keys for All stations in 0.7, and with drawers for friends after that.
 
 ## Principles
 
@@ -43,6 +43,7 @@ A message always carries the newest state. Changes that came up while waiting go
 |---|---|---|
 | **State** | 576 bytes, always filled up | about 720 bytes in a squad, 689 on All stations |
 | **Friend marks** | the 64 places by which friends recognise the player, about 2 KB | about 2.2 KB |
+| **Drawer**, on IFF | what the player chose for one friend, or a press for a friend: 2572 bytes, always filled up | about 2.7 KB |
 | **Hello**, on All stations | the public half of the listener's key | 136 bytes |
 | **Key**, on All stations | the sender's key, sealed for each listener who needs it | 24 bytes, and 88 for each listener. Everybody gets only their own, 80 bytes |
 
@@ -50,6 +51,25 @@ A message always carries the newest state. Changes that came up while waiting go
 - The friend marks go out when a transmission starts, when somebody else starts one, when the link is back, and when the friends change. Never with every state, and at most every 3 s.
 - On IFF and All stations the server keeps the last state and marks of everybody, still sealed, and gives them to who comes later.
 - All stations has no friend marks.
+- A drawer goes out only if some friend has a choice of their own. Then it is one every 2 s, to one friend at a time, whether they
+  are there or not and whether anything is new or not. So the server learns that such friends exist, but not who or how many, and
+  sees no fight in it. Who is heard takes turns, and every fourth one goes to somebody who is not. Whose choice has
+  changed or who has just come is first.
+- Such a friend gets a wrong key in the friend marks, so they cannot open the friends' part of the state. Everything for them is in the drawer.
+- The drawer begins with 12 bytes: a 0, what the friend may press in the player's game (2 bits for each of seven actions: 0 no, 1 ask, 2 yes),
+  and the number and the outcome of their last press. Then it has the choice as 256 bits, and the values in the order of `drawers::ITEMS`: one byte for the length, or for a usual
+  word, and the text. **New values and words only ever come at the end of their lists.**
+- A press looks like a drawer to the server and to everybody but that friend. It begins with a 1, then: the temporary id of the
+  player whose game it is, the number of the drawer from which the friend knows that they may, how many ms ago that came, and
+  which one of the eight presses. It is refused if the number of the message is not new, if it is for another transmission, if both
+  were on the way for more than 5 s together, or if the player does not allow it (any more).
+- A press does not wait for the 2 s of the drawers, so the server can tell that it was one, but not which or for whom. The answer
+  is in the next drawer for that friend, at the usual pace.
+- Whether a press is done is decided only by the program of the player whose game it is. Without their consent, given on their
+  own computer, it drops all of them. No path leads there from the telemetry, the API, the control or the mirror.
+- The server passes a drawer on, but does not keep it for who comes later. If an address has used half of what it may make the
+  server send, its drawers are left out first. With 100 people on IFF who all have such friends, the server sends about
+  14 MB/s for them (calculated, not measured).
 - The hello goes out once, when a transmission starts there or the link is back. The server keeps it for who comes later.
 - The key goes out only right before a state: to newcomers after a second, so that several get it together, and to everybody
   5 seconds after somebody has left, or when it is 3 minutes old. Many who leave cause one new key.
@@ -67,7 +87,7 @@ Up to 15 s since the last message is normal, and must not look like a problem on
 
 ## Limits on the server
 
-- On average 4 messages a second for each connection, and 10 in a burst. The rules above stay below 2, with the keys of All stations too.
+- On average 4 messages a second for each connection, and 10 in a burst. The rules above stay below 2, with the keys of All stations too, and below 3 with drawers.
 - A new kind of message needs a reason why it does not fit into the state.
 
 ## What it costs

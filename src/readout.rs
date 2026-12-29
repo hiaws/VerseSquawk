@@ -1,6 +1,6 @@
-//! Everything that the game's telemetry says at the moment, for the player's own window: also what is
-//! never sent, such as the money. It is only read while the player has that list open, and it does not
-//! leave the program. What is sent comes from `sighting::words` and from nowhere else.
+//! Everything that the game's telemetry says at the moment, for the player's own window: also what no
+//! net sends by itself, such as the money. It is read while the player has that list open, and for the friends to whom
+//! they give more than the standard, see `drawers`. All else that is sent comes from `sighting::words`.
 //!
 //! The names are those of the Star Citizen SDK 5.0.4. tools/fields.py makes the file from it.
 use crate::sighting::{fields, Value};
@@ -16,6 +16,14 @@ struct Names {
 }
 
 static NAMES: LazyLock<Names> = LazyLock::new(|| serde_json::from_str(include_str!("fields.json")).expect("the file is part of the program"));
+
+/// The words that a value can be, in an order that is the same in every program of this version.
+pub static WORDS: LazyLock<Vec<&str>> = LazyLock::new(|| {
+    let mut all: Vec<&str> = NAMES.states.values().flat_map(HashMap::values).map(String::as_str).chain(["yes", "no", "on", "off", "not available", "none"]).collect();
+    all.sort();
+    all.dedup();
+    all
+});
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
@@ -48,7 +56,7 @@ pub fn sent_as(path: &str) -> &'static [&'static str] {
         "vehicle.state.flight.instruments.hydrogen_fuel" => &["condition.craft.hydrogen"],
         "vehicle.state.flight.instruments.quantum_fuel" => &["condition.craft.quantum"],
         "vehicle.state.master_mode.mode" => &["condition.craft.mode"],
-        "weapons.countermeasures" => &["condition.craft.decoys", "condition.craft.noise"],
+        "weapons.countermeasures" | "weapons.countermeasures.amount" | "weapons.countermeasures.type" => &["condition.craft.decoys", "condition.craft.noise"],
         "vehicle.state.annunciators.pwr" | "vehicle.state.annunciators.wpn" | "vehicle.state.annunciators.thr" | "vehicle.state.annunciators.shld"
             | "vehicle.state.annunciators.cool" | "vehicle.state.annunciators.qdrv" | "vehicle.state.annunciators.radr" => &["condition.craft.warnings"],
         "vehicle.state.quantum_travel.destination" => &["condition.craft.destination"],

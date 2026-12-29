@@ -62,7 +62,7 @@ mod tests {
 
     #[test]
     fn a_backup_opens_only_with_its_password() {
-        let backup = Backup { secret: random(), friends: vec![Friend { name: "Somebody".into(), id: [5; 32] }] };
+        let backup = Backup { secret: random(), friends: vec![Friend { name: "Somebody".into(), id: [5; 32], gives: None, lets: Default::default() }] };
         assert!(write(&backup, "too short").is_err());
         let file = write(&backup, "long enough 1").unwrap();
         assert!(!file.windows(8).any(|part| part == b"Somebody"));

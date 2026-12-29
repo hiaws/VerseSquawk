@@ -15,7 +15,7 @@
 //! A server that is full first lets go of connections that are in no group. A squad's member whose
 //! connection was lost gets in even then. A private server turns away who does not have its pass.
 use crate::codes::{letters, Key, Pass};
-use crate::crypto::{may_join, random, Group, MARKS, SEALED_HELLO, SEALED_MARKS, SEALED_STATE};
+use crate::crypto::{may_join, random, Group, MARKS, SEALED_DRAWER, SEALED_HELLO, SEALED_MARKS, SEALED_STATE};
 use crate::squad::room_of;
 use crate::stations::{MAX_KEYS, SEALED_CALL, SLOT};
 use crate::web;
@@ -676,14 +676,17 @@ impl Rooms {
         let upload = &mut self.addresses.entry(address).or_insert_with(|| Visitor { connections: 0, upload: Bucket::new(UPLOAD), arrivals: Bucket::new(ARRIVALS) }).upload;
         match kind {
             kind::WAIT => body.is_empty().into(),
-            kind::MESSAGE if member && if squad { body.len() <= MAX_MESSAGE } else if is_iff { [SEALED_STATE, SEALED_MARKS].contains(&body.len()) } else { [SEALED_CALL, SEALED_HELLO].contains(&body.len()) } => {
+            kind::MESSAGE if member && if squad { body.len() <= MAX_MESSAGE } else if is_iff { [SEALED_STATE, SEALED_MARKS, SEALED_DRAWER].contains(&body.len()) } else { [SEALED_CALL, SEALED_HELLO].contains(&body.len()) } => {
                 // What is too much is left out. The next message says the same and more. But a hello comes
                 // only once.
                 let is_hello = !is_iff && !squad && body.len() == SEALED_HELLO;
                 if is_hello { upload.charge(cost) }
-                if is_hello || upload.take(cost) {
+                // What is for one friend gives way first, so that it never costs a squad behind the same address
+                // its messages.
+                let room_left = body.len() != SEALED_DRAWER || squad || upload.fill() - cost >= UPLOAD.1 / 2.0;
+                if is_hello || room_left && upload.take(cost) {
                     let message = frame(kind::MESSAGE, &[id, body]);
-                    if let Some(member) = room.member(id).filter(|_| !squad) {
+                    if let Some(member) = room.member(id).filter(|_| !squad && body.len() != SEALED_DRAWER) { // the next one comes by itself
                         member.last[usize::from([SEALED_STATE, SEALED_CALL].contains(&body.len()))] = Some(message.clone().into());
                     }
                     room.tell(Some(id), message);
@@ -1287,13 +1290,13 @@ mod tests {
         let (mut rooms, line) = rooms();
         let (one, _end) = line();
         let ada = rooms.join(kind::JOIN, [9; 32], [1; 32], from(1), one).unwrap();
-        for length in [SEALED_MARKS, SEALED_STATE, SEALED_STATE] {
+        for length in [SEALED_MARKS, SEALED_STATE, SEALED_STATE, SEALED_DRAWER] {
             assert_eq!(rooms.pass(&[9; 32], ada, &[1; 32], from(1), kind::MESSAGE, &vec![0; length]), Passed::Yes);
         }
         assert_eq!(rooms.pass(&[9; 32], ada, &[1; 32], from(1), kind::MESSAGE, &[0; 100]), Passed::No);
         let (two, mut end) = line();
         rooms.join(kind::JOIN, [9; 32], [2; 32], from(2), two).unwrap();
-        assert_eq!(kinds(&mut end), [kind::JOINED, kind::HERE, kind::MESSAGE, kind::MESSAGE]);
+        assert_eq!(kinds(&mut end), [kind::JOINED, kind::HERE, kind::MESSAGE, kind::MESSAGE], "marks and state, and no drawer");
         rooms.leave(&[9; 32], &[1; 32], ada, true);
         let (three, mut end) = line();
         rooms.join(kind::JOIN, [9; 32], [3; 32], from(3), three).unwrap();

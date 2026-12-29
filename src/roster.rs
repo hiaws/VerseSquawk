@@ -1,9 +1,12 @@
 //! Who is in the group right now, as this computer knows it. Only in memory.
 use crate::codes::Key;
-use crate::crypto::{FriendKey, Marks, Message, State};
-use crate::friends::Circle;
+use crate::crypto::{Drawer, FriendKey, Marks, Message, State};
+use crate::drawers::{self, Given};
+use crate::hands::{Lets, Slip};
+use crate::friends::{Circle, Friend};
 use crate::model::{Beacon, Net};
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// The signal of a member is lost this long after the last message: two signs of life, and some time.
@@ -27,6 +30,29 @@ pub struct Member {
     pub away: bool,
     /// Their temporary id on All stations, if they told us and it is really theirs.
     pub also: Option<Key>,
+    /// What a friend gives us on IFF. None until they have said it.
+    pub gift: Option<Gift>,
+}
+
+#[derive(Clone)]
+pub struct Gift {
+    pub given: Arc<Given>,
+    pub at: Instant,
+    /// Chosen for us, and not what all their friends get.
+    pub own: bool,
+    /// What we may do at their controls, and what became of our last press.
+    pub lets: Lets,
+    /// The number of the message that said it.
+    pub number: u64,
+}
+
+/// A friend has pressed, for us. Whether it is new and allowed is still to be seen.
+pub struct Pressed {
+    pub friend: Key,
+    /// Their transmission.
+    pub from: Key,
+    pub number: u64,
+    pub slip: Slip,
 }
 
 impl Member {
@@ -46,7 +72,7 @@ pub enum Refused {
 /// The newest marks of somebody, and which friend it is.
 struct Marked {
     marks: Box<Marks>,
-    friend: Option<(String, FriendKey)>,
+    friend: Option<(Friend, FriendKey)>,
 }
 
 #[derive(Default)]
@@ -56,6 +82,8 @@ pub struct Roster {
     /// The last message of everybody, also of those who left. One that is older than the clocks
     /// allow is refused for its age, so it can be forgotten here.
     last: HashMap<Key, (u64, u64)>,
+    /// Until the module takes them.
+    pub pressed: Vec<Pressed>,
 }
 
 /// How we listen: on which net, and to which friends. None if this build does without friends.
@@ -65,9 +93,9 @@ pub struct Ear {
 }
 
 impl Ear {
-    fn recognise(&self, marks: &Marks, room: &Key, from: &Key) -> Option<(String, FriendKey)> {
+    fn recognise(&self, marks: &Marks, room: &Key, from: &Key) -> Option<(Friend, FriendKey)> {
         let (friend, key) = self.circle.as_ref()?.recognise(&marks.slots, room, from, &marks.salt)?;
-        Some((friend.name.clone(), key))
+        Some((friend.clone(), key))
     }
 }
 
@@ -78,6 +106,7 @@ impl Roster {
         match message {
             Message::Marks(marks) => self.mark(marks, room, ear, from),
             Message::State(state) => self.state(state, room, ear, from, time_ms, now).map(|()| false),
+            Message::Drawer(drawer) => self.drawer(drawer, room, ear, from, time_ms, now).map(|()| false),
         }
     }
 
@@ -114,9 +143,62 @@ impl Roster {
             return Err(Refused::NotForUs);
         }
         let (friend, private) = match friend {
-            Some((name, key)) => (Some(name.clone()), key.open(from, number, &for_friends).unwrap_or_default()),
+            Some((friend, key)) => (Some(friend.name.clone()), key.open(from, number, &for_friends)),
             None => Default::default(),
         };
+        self.count(from, number, sent, time_ms)?;
+        // Who has a choice of their own for us says it in the drawer, and the state only that they are there.
+        let before = self.members.get(from).filter(|member| ear.net == Net::Iff && private.is_none() && member.friend == friend);
+        let mut gift = before.and_then(|member| member.gift.clone()).filter(|gift| gift.own && now.saturating_duration_since(gift.at) < DROP);
+        let before = before.filter(|_| gift.is_some());
+        let (beacon, also) = match ear.net {
+            Net::Tacnet => (Beacon { handle: private.and_then(|(private, ..)| private.handle).or(beacon.handle), ..beacon }, also),
+            Net::Iff => match private {
+                Some((beacon, also, standard)) => {
+                    gift = Some(Gift { given: Arc::new(Given::new(standard, &beacon, Vec::new())), at: now, own: false, lets: Lets::default(), number });
+                    (beacon, also)
+                }
+                // A drawer has said it before.
+                None => (before.map(|member| member.beacon.clone()).unwrap_or_default(), None),
+            },
+            // Whatever else somebody puts in there does not belong on this net.
+            Net::Stations => (Beacon { callsign: beacon.callsign, place: beacon.place, ..Beacon::default() }, None),
+        };
+        // Anybody can name the id of a stranger there. Only the stranger can sign for it.
+        let also = also.filter(|also| also.is_true(room, from)).map(|also| also.id).or(before.and_then(|member| member.also));
+        let since = self.members.get(from).map_or(now, |member| member.since);
+        self.members.insert(*from, Member { beacon, friend, heard: now, since, away: false, also, gift });
+        Ok(())
+    }
+
+    /// What a friend gives only us. Those for others look the same and do not open. It says nothing about
+    /// whether they are there: the states do that.
+    fn drawer(&mut self, drawer: Drawer, room: &Key, ear: &Ear, from: &Key, time_ms: u64, now: Instant) -> Result<(), Refused> {
+        if ear.net != Net::Iff { return Err(Refused::NotForUs) }
+        if drawer.time_ms.abs_diff(time_ms) > CLOCKS_MS { return Err(Refused::Clock) }
+        let friend = self.marks.get(from).and_then(|marked| marked.friend.as_ref()).map(|(friend, _)| friend).ok_or(Refused::NotForUs)?;
+        let key = ear.circle.as_ref().and_then(|circle| circle.drawer_from(&friend.id, room, from)).ok_or(Refused::NotForUs)?;
+        let body = key.open_drawer(from, drawer.number, &drawer.sealed).ok_or(Refused::NotForUs)?;
+        let found = drawers::read_drawer(&body).map(Ok).or_else(|| Slip::read(&body).map(Err)).ok_or(Refused::NotForUs)?;
+        let id = friend.id;
+        if self.members.get(from).is_none_or(|member| member.friend.as_ref() != Some(&friend.name)) { return Err(Refused::NotForUs) }
+        self.count(from, drawer.number, drawer.time_ms, time_ms)?;
+        let (given, beacon, also, lets) = match found {
+            Ok(values) => values,
+            Err(slip) => {
+                self.pressed.push(Pressed { friend: id, from: *from, number: drawer.number, slip });
+                return Ok(());
+            }
+        };
+        if let Some(member) = self.members.get_mut(from) {
+            (member.beacon, member.gift) = (beacon, Some(Gift { given: Arc::new(given), at: now, own: true, lets, number: drawer.number }));
+            member.also = also.filter(|also| also.is_true(room, from)).map(|also| also.id);
+        }
+        Ok(())
+    }
+
+    /// Takes the number of a message, if it is newer than all before.
+    fn count(&mut self, from: &Key, number: u64, sent: u64, time_ms: u64) -> Result<(), Refused> {
         self.last.retain(|_, (_, last)| last.saturating_add(CLOCKS_MS) >= time_ms);
         match self.last.get(from) {
             Some((last, _)) if *last >= number => return Err(Refused::Replayed),
@@ -126,16 +208,6 @@ impl Roster {
         // The latest time counts, so that nobody can make us forget them early.
         let sent = self.last.get(from).map_or(0, |(_, sent)| *sent).max(sent);
         self.last.insert(*from, (number, sent));
-        let (beacon, also) = match ear.net {
-            Net::Tacnet => (Beacon { handle: private.0.handle.or(beacon.handle), ..beacon }, also),
-            Net::Iff => private,
-            // Whatever else somebody puts in there does not belong on this net.
-            Net::Stations => (Beacon { callsign: beacon.callsign, place: beacon.place, ..Beacon::default() }, None),
-        };
-        // Anybody can name the id of a stranger there. Only the stranger can sign for it.
-        let also = also.filter(|also| also.is_true(room, from)).map(|also| also.id);
-        let since = self.members.get(from).map_or(now, |member| member.since);
-        self.members.insert(*from, Member { beacon, friend, heard: now, since, away: false, also });
         Ok(())
     }
 
@@ -160,7 +232,8 @@ impl Roster {
 mod tests {
     use super::*;
     use crate::crypto::{nothing_for_friends, random, Group, Session};
-    use crate::friends::{Friend, Identity};
+    use crate::drawers::Set;
+    use crate::friends::Identity;
 
     const EAR: Ear = Ear { net: Net::Tacnet, circle: None };
 
@@ -217,14 +290,14 @@ mod tests {
     fn friends_get_more_than_the_others_and_on_the_iff_net_only_they_get_anything() {
         let (group, session, now) = (Group::new(random()), Session::new(), Instant::now());
         let (ada, bob, eve) = (Identity::new(random()), Identity::new(random()), Identity::new(random()));
-        let know = |me: &Identity, name: &str, other: &Identity| Some(Circle::new(me, &[Friend { name: name.into(), id: other.id() }]));
+        let know = |me: &Identity, name: &str, other: &Identity| Some(Circle::new(me, &[Friend { name: name.into(), id: other.id(), gives: None, lets: Default::default() }]));
         let (key, handle) = (FriendKey::new(), Some("Ada_L".to_string()));
         let ours = know(&ada, "Bob", &bob).unwrap();
         let salt = [7; 32];
-        let marks = group.seal(&session, &Message::Marks(Box::new(Marks { number: 1, time_ms: 5, salt, slots: ours.slots(&key, group.room(), &session.id(), &salt) }))).unwrap();
+        let marks = group.seal(&session, &Message::Marks(Box::new(Marks { number: 1, time_ms: 5, salt, slots: ours.slots(&key, group.room(), &session.id(), &salt, false) }))).unwrap();
         let sealed = |net, mark: &Key, all: Beacon| {
             let private = Beacon { handle: handle.clone(), ..Beacon::default() };
-            let for_friends = key.seal(net, &session.id(), 2, &private, None).unwrap();
+            let for_friends = key.seal(net, &session.id(), 2, &private, None, Set::standard(false, false)).unwrap();
             group.seal(&session, &Message::State(State { number: 2, time_ms: 5, mark: crate::crypto::mark(mark), for_friends, beacon: all, also: None })).unwrap()
         };
         let heard = |net, circle, sealed: &[u8]| {
@@ -251,6 +324,57 @@ mod tests {
         ear.circle = know(&bob, "Adele", &ada);
         roster.recognise(group.room(), &ear);
         assert_eq!(hear(&mut roster, &group, &ear, &session.id(), &quiet, 5, now), Ok(()));
+    }
+
+    #[test]
+    fn a_friend_with_a_choice_of_their_own_gets_that_and_nothing_of_the_standard() {
+        let (group, session, now) = (Group::new(random()), Session::new(), Instant::now());
+        let (ada, bob, eve) = (Identity::new(random()), Identity::new(random()), Identity::new(random()));
+        let chosen = Set::of([9, 156]);
+        let ours = Circle::new(&ada, &[Friend { name: "Bob".into(), id: bob.id(), gives: Some(chosen), lets: Default::default() }, Friend { name: "Eve".into(), id: eve.id(), gives: None, lets: Default::default() }]);
+        let (key, salt, room) = (FriendKey::new(), [7; 32], *group.room());
+        let marks = |number, circle: &Circle, salt: &Key| group.seal(&session, &Message::Marks(Box::new(Marks { number, time_ms: 5, salt: *salt, slots: circle.slots(&key, &room, &session.id(), salt, true) }))).unwrap();
+        let all = Beacon { callsign: "Ada".into(), handle: Some("Ada_L".into()), ship: Some("Cutlass".into()), place: Some("Daymar".into()), ..Beacon::default() };
+        let state = |number, salt: &Key| {
+            let for_friends = key.seal(Net::Iff, &session.id(), number, &Beacon { place: None, ..all.clone() }, None, Set::standard(true, false)).unwrap();
+            group.seal(&session, &Message::State(State { number, time_ms: 5, mark: crate::crypto::mark(salt), for_friends, beacon: Beacon::default(), also: None })).unwrap()
+        };
+        let values: Vec<Option<String>> = (0..158).map(|at| Some(format!("value {at}"))).collect();
+        let drawer = |number, to: &Identity| {
+            let body = drawers::write(&Given::new(chosen, &all, values.clone()), "Ada", None, &Lets::default()).unwrap();
+            let sealed = ours.drawer_to(&to.id(), &room, &session.id()).unwrap().seal_drawer(&session.id(), number, &body).unwrap();
+            group.seal(&session, &Message::Drawer(Drawer { number, time_ms: 5, sealed })).unwrap()
+        };
+        let ear = |who: &Identity| Ear { net: Net::Iff, circle: Some(Circle::new(who, &[Friend { name: "Adele".into(), id: ada.id(), gives: None, lets: Default::default() }])) };
+        let (mut his, mut hers) = (Roster::default(), Roster::default());
+        let hear_both = |his: &mut Roster, hers: &mut Roster, sealed: &[u8]| (hear(his, &group, &ear(&bob), &session.id(), sealed, 5, now), hear(hers, &group, &ear(&eve), &session.id(), sealed, 5, now));
+        assert_eq!(hear(&mut his, &group, &ear(&bob), &session.id(), &drawer(1, &bob), 5, now), Err(Refused::NotForUs), "nobody knows yet who it is");
+        assert_eq!(hear_both(&mut his, &mut hers, &marks(2, &ours, &salt)), (Ok(()), Ok(())));
+        assert_eq!(hear_both(&mut his, &mut hers, &state(3, &salt)), (Ok(()), Ok(())));
+        let (bobs, eves) = (&his.members[&session.id()], &hers.members[&session.id()]);
+        assert_eq!((&bobs.beacon, bobs.friend.as_deref(), bobs.gift.is_none()), (&Beacon::default(), Some("Adele"), true), "that she is there, and no more");
+        let gift = eves.gift.as_ref().unwrap();
+        assert_eq!((eves.beacon.ship.as_deref(), gift.own, gift.given.set), (Some("Cutlass"), false, Set::standard(true, false)));
+        let sealed = drawer(4, &bob);
+        assert_eq!(hear_both(&mut his, &mut hers, &sealed), (Ok(()), Err(Refused::NotForUs)));
+        assert_eq!(hear_both(&mut his, &mut hers, &sealed).0, Err(Refused::Replayed));
+        let check = |his: &Roster| {
+            let member = &his.members[&session.id()];
+            let gift = member.gift.as_ref().unwrap();
+            assert_eq!((member.beacon.callsign.as_str(), member.beacon.handle.as_deref(), &member.beacon.ship, &member.beacon.place), ("Ada", Some("Ada_L"), &None, &None));
+            assert_eq!((gift.own, gift.given.set, gift.given.values.iter().flatten().map(String::as_str).collect::<Vec<_>>()), (true, chosen, vec!["Ada_L", "value 9", "value 156"]));
+        };
+        check(&his);
+        assert_eq!(hear_both(&mut his, &mut hers, &state(5, &salt)), (Ok(()), Ok(())));
+        check(&his); // the state in between does not take it away
+        // Ada goes back to the standard, and then gives Bob something of his own again: nothing is left of before.
+        let back = Circle::new(&ada, &[Friend { name: "Bob".into(), id: bob.id(), gives: None, lets: Default::default() }]);
+        assert_eq!(hear(&mut his, &group, &ear(&bob), &session.id(), &marks(6, &back, &[8; 32]), 5, now), Ok(()));
+        assert_eq!(hear(&mut his, &group, &ear(&bob), &session.id(), &state(7, &[8; 32]), 5, now), Ok(()));
+        assert!(his.members[&session.id()].gift.as_ref().is_some_and(|gift| !gift.own && gift.given.set == Set::standard(true, false)));
+        assert_eq!(hear(&mut his, &group, &ear(&bob), &session.id(), &marks(8, &ours, &salt), 5, now), Ok(()));
+        assert_eq!(hear(&mut his, &group, &ear(&bob), &session.id(), &state(9, &salt), 5, now), Ok(()));
+        assert_eq!((&his.members[&session.id()].beacon, his.members[&session.id()].gift.is_none()), (&Beacon::default(), true));
     }
 
     #[test]

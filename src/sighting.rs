@@ -60,7 +60,7 @@ const SYSTEMS: [System; 7] = [System::Power, System::Weapons, System::Thrusters,
 impl Sighting {
     /// None if it is not a telemetry frame.
     pub fn from_frame(data: &[u8]) -> Option<Sighting> {
-        let mut s = Sighting::default();
+        let mut s = Sighting { frame: data.into(), ..Sighting::default() };
         fields(data, |n, v| match n {
             3 => {
                 s.vehicle = true;
@@ -572,7 +572,6 @@ fn follow(source: &Source, tell: &watch::Sender<Game>) -> Ending {
                 tracker.add_to(&mut sighting, Instant::now());
                 sighting.logged = log.as_mut().and_then(GameLog::shard).map(str::to_string);
                 sighting.left = log.as_ref().is_some_and(GameLog::has_left);
-                sighting.frame = frame.into();
                 tell.send_replace(Game::Playing(sighting, Instant::now()));
             }
             Err(status) => return ending(status, heard),

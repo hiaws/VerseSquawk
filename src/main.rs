@@ -6,6 +6,7 @@ use versesquawk::backup::{self, Backup};
 use versesquawk::codes::{fingerprint_text, read_short, Code, Server};
 use versesquawk::api::{self, Board};
 use versesquawk::comms::{self, Controls, Event};
+use versesquawk::drawers::ITEMS;
 use versesquawk::friends::{befriend, Identity};
 use versesquawk::model::{Choice, Net};
 use versesquawk::knock::Secret;
@@ -191,7 +192,11 @@ fn list_friends(file: &Path) -> Result<(), String> {
         println!("You have no friends here yet. Add one: versesquawk-terminal friends add NAME CODE");
     }
     for friend in &profile.friends {
-        println!("{:<24} {}", friend.name, Code::Friend(friend.id).write());
+        let own = friend.gives.map(|set| format!("  gets {} of {} values on IFF", set.count(), ITEMS.len())).unwrap_or_default();
+        println!("{:<24} {}{own}", friend.name, Code::Friend(friend.id).write());
+    }
+    if profile.friends.iter().any(|friend| friend.gives.is_some()) {
+        println!("What they get is chosen in the window of VerseSquawk, under IFF.");
     }
     Ok(())
 }
@@ -459,7 +464,7 @@ fn share_with_group(o: &Options, home: &Path, file: &Path) -> Result<(), String>
     }
     let (_friends, news) = watch::channel(profile.friends.clone());
     let server = plan.server.clone();
-    let (end, den) = comms::run(plan, &profile, game, &board, Controls { orders: take, acts: none, friends: news, terms: TERMS, den: None }, tell);
+    let (end, den) = comms::run(plan, &profile, game, &board, Controls { orders: take, acts: none, friends: news, terms: TERMS, hands: false, den: None }, tell);
     drop(local);
     if let Some(den) = den { comms::give_up(&server, den) }
     println!("\n{}", end?);
@@ -488,7 +493,7 @@ fn line(event: &Event, net: Net) -> Option<String> {
         Event::Resumed => "The game is back, and you are on air again.".into(),
         Event::NoGame | Event::GameOver => "The game's telemetry is not there, so the transmission is over.".into(),
         Event::Retuned => "You are on another shard now, so the transmission is over. Start again if you want to transmit there.".into(),
-        Event::Sent { .. } | Event::Cut | Event::NotSent | Event::Shard(_) | Event::Group(_) | Event::Crew(_) | Event::Ally { .. } | Event::Friend(_) => return None,
+        Event::Sent { .. } | Event::Cut | Event::NotSent | Event::Shard(_) | Event::Group(_) | Event::Crew(_) | Event::Ally { .. } | Event::Friend(_) | Event::Hand { .. } | Event::Pressed { .. } => return None,
     })
 }
 

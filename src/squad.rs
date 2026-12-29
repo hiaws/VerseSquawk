@@ -328,7 +328,7 @@ mod tests {
     }
 
     fn heard(squad: &mut Squad, from: &Key, sealed: &[u8]) -> Option<String> {
-        match squad.open(from, sealed).ok()? { Heard::Message(m) => match *m { Message::State(s) => Some(s.beacon.callsign), Message::Marks(_) => None }, Heard::Talk(..) => None }
+        match squad.open(from, sealed).ok()? { Heard::Message(m) => match *m { Message::State(s) => Some(s.beacon.callsign), _ => None }, Heard::Talk(..) => None }
     }
 
     /// `host` lets somebody in, and the others follow.

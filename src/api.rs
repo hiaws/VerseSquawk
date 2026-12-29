@@ -14,7 +14,7 @@ use crate::friends::Friend;
 use crate::model::{Beacon, Condition, Net, Status};
 use crate::names::{Likeness, Look, Taken};
 use crate::official::{self, About};
-use crate::roster::Roster;
+use crate::roster::{Gift, Member, Roster};
 use crate::vault;
 use crate::wire::Also;
 use axum::extract::{Request, State};
@@ -352,6 +352,21 @@ impl Board {
         Answer { version: 5, demo: false, nets, me, contacts }
     }
 
+    /// What friends give the player on IFF, by the names in the friends list. Those who are lost keep it until
+    /// they are dropped. It is for the window only: the API has just what the contacts say.
+    pub fn gifts(&self) -> Vec<(String, Gift)> {
+        let now = Instant::now();
+        let mut all: Vec<(String, bool, Gift)> = self.nets().iter().flat_map(|group| {
+            let group = lock(group);
+            let of = |member: &Member| Some((member.friend.clone()?, member.is_lost(now), member.gift.clone()?));
+            group.roster.members.values().filter(|_| group.net == Net::Iff).filter_map(of).collect::<Vec<_>>()
+        }).collect();
+        // Somebody who came back can still be there from before as well, as lost.
+        all.sort_by(|(a, lost, gift), (b, gone, other)| a.cmp(b).then(lost.cmp(gone)).then(other.at.cmp(&gift.at)));
+        all.dedup_by(|(name, ..), (before, ..)| name == before);
+        all.into_iter().map(|(name, _, gift)| (name, gift)).collect()
+    }
+
     /// The player's own temporary id on All stations, while they transmit there, signed for `id` in `room`.
     pub fn vouch(&self, room: &Key, id: &Key) -> Option<Also> {
         self.nets().iter().find_map(|group| Some(lock(group).session.as_ref()?.vouch(room, id)))
@@ -387,6 +402,13 @@ impl Board {
     /// The same as the API answers, for the window.
     pub fn snapshot(&self) -> serde_json::Value {
         serde_json::to_value(self.answer(Instant::now())).unwrap_or_default()
+    }
+
+    /// How many can read the player on this net now. Never made-up ones.
+    pub fn heard_by(&self, net: Net) -> usize {
+        let all = self.answer(Instant::now());
+        let quiet = all.nets.get(&net).and_then(Option::as_ref).map_or(0, |state| state.silent + state.muted);
+        quiet + all.contacts.iter().filter(|contact| !contact.lost && contact.nets.contains(&net)).count()
     }
 
     fn stage(&self) -> MutexGuard<'_, Option<Demo>> {
@@ -515,13 +537,12 @@ async fn guard(State(api): State<Api>, request: Request, next: Next) -> Response
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::roster::Member;
 
     fn group(net: Net, members: Vec<(u8, Beacon, Option<&str>, u64)>) -> Group {
         let mut roster = Roster::default();
         for (id, beacon, friend, age) in members {
             let since = Instant::now(); // in the order of the list
-            roster.members.insert([id; 32], Member { beacon, friend: friend.map(str::to_string), heard: since - Duration::from_secs(age), since, away: false, also: None });
+            roster.members.insert([id; 32], Member { beacon, friend: friend.map(str::to_string), heard: since - Duration::from_secs(age), since, away: false, also: None, gift: None });
         }
         Group { net, roster, me: None, server: "x:1".into(), connected: true, silent: 0, away: 0, session: None, lead: None }
     }
@@ -565,7 +586,7 @@ mod tests {
     fn no_two_contacts_have_the_same_name() {
         let board = Board::default();
         let named = |callsign: &str| beacon(callsign, None, None, None);
-        board.know(&[Friend { name: "Rook".into(), id: [1; 32] }, Friend { name: "Dee".into(), id: [2; 32] }]);
+        board.know(&[Friend { name: "Rook".into(), id: [1; 32], gives: None, lets: Default::default() }, Friend { name: "Dee".into(), id: [2; 32], gives: None, lets: Default::default() }]);
         let strangers = [(40, "Bob"), (12, "Bob"), (13, "Zed"), (14, ""), (15, "Rook"), (16, "Ada"), (17, "dee"), (18, "Castle")];
         let all = board.seat(group(Net::Stations, strangers.iter().map(|(id, name)| (*id, named(name), None, 1)).collect()));
         let names = |ids: &[u8]| {
@@ -617,7 +638,7 @@ mod tests {
     fn who_copies_a_callsign_gets_a_note() {
         let board = Board::default();
         let named = |callsign: &str| beacon(callsign, None, None, None);
-        board.know(&[Friend { name: "Rook".into(), id: [1; 32] }, Friend { name: "Dee".into(), id: [2; 32] }]);
+        board.know(&[Friend { name: "Rook".into(), id: [1; 32], gives: None, lets: Default::default() }, Friend { name: "Dee".into(), id: [2; 32], gives: None, lets: Default::default() }]);
         let tacnet = board.seat(group(Net::Tacnet, vec![(1, named("Castle"), Some("Rook"), 1), (2, named("Bob"), None, 1), (3, named("R00k"), None, 1)]));
         lock(&tacnet.group).me = Some(([9; 32], named("Ada")));
         let strangers = [(11, "castle"), (12, "B0b"), (13, "Dee"), (14, "Zed"), (15, "Zed"), (16, "Ada"), (17, "Yann"), (18, "Brook"), (19, "")];

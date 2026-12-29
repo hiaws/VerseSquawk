@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+- **Decide for each friend what they see** on IFF: 158 values, from your ship's hull to your money. *What friends may see* is on
+  the page of IFF. More needs your hold, less counts at once. Without a choice of your own, friends get what they got before. A
+  friend's values show next to yours when you point at one. **This needs the new server and the new version on both sides.**
+- **Control from other programs**, such as one for a Stream Deck: connect, transmit, cut and disconnect from a key. It is off by
+  default, has a passphrase of its own, and answers this computer only. After each start, you allow it in the window with one
+  hold, for each net or together with *Hold to restore*. See the manual.
+- **The Board has a new view, *Everything*:** each value that the API has of everybody, sorted into friends, squad and strangers,
+  with what has just changed. Point at a value to see where your own program finds it. If you turn on control from other
+  programs, the Board can have buttons for your nets as well.
+- **The monitor has a place of its own** beside the console. It repeats your ship's instruments as your squad, your friends or
+  strangers get them: hull, a ring for the shields, fuel, location. Green goes out now. It also says who gets it, what they do
+  not get, and when the next message goes out. *Advanced* is a wall with all instruments, each with who gets it. A dark one
+  stays on your computer, and money, CrimeStat and contract are covered. *All values* has the full list. *Hide* and *Monitor*
+  close and open it, also for the next start. The tab beside the terms is now *Log*.
+- **VerseSquawk runs once.** If you start it again, the window that is already open comes to the front.
+- **Fixed:** the first click on the pin, which keeps the window above the game, could do nothing.
+- **Fixed:** a telemetry passphrase that you typed counts for the mirror too, also if the game's settings have another one.
+- **Fixed:** who gave up a kept place in a squad could stay in it as "away" for some minutes.
+- **The window always shows what is on**, whoever switched it, and a cut always wins over a transmission that is on its way.
+
 ## 0.7.0
 
 **Everybody has to update together, the server too.** This version does not understand older ones, and says so.

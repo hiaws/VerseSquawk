@@ -11,6 +11,7 @@ use versesquawk::api::Board;
 use versesquawk::codes::{read_short, Code, Key, Name, Server};
 use versesquawk::comms::{self, Act, Controls, Den, Event};
 use versesquawk::crypto::{nothing_for_friends, Message, Session, State};
+use versesquawk::drawers::{self, Set, PLACE};
 use versesquawk::friends::{Friend, Identity};
 use versesquawk::knock::{Knocking, Place, Secret};
 use versesquawk::link::{Failure, Link};
@@ -94,12 +95,12 @@ fn part(n: u8, body: &[u8]) -> Vec<u8> {
     [&[n << 3 | 2, body.len() as u8], body].concat()
 }
 
-/// What the game says: health, and a shard if there is one.
+/// What the game says: health, the money, and a shard if there is one.
 fn frame(hp: f32, shard: &str) -> Vec<u8> {
     let float = |n: u8, value: f32| [&[n << 3 | 5], &value.to_le_bytes()[..]].concat();
     let vitals = part(1, &[float(1, hp), float(2, 100.0)].concat());
     let debug = if shard.is_empty() { vec![] } else { part(5, &part(10, shard.as_bytes())) };
-    [part(6, &part(1, &vitals)), part(9, &[vec![1 << 3, 3], debug].concat())].concat()
+    [part(6, &[part(1, &vitals), part(2, &[4 << 3, 99])].concat()), part(9, &[vec![1 << 3, 3], debug].concat())].concat()
 }
 
 /// One person with one program. Every net has its own module.
@@ -131,6 +132,8 @@ impl Player {
             tell.send_replace(if frame.is_empty() { Game::Ended(Ending::Closed) } else { Game::Playing(Sighting::from_frame(&frame).unwrap(), Instant::now()) });
             sleep(Duration::from_millis(50));
         });
+        // Without the game an order to transmit is refused, and on a busy computer it takes a moment to be there.
+        while !matches!(*game.borrow(), Game::Playing(..)) { sleep(Duration::from_millis(5)) }
         Player { name, board: Board::default(), profile: Profile::default(), says, game }
     }
 
@@ -143,6 +146,11 @@ impl Player {
     }
 
     fn start(&self, net: Net, server: &Server, entry: Entry, den: Option<Den>) -> Module {
+        self.start_with(net, server, entry, den, true)
+    }
+
+    /// `hands`: whether this program may have to do with presses at all.
+    fn start_with(&self, net: Net, server: &Server, entry: Entry, den: Option<Den>, hands: bool) -> Module {
         let choice = Choice { callsign: true, place: true, ..Choice::default() };
         let plan = Plan::new(net, server.clone(), entry, self.name.into(), choice, &self.profile).unwrap();
         let (orders, hear) = watch::channel(Orders::default());
@@ -151,7 +159,7 @@ impl Player {
         let (tell, events) = channel();
         let (profile, game, board, name) = (self.profile.clone(), self.game.clone(), self.board.clone(), self.name);
         let end = spawn(move || {
-            let done = comms::run(plan, &profile, game, &board, Controls { orders: hear, acts: inbox, friends: news, terms: 1, den }, Box::new(move |event| drop(tell.send(event))));
+            let done = comms::run(plan, &profile, game, &board, Controls { orders: hear, acts: inbox, friends: news, terms: 1, hands, den }, Box::new(move |event| drop(tell.send(event))));
             println!("{name} ends: {:?}", done.0);
             done
         });
@@ -315,6 +323,26 @@ fn another_choice_keeps_the_place_in_the_squad() {
     assert_ne!(a.door().0, code);
 }
 
+/// The server also hears it if we close the connection right after.
+#[test]
+fn a_place_is_given_up_every_time() {
+    std::thread::scope(|all| (0..6).for_each(|_| drop(all.spawn(|| {
+        let at = server();
+        let (ada, bob) = (Player::new("Ada"), Player::new("Bob"));
+        let mut a = ada.start(Net::Tacnet, &at.server, Entry::New, None);
+        let mut code = a.door().0;
+        for _ in 0..4 {
+            let mut b = bob.start(Net::Tacnet, &at.server, by_code(&code), None);
+            b.door();
+            b.orders.send_modify(|orders| orders.change(1));
+            comms::give_up(&at.server, b.end.join().unwrap().1.unwrap());
+            let new = a.door().0;
+            assert_ne!(new, code);
+            code = new;
+        }
+    }))));
+}
+
 #[test]
 fn a_lost_line_comes_back_and_nothing_is_missing() {
     let at = server();
@@ -436,9 +464,9 @@ fn friends_find_each_other_without_a_word_to_strangers() {
     let (mut ada, mut bob, mut eve) = (Player::new("Ada"), Player::new("Bob"), Player::new("Eve"));
     let id = |player: &Player| Identity::new(player.profile.secret.unwrap()).id();
     let (one, two) = (id(&ada), id(&bob));
-    ada.profile.friends.push(Friend { name: "Bobby".into(), id: two });
-    bob.profile.friends.push(Friend { name: "Adele".into(), id: one });
-    eve.profile.friends.push(Friend { name: "Adele".into(), id: one }); // but Ada has not added Eve
+    ada.profile.friends.push(Friend { name: "Bobby".into(), id: two, gives: None, lets: Default::default() });
+    bob.profile.friends.push(Friend { name: "Adele".into(), id: one, gives: None, lets: Default::default() });
+    eve.profile.friends.push(Friend { name: "Adele".into(), id: one, gives: None, lets: Default::default() }); // but Ada has not added Eve
     let a = ada.start(Net::Iff, &at.server, Entry::New, None);
     a.transmit();
     sleep(Duration::from_secs(4));
@@ -451,6 +479,100 @@ fn friends_find_each_other_without_a_word_to_strangers() {
     sleep(Duration::from_secs(1));
     assert_eq!((eve.names(), ada.names()), (String::new(), "Bob".into()));
     assert_eq!(bob.board.snapshot()["contacts"][0]["friend_name"], "Adele");
+}
+
+#[test]
+fn each_friend_gets_what_was_chosen_for_them_and_loses_it_at_once() {
+    let at = server();
+    let (mut ada, mut bob, mut eve) = (Player::new("Ada"), Player::new("Bob"), Player::new("Eve"));
+    let id = |player: &Player| Identity::new(player.profile.secret.unwrap()).id();
+    let friend = |name: &str, id: Key, gives| Friend { name: name.into(), id, gives, lets: Default::default() };
+    let place = |path: &str| drawers::item(path).unwrap();
+    let (health, money, fps) = (place("actor.vitals.health"), place("actor.state.uec_balance"), place("game.debug.fps"));
+    ada.profile.friends = vec![friend("Bobby", id(&bob), Some(Set::of([health, money]))), friend("Evie", id(&eve), None)];
+    for player in [&mut bob, &mut eve] { player.profile.friends.push(friend("Adele", id(&ada), None)) }
+    ada.game(80.0, "made_up_1");
+    let modules: Vec<Module> = [&ada, &bob, &eve].map(|player| player.start(Net::Iff, &at.server, Entry::New, None)).into();
+    modules.iter().for_each(Module::transmit);
+    let gift = |of: &Player| of.board.gifts().into_iter().find(|(name, _)| name == "Adele").map(|(_, gift)| gift);
+    until("Bob has his own", || gift(&bob).is_some_and(|gift| gift.own && gift.given.values[health].as_deref() == Some("80 / 100")));
+    let got = gift(&bob).unwrap().given;
+    assert_eq!((got.set, got.values[health].as_deref(), got.values[money].as_deref(), &got.values[fps]), (Set::of([health, money]), Some("80 / 100"), Some("99"), &None));
+    // Eve still has the standard, which is the place here, and nothing of what Bob got.
+    until("Eve has the standard", || gift(&eve).is_some());
+    let got = gift(&eve).unwrap();
+    assert_eq!((got.own, got.given.set), (false, Set::of([PLACE])));
+    ada.game(55.0, "made_up_1");
+    until("the new value", || gift(&bob).unwrap().given.values[health].as_deref() == Some("55 / 100"));
+    // Less for Bob, and something for Eve, while all of them are on air.
+    let less = vec![friend("Bobby", id(&bob), Some(Set::of([health]))), friend("Evie", id(&eve), Some(Set::of([fps])))];
+    modules[0].friends.send_replace(less);
+    until("less for Bob", || gift(&bob).is_some_and(|gift| gift.own && gift.given.set == Set::of([health]) && gift.given.values[money].is_none()));
+    until("another one for Eve", || gift(&eve).is_some_and(|gift| gift.own && gift.given.set == Set::of([fps])));
+    // And back to what all friends get.
+    modules[0].friends.send_replace(vec![friend("Bobby", id(&bob), None), friend("Evie", id(&eve), None)]);
+    until("the standard again", || [&bob, &eve].iter().all(|player| gift(player).is_some_and(|gift| !gift.own && gift.given.set == Set::of([PLACE]))));
+}
+
+#[test]
+fn a_friend_presses_only_what_they_may_and_only_with_who_allows_it() {
+    use versesquawk::hands::{Outcome, Press, Right, Rights};
+    let at = server();
+    let (mut ada, mut bob, mut eve) = (Player::new("Ada"), Player::new("Bob"), Player::new("Eve"));
+    let id = |player: &Player| Identity::new(player.profile.secret.unwrap()).id();
+    let mut some = Rights::default();
+    (some.0[Press::Gear.action()], some.0[Press::Lights.action()]) = (Right::Yes, Right::Ask);
+    let friend = |name: &str, id: Key, lets| Friend { name: name.into(), id, gives: None, lets };
+    ada.profile.friends = vec![friend("Bobby", id(&bob), some), friend("Evie", id(&eve), some)];
+    for player in [&mut bob, &mut eve] { player.profile.friends.push(friend("Adele", id(&ada), Rights::default())) }
+    // Eve's program has nothing to do with it.
+    let mut modules: Vec<Module> = [(&ada, true), (&bob, true), (&eve, false)].map(|(player, hands)| player.start_with(Net::Iff, &at.server, Entry::New, None, hands)).into();
+    modules.iter().for_each(Module::transmit);
+    let gift = |of: &Player| of.board.gifts().into_iter().find(|(name, _)| name == "Adele").map(|(_, gift)| gift);
+    let lets = |of: &Player| gift(of).map(|gift| gift.lets).unwrap_or_default();
+    until("Bob knows what he may", || lets(&bob).rights == some);
+    until("Eve hears Ada", || gift(&eve).is_some());
+    let press = |module: &mut Module, press: Press| {
+        let _ = module.acts.send(Act::Press { name: "Adele".into(), press, at: Instant::now() });
+        module.wait("word on the press", |event| if let Event::Pressed { press: of, number, .. } = event { (*of == press).then_some(*number) } else { None })
+    };
+    let hand = |module: &mut Module| module.wait("press", |event| if let Event::Hand { friend, press, number, .. } = event { Some((*friend, *press, *number)) } else { None });
+    // It arrives once, with who it was.
+    let number = press(&mut modules[1], Press::Gear).expect("it goes out");
+    assert_eq!(hand(&mut modules[0]), (id(&bob), Press::Gear, number));
+    let _ = modules[0].acts.send(Act::Handled { friend: id(&bob), number, outcome: Outcome::Done });
+    until("the answer", || lets(&bob).answer == Some((number, Outcome::Done)));
+    let next = press(&mut modules[1], Press::Lights).expect("asking goes out as well");
+    assert_eq!(hand(&mut modules[0]), (id(&bob), Press::Lights, next));
+    // The answer is for the transmission that has pressed. In the next one the numbers begin anew.
+    let _ = modules[0].acts.send(Act::Handled { friend: id(&bob), number: next, outcome: Outcome::No });
+    until("the other answer", || lets(&bob).answer == Some((next, Outcome::No)));
+    modules[1].orders.send_modify(|orders| orders.cut());
+    until("Bob is silent", || modules[1].count(|event| matches!(event, Event::Cut)) == 1);
+    until("Ada has noticed", || !ada.names().contains("Bob"));
+    modules[1].transmit();
+    until("no old answer", || lets(&bob) == versesquawk::hands::Lets { rights: some, answer: None });
+    // Not allowed, a click that has waited, and a program that has nothing to do with it: nothing is even sent.
+    assert_eq!(press(&mut modules[1], Press::Destruct), None);
+    let _ = modules[1].acts.send(Act::Press { name: "Adele".into(), press: Press::Gear, at: Instant::now() - Duration::from_secs(5) });
+    assert_eq!(modules[1].wait("word on the old click", |event| if let Event::Pressed { number, .. } = event { Some(*number) } else { None }), None);
+    assert_eq!(press(&mut modules[2], Press::Gear), None);
+    // Ada takes it back. Bob's program does not know that yet, and presses at once.
+    modules[0].friends.send_replace(vec![friend("Bobby", id(&bob), Rights::default()), friend("Evie", id(&eve), some)]);
+    if let Some(number) = press(&mut modules[1], Press::Gear) {
+        until("it is refused", || lets(&bob).answer == Some((number, Outcome::Refused)) || !lets(&bob).rights.any());
+    }
+    until("Bob knows that he may not", || !lets(&bob).rights.any());
+    assert_eq!(press(&mut modules[1], Press::Gear), None);
+    // Off the air nobody presses.
+    modules[0].friends.send_replace(vec![friend("Bobby", id(&bob), some), friend("Evie", id(&eve), some)]);
+    until("he may again", || lets(&bob).rights == some);
+    modules[0].orders.send_modify(|orders| orders.cut());
+    until("Ada is silent", || modules[0].count(|event| matches!(event, Event::Cut)) == 1);
+    let _ = press(&mut modules[1], Press::Gear);
+    sleep(Duration::from_millis(700));
+    assert_eq!(modules[0].count(|event| matches!(event, Event::Hand { .. })), 2, "the two at the start and no more");
+    for module in &mut modules[1..] { assert_eq!(module.count(|event| matches!(event, Event::Hand { .. })), 0) }
 }
 
 // ---- somebody with a program of their own
@@ -630,7 +752,7 @@ fn add_each_other(net: Net) -> (Duration, usize) {
     let at = server();
     let (mut ada, mut bob) = (Player::new("Ada"), Player::new("Bob"));
     let keys: [Key; 3] = [[1; 32], [2; 32], [3; 32]];
-    let friend = |name: &str, key: Key| Friend { name: name.into(), id: Identity::new(key).id() };
+    let friend = |name: &str, key: Key| Friend { name: name.into(), id: Identity::new(key).id(), gives: None, lets: Default::default() };
     for (player, key) in [(&mut ada, keys[0]), (&mut bob, keys[1])] {
         player.profile.secret = Some(key);
         player.profile.friends = vec![friend("Eve", keys[2])]; // without a friend there is no IFF
