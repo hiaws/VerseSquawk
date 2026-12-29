@@ -1,3 +1,5 @@
+# Tests and builds everything after a push to main. The parts run side by side, and the libraries are kept
+# from run to run. The Release workflow does neither: what gets signed is built from scratch.
 name: Build
 
 on:
@@ -8,34 +10,75 @@ on:
 permissions:
   contents: read
 
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only # enough for a failed test, and much smaller
+
 jobs:
   windows:
+    name: windows (${{ matrix.part }})
     runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: tests
+            run: |
+              cargo test --locked
+              # The programs with parts left out.
+              cargo check --locked --no-default-features
+              cargo check --locked --no-default-features --features friends
+              cargo check --locked --no-default-features --features remote-servers
+          - part: client
+            run: powershell -ExecutionPolicy Bypass -File build.ps1 -Quick -What Client
+          - part: board-and-server
+            run: |
+              cargo test --locked --manifest-path board/Cargo.toml
+              cargo test --locked --manifest-path server/Cargo.toml
+              cargo check --locked --no-default-features --manifest-path server/Cargo.toml
+              powershell -ExecutionPolicy Bypass -File build.ps1 -Quick -What Server
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: powershell -ExecutionPolicy Bypass -File build.ps1
-      - name: The programs with parts left out
-        run: |
-          cargo check --locked --no-default-features
-          if ($LASTEXITCODE) { exit 1 }
-          cargo check --locked --no-default-features --features friends
-          if ($LASTEXITCODE) { exit 1 }
-          cargo check --locked --no-default-features --features remote-servers
-          if ($LASTEXITCODE) { exit 1 }
-          cargo check --locked --no-default-features --manifest-path server/Cargo.toml
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          name: VerseSquawk
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+            board/target
+            server/target
+          key: windows-${{ matrix.part }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-${{ hashFiles('Cargo.lock', 'board/Cargo.lock', 'server/Cargo.lock') }}
+          restore-keys: windows-${{ matrix.part }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-
+      - name: Test and build
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true # stop at the first command that fails
+          ${{ matrix.run }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.part != 'tests'
+        with:
+          name: VerseSquawk-${{ matrix.part }}
           path: |
             dist/*.zip
             dist/*.exe
+          if-no-files-found: error
   linux:
     runs-on: ubuntu-22.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+            server/target
+          key: linux-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-${{ hashFiles('Cargo.lock', 'server/Cargo.lock') }}
+          restore-keys: linux-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-
       - run: cargo test --locked --no-default-features --features friends,remote-servers
       - run: cargo test --locked --manifest-path server/Cargo.toml
