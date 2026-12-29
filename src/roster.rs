@@ -13,15 +13,19 @@ pub const TTL: Duration = Duration::from_secs(35);
 pub const DROP: Duration = Duration::from_secs(300);
 /// How far apart the clocks of two computers may be.
 pub const CLOCKS_MS: u64 = 120_000;
-const MAX_KNOWN: usize = 256;
+const MAX_MARKED: usize = 256;
+/// Who comes and goes under new ids all the time must not keep others out.
+const MAX_KNOWN: usize = 8192;
 
 pub struct Member {
     pub beacon: Beacon,
     pub friend: Option<String>,
     pub heard: Instant,
+    /// When this visit began. If two have one name, the later one gets the number.
+    pub since: Instant,
     /// The server says that they have lost the connection.
     pub away: bool,
-    /// Their temporary id on All stations, if they told us.
+    /// Their temporary id on All stations, if they told us and it is really theirs.
     pub also: Option<Key>,
 }
 
@@ -68,26 +72,28 @@ impl Ear {
 }
 
 impl Roster {
-    /// Takes in a message that was opened, so it is really from this member.
-    pub fn receive(&mut self, message: Message, room: &Key, ear: &Ear, from: &Key, time_ms: u64, now: Instant) -> Result<(), Refused> {
+    /// Takes in a message that was opened, so it is really from this member. True if it shows that somebody
+    /// who was a stranger until now is a friend: they have just added us, and wait to hear from us.
+    pub fn receive(&mut self, message: Message, room: &Key, ear: &Ear, from: &Key, time_ms: u64, now: Instant) -> Result<bool, Refused> {
         match message {
             Message::Marks(marks) => self.mark(marks, room, ear, from),
-            Message::State(state) => self.state(state, ear, from, time_ms, now),
+            Message::State(state) => self.state(state, room, ear, from, time_ms, now).map(|()| false),
         }
     }
 
     /// The server keeps marks for who comes later, so they may be old. Played again, they are only
     /// good for the states that belong to them, and those are refused.
-    fn mark(&mut self, marks: Box<Marks>, room: &Key, ear: &Ear, from: &Key) -> Result<(), Refused> {
+    fn mark(&mut self, marks: Box<Marks>, room: &Key, ear: &Ear, from: &Key) -> Result<bool, Refused> {
         match self.marks.get(from) {
             _ if ear.net == Net::Stations => return Err(Refused::NotForUs),
             Some(known) if known.marks.number >= marks.number => return Err(Refused::Replayed),
-            None if self.marks.len() >= MAX_KNOWN => return Err(Refused::Crowded),
+            None if self.marks.len() >= MAX_MARKED => return Err(Refused::Crowded),
             _ => {}
         }
         let friend = ear.recognise(&marks, room, from);
-        self.marks.insert(*from, Marked { marks, friend });
-        Ok(())
+        let known = friend.is_some();
+        let before = self.marks.insert(*from, Marked { marks, friend });
+        Ok(known && before.is_some_and(|before| before.friend.is_none()))
     }
 
     /// The friends have changed.
@@ -97,7 +103,7 @@ impl Roster {
         }
     }
 
-    fn state(&mut self, state: State, ear: &Ear, from: &Key, time_ms: u64, now: Instant) -> Result<(), Refused> {
+    fn state(&mut self, state: State, room: &Key, ear: &Ear, from: &Key, time_ms: u64, now: Instant) -> Result<(), Refused> {
         let State { number, time_ms: sent, mark, for_friends, beacon, also } = state;
         if sent.abs_diff(time_ms) > CLOCKS_MS {
             return Err(Refused::Clock);
@@ -126,7 +132,10 @@ impl Roster {
             // Whatever else somebody puts in there does not belong on this net.
             Net::Stations => (Beacon { callsign: beacon.callsign, place: beacon.place, ..Beacon::default() }, None),
         };
-        self.members.insert(*from, Member { beacon, friend, heard: now, away: false, also });
+        // Anybody can name the id of a stranger there. Only the stranger can sign for it.
+        let also = also.filter(|also| also.is_true(room, from)).map(|also| also.id);
+        let since = self.members.get(from).map_or(now, |member| member.since);
+        self.members.insert(*from, Member { beacon, friend, heard: now, since, away: false, also });
         Ok(())
     }
 
@@ -156,7 +165,7 @@ mod tests {
     const EAR: Ear = Ear { net: Net::Tacnet, circle: None };
 
     fn hear(roster: &mut Roster, group: &Group, ear: &Ear, from: &Key, sealed: &[u8], time_ms: u64, now: Instant) -> Result<(), Refused> {
-        roster.receive(group.open(from, sealed).ok_or(Refused::NotForUs)?, group.room(), ear, from, time_ms, now)
+        roster.receive(group.open(from, sealed).ok_or(Refused::NotForUs)?, group.room(), ear, from, time_ms, now).map(drop)
     }
 
     fn sealed(group: &Group, from: &Session, number: u64, time_ms: u64) -> Vec<u8> {
@@ -245,10 +254,25 @@ mod tests {
     }
 
     #[test]
+    fn a_false_claim_to_the_id_of_a_stranger_is_left_out() {
+        let (group, ada, eve, stranger, now) = (Group::new(random()), Session::new(), Session::new(), Session::new(), Instant::now());
+        let also = |from: &Session, also| {
+            let mut roster = Roster::default();
+            let sealed = group.seal(from, &Message::State(State { number: 1, time_ms: 5, mark: random(), for_friends: nothing_for_friends(Net::Tacnet), beacon: Beacon::default(), also: Some(also) })).unwrap();
+            hear(&mut roster, &group, &EAR, &from.id(), &sealed, 5, now).unwrap();
+            roster.members[&from.id()].also
+        };
+        let real = stranger.vouch(group.room(), &ada.id());
+        assert_eq!(also(&ada, real.clone()), Some(stranger.id()));
+        assert_eq!(also(&eve, real), None, "copied from Ada");
+        assert_eq!(also(&eve, crate::wire::Also { id: stranger.id(), ..eve.vouch(group.room(), &eve.id()) }), None, "signed by the wrong one");
+    }
+
+    #[test]
     fn on_all_stations_there_is_nothing_but_callsign_and_place() {
         let (group, eve, mut roster, now) = (Group::new(random()), Session::new(), Roster::default(), Instant::now());
         let beacon = crate::wire::tests::longest();
-        let sealed = group.seal(&eve, &Message::State(State { number: 1, time_ms: 5, mark: random(), for_friends: vec![], beacon: beacon.clone(), also: Some(random()) })).unwrap();
+        let sealed = group.seal(&eve, &Message::State(State { number: 1, time_ms: 5, mark: random(), for_friends: vec![], beacon: beacon.clone(), also: Some(Session::new().vouch(group.room(), &eve.id())) })).unwrap();
         hear(&mut roster, &group, &Ear { net: Net::Stations, circle: None }, &eve.id(), &sealed, 5, now).unwrap();
         let member = &roster.members[&eve.id()];
         assert_eq!((&member.beacon, member.also), (&Beacon { callsign: beacon.callsign, place: beacon.place, ..Beacon::default() }, None));

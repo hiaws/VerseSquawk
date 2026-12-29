@@ -61,7 +61,7 @@ Each message is sealed in layers. Every stop on the way can open only the layer 
 | **HTTPS** | Others on your network. Used if the server's address starts with `https` | TLS |
 | **Server's own TLS** | A CDN or proxy in front, or anyone who poses as the server | TLS 1.3 with a pinned, self-signed certificate |
 | **Squad key** | The server, and people who are not in the squad | MLS (RFC 9420) through OpenMLS |
-| **Shard key** | The server, as long as it does not know the shard's ID. Not strangers: see below | A key worked out from the shard's ID (Argon2id) |
+| **Listeners' keys**, on All stations | Recordings, and everybody who is not tuned in. Not strangers on your shard: see below | A new key for each listener and transmission (X25519), in a room worked out from the shard's ID (Argon2id) |
 | **Friends' key** | Squad members who are not your friends | X25519 and XChaCha20-Poly1305 |
 | **Signature** | Squad members who pretend to be you | Ed25519, with a temporary key |
 
@@ -94,7 +94,7 @@ Everything between newcomer and member goes through the server.
 
 ### What the server still knows
 
-It sees internet addresses, times, temporary IDs, and who is in a squad together. Because messages go out when something changes, many in a short time look like a fight. It could also hold messages back. As built, it keeps squads in memory only and writes no log. Only its certificate, with the key to it, is on its disk. Whoever runs a changed server could record what it sees, but still not read your messages.
+It sees internet addresses, times, temporary IDs, and who is in a squad together. Because messages go out when something changes, many in a short time look like a fight. It could also hold messages back. As built, it keeps squads in memory only and writes no log. So that a squad outlives a restart, its members keep a note signed by the server that says who is in it, and show it afterwards. The note has no key in it. Only its certificate, with the key to it, is on its disk, and the secret of a private server. Whoever runs a changed server could record what it sees, but still not read your messages.
 
 A CDN or proxy sees internet addresses, times and amounts of data.
 
@@ -102,9 +102,12 @@ A CDN or proxy sees internet addresses, times and amounts of data.
 
 **Nobody outside the project has reviewed the encryption.** OpenMLS had an outside audit, the `spake2` library did not, and the combination is our own. Our own audit of version 0.4 found 17 weak points. Version 0.5 fixes most of them. What remains:
 
-- **All stations is public.** Whoever learns the ID of a shard can listen, without being on it. Everybody on a shard can find out its ID.
-- **Every member of a squad has the same rights.** Each can let others in and take others out.
-- A dishonest server can delay the moment when somebody who left stops reading along. The clients notice within minutes.
+- **All stations is public.** Whoever learns the ID of a shard can listen, without being on it. Everybody on a shard can find out its ID. You see how many listen, and nobody can open later what was said before they came.
+- A dishonest server that knows the shard's ID could put its own keys in the place of the listeners' on All stations, and read along unseen.
+- **Anybody can take any callsign.** VerseSquawk marks copies of your friends' and your squad's callsigns, but only friends are really recognised.
+- **Every member of a squad can let others in,** and pass the code on. Only who has been in it the longest can take others out. The server says who that is, so a dishonest one could name somebody else, or shut members out by itself. It still cannot read anything or let anybody in.
+- A dishonest server can hide that somebody has left, or not take them out. They can then go on reading. The clients notice after about 8 minutes and say so.
+- A member with a changed program can throw another one out of the squad by a broken key change. They can come back with the code.
 - A dishonest server together with members of the squad has better chances to guess the four secret characters: about 1 in 6,800, instead of 1 in 210,000.
 - Whoever steals your permanent ID can open recordings of what you sent to friends.
 
@@ -134,7 +137,7 @@ For a second test client on the same computer, give it a folder and a port of it
 dist\VerseSquawk\versesquawk.exe --home second-client --api-port 8481
 ```
 
-For a server that others can reach, the terminal client and the API, see the [manual](docs/MANUAL.md). A CDN or proxy in front of the server is optional and has to support WebSocket. The server can tell visitors apart behind Cloudflare only. Behind any other, they all count as one address and share its limit of 40 connections.
+For a server that others can reach, or only those whom you give its code (`--private`), and for the terminal client and the API, see the [manual](docs/MANUAL.md). A CDN or proxy in front of the server is optional and has to support WebSocket. The server can tell visitors apart behind Cloudflare only. Behind any other, they all count as one address and share its limit of 40 connections.
 
 ## Updates
 

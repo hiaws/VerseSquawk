@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.7.0
+
+**Everybody has to update together, the server too.** This version does not understand older ones, and says so.
+
+- **All stations has real keys.** Until now, one key made from the shard's ID opened everything that was said there, also in
+  old recordings. Now everybody who listens has a key of their own for each visit, and you seal your messages for those who
+  listen now. Who comes later can open only your last message and what follows. It is still a public call: any stranger on
+  your shard can listen.
+- **You see how many listen** on All stations, also those who say nothing.
+- **Copied callsigns are marked.** If somebody has the same callsign as your friend, your squad member or you, or one that
+  looks almost the same, a note at the contact says so. Nobody is blocked. The API has it as `note`.
+- **Nobody can pass for somebody else on another net.** That a contact on All stations is a member of your squad now needs a
+  proof from both.
+- **Private servers.** With `--private`, a server lets in only who has its code. `versesquawk-server new-code` makes the old
+  code worthless.
+- **Squads outlive a restart of the server.** They go on by themselves, with the same code and the same key. The server still
+  keeps nothing on its disk, and gets no key by it.
+- **Only one can take others out of the squad:** whoever has been in it the longest. When they leave, the role passes on. Until
+  now, every member could do it. Letting others in and making a new code is still open to all.
+- **Mute strangers** on All stations, or hide all their callsigns. Only you know about it. The API leaves them out as well.
+- **Cleaner callsigns.** Every script is welcome. Signs that nobody can see, letters under a heap of marks, and names like
+  *You* or *Server* are not. If two contacts have the same name, one shows as *Ada 2*.
+- **Friends see each other at once** after they have added each other. Until now it took up to 15 seconds.
+- **For developers:** contacts have `name`, a name to show that nobody else has, and `lead`. The nets have `muted` and `lead`.
+- **Harder to crowd out.** If the server is full, connections that do nothing make way, and squad members who have lost the
+  connection still get back in. Too many new connections from one address are slowed down.
+- **Fixed:** programs on the server's own computer are now recognised as such over IPv6 too.
+
 ## 0.6.0
 
 It works together with 0.5.0 and later.

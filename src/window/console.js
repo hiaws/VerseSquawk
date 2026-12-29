@@ -39,7 +39,7 @@ const modules = { stations: module({ callsign: false, handle: false, ship: false
 // `s` is what the window shows, with the module of the net that is in front.
 const s = {
   net: 'tacnet', away: false, screen: 'setup', tab: 'terms', size: 'console', hit: 0, wipe: 0, spin: 0, turn: 0, power: 0, gain: .82, surge: 0, lit: '', now: null, cls: undefined,
-  members: [], silent: 0, gone: 0, told: false, ally: null, servers: [], possible: false, friends: [], names: {}, newest: true, code: false, full: false, fold: false, peek: false, only: false, rows: [], watching: false, variety: 'mixed', mirror: false, actions: false, watch: true, from: 'setup',
+  members: [], silent: 0, gone: 0, tuned: 0, muted: 0, lead: false, nocallsigns: false, told: false, ally: null, servers: [], possible: false, friends: [], names: {}, newest: true, code: false, full: false, fold: false, peek: false, only: false, rows: [], watching: false, variety: 'mixed', mirror: false, actions: false, watch: true, from: 'setup',
   applied: '', refused: '', parting: false, off: 0 // the squad code that the program has, why it did not take it, and how far the switch is held to end it
 };
 for (const key of Object.keys(modules.tacnet)) Object.defineProperty(s, key, { get: () => modules[s.net][key], set: (v) => { modules[s.net][key] = v; } });
@@ -333,8 +333,8 @@ function air() {
   $('to').replaceChildren(...ids.map((id) => { s.net = id; try { return outgoing(); } finally { s.net = front; } }));
 }
 function receivers(on) {
-  const here = s.members.filter((m) => m.nets.includes(s.net) && !m.lost).map((m) => m.callsign || m.friend_name || 'no name'), some = here.length > 6 ? [...here.slice(0, 6), `${here.length - 6} more`] : here, silent = s.net === 'tacnet' ? s.silent : 0;
-  const names = [...some, ...(silent ? [`${silent} silent`] : [])].join(', '), who = { tacnet: 'your squad', iff: 'your friends', stations: 'everybody on your shard who listens' }[s.net];
+  const here = s.members.filter((m) => m.nets.includes(s.net) && !m.lost).map((m) => m.name), some = here.length > 6 ? [...here.slice(0, 6), `${here.length - 6} more`] : here, silent = { tacnet: s.silent, stations: s.tuned }[s.net] ?? 0;
+  const names = [...some, ...(silent ? [`${silent} silent`] : []), ...(s.net === 'stations' && s.muted ? [`${s.muted} muted`] : [])].join(', '), who = { tacnet: 'your squad', iff: 'your friends', stations: 'everybody on your shard who listens' }[s.net];
   if (!on) return s.pause ? 'The game is gone, nobody gets anything.' : s.phase === 'lost' ? 'The link is lost, nobody gets anything.' : `Nobody gets anything. On air, ${who} would get:`;
   return `To ${who}: ${names || (s.net === 'tacnet' ? 'nobody else is in it yet' : 'nobody heard yet')}`;
 }
@@ -409,6 +409,7 @@ function sift() {
   if (head) head.hidden = !any;
 }
 $('find').oninput = sift;
+$('callsigns').onclick = () => { s.nocallsigns = !s.nocallsigns; tell('callsigns', { on: !s.nocallsigns }); Sound.play('relay', .4); show(); };
 $('only').onclick = () => { s.only = !s.only; $('only').ariaPressed = s.only; Sound.play('relay', .4); sift(); };
 // The program reads the whole telemetry only while somebody looks at it.
 function watching() { const on = s.full && s.size !== 'dock' && s.screen === 'console' && s.tab === 'log'; if (on !== s.watching) { s.watching = on; tell('data', { on }); } }
@@ -447,7 +448,7 @@ function terms() {
   $('text').replaceChildren(...(s.text.length ? s.text : [make('p', { textContent: lonely() ? 'IFF reaches only your friends. Add one first, then the terms are here.' : 'One moment' })])); $('text').scrollTop = 0;
 }
 const heard = {
-  start(m) { for (const n of m.nets) s.names[n.id] = n; if (m.problem) $('problem').textContent = m.problem; s.servers = m.servers ?? []; for (const one of all) one.server ||= m.last ?? ''; s.fold = !!m.folded; fit(); servers(); choices(); if (m.recall?.length) recall(m.recall); show(); },
+  start(m) { for (const n of m.nets) s.names[n.id] = n; if (m.problem) $('problem').textContent = m.problem; s.servers = m.servers ?? []; for (const one of all) one.server ||= m.last ?? ''; s.fold = !!m.folded; s.nocallsigns = !!m.nocallsigns; fit(); servers(); choices(); if (m.recall?.length) recall(m.recall); show(); },
   friends(m) {
     s.friends = m.names; s.possible = m.possible; $('mine').value = m.code ?? ''; $('friend-problem').textContent = m.problem ?? '';
     if (s.befriending && !m.problem) { $('friend-name').value = $('friend-code').value = ''; s.adding = false; } s.befriending = false;
@@ -546,7 +547,7 @@ const heard = {
   gone(m) { s.faded.delete(m.name); event(m.dropped ? `${m.name}: no signal for 5 minutes, dropped.` : `${m.name} is gone.`); },
   crew(m) { s.others = m.others; show(); },
   // Everybody on all nets. Who is heard on two of them is one contact.
-  contacts(m) { const squad = m.nets.tacnet; s.members = m.contacts; s.silent = squad?.silent ?? 0; s.gone = squad?.away ?? 0; s.told = Object.values(m.nets).some((n) => n?.on_air); s.toldAt = performance.now(); show(); },
+  contacts(m) { const squad = m.nets.tacnet; s.members = m.contacts; s.silent = squad?.silent ?? 0; s.gone = squad?.away ?? 0; s.tuned = m.nets.stations?.silent ?? 0; s.muted = m.nets.stations?.muted ?? 0; s.lead = squad?.lead ?? false; s.told = Object.values(m.nets).some((n) => n?.on_air); s.toldAt = performance.now(); show(); },
   ended(m) {
     const was = s.phase, up = s.up; off();
     if (was === 'live' || was === 'lost') Sound.play('cut'); else { Sound.hush(); Sound.play('release', .8); }
@@ -610,10 +611,10 @@ function show() {
   $('breaker-note').textContent = up ? s.parting ? 'Keep holding to disconnect' : s.down ? 'Link lost, trying again. Hold 1 s to end' : 'Connected. Hold 1 s to disconnect' : linking ? 'Press to call off' : arming ? checks[step].name : s.note || (empty ? 'Add a friend first' : s.terms === null ? 'One moment' : squad ? s.back ? `Back to your squad ${s.group.slice(0, 5)}` : s.starts ? 'Starts a new squad' : `Joins the squad ${s.group.slice(0, 5)}` : 'Nothing is sent by that');
   $('breaker-state').textContent = up ? 'On' : linking ? 'Wait' : arming ? percent : 'Off';
   $('fire-small').textContent = on || linking ? 'Cut' : arming ? percent : up ? !game ? 'No game' : alone ? 'No shard' : 'Hold to send' : 'Switch on';
-  const seen = s.members.filter((m) => !m.lost).length, lostOnes = s.members.length - seen, here = s.members.filter((m) => !m.lost && m.nets.includes(s.net)).length, readers = here + (squad ? s.silent : 0);
-  const extra = [...(s.silent ? [`${s.silent} silent`] : []), ...(lostOnes ? [`${lostOnes} lost`] : []), ...(s.gone ? [`${s.gone} away`] : [])];
+  const seen = s.members.filter((m) => !m.lost).length, lostOnes = s.members.length - seen, here = s.members.filter((m) => !m.lost && m.nets.includes(s.net)).length, readers = here + (squad ? s.silent : open ? s.tuned + s.muted : 0);
+  const extra = [...(s.silent ? [`${s.silent} silent`] : []), ...(lostOnes ? [`${lostOnes} lost`] : []), ...(s.gone ? [`${s.gone} away`] : []), ...(s.muted ? [`${s.muted} muted`] : [])];
   // Who says nothing can read along on the Tacnet, so they count as well. Who lost the signal does not.
-  $('strip-note').textContent = live ? readers ? squad ? `${readers} can see you` : open ? `${here} on your shard` : `${here} ${here === 1 ? 'friend' : 'friends'} here` : 'On air' : s.pause ? waitNote() : lost || s.down ? 'Link lost' : !up ? arming ? checks[step].name : 'Module off' : !game ? 'Waiting for the game' : alone ? 'Comm array disconnected' : phase === 'safe' ? 'Standby' : checks[step].name;
+  $('strip-note').textContent = live ? readers ? squad ? `${readers} can see you` : open ? `${readers} on your shard` : `${here} ${here === 1 ? 'friend' : 'friends'} here` : 'On air' : s.pause ? waitNote() : lost || s.down ? 'Link lost' : !up ? arming ? checks[step].name : 'Module off' : !game ? 'Waiting for the game' : alone ? 'Comm array disconnected' : phase === 'safe' ? 'Standby' : checks[step].name;
   const besides = Object.keys(modules).filter((id) => id !== s.net && ['live', 'lost'].includes(modules[id].phase)).map((id) => `${NETS[id].short} on air`);
   $('strip-more').textContent = [...besides, s.told && (s.members.length || extra.length) ? [`${seen} here`, ...extra].join(', ') : tac.up && tac.door?.code ? 'Squad ' + tac.door.code.slice(0, 5) : ''].filter(Boolean).join('. ');
   $('scope').setAttribute('aria-label', live ? `Signal is on, ${here} on the net. Shows who is there, not where` : up ? alone ? 'Comm array disconnected' : 'The module runs, signal is off' : 'The module is off');
@@ -623,7 +624,8 @@ function show() {
   const typed = $('group').value, wrong = s.refused; $('entry').hidden = !squad || up || linking || s.back; $('group').disabled = arming; $('fresh').hidden = !typed; $('fresh').disabled = arming;
   $('entry-note').textContent = wrong || (!typed ? 'Type the code of a squad to join it. Leave it empty to start a new one.' : unfinished() ? 'A code has nine characters, like K7M2Q-83TF.' : s.terms === null ? 'One moment' : `Hold the switch to join ${s.group.slice(0, 5)}.`); $('entry-note').className = wrong ? 'bad' : '';
   $('quit').hidden = !squad || !(up || s.back && !linking); $('quit').disabled = arming || linking;
-  say($('count'), s.net === 'iff' ? `Friends: ${s.friends.length || 'none yet'}${s.friends.length && s.told ? `, ${s.members.filter((m) => m.friend && !m.lost).length} here` : ''}` : s.told ? `Contacts: ${[seen || 'nobody else yet', ...extra].join(', ')}` : squad && up ? `Squad: ${s.others ? `${s.others} ${s.others === 1 ? 'other is' : 'others are'} in it` : 'only you so far'}` : open ? 'Shard: unknown until you transmit' : s.back ? 'Squad: your place in it is kept' : s.starts ? 'Squad: starts a new one' : `Squad: joins ${s.group.slice(0, 5)}`);
+  $('callsigns').hidden = !open; $('callsigns').textContent = s.nocallsigns ? 'Show callsigns' : 'Hide callsigns';
+  say($('count'), s.net === 'iff' ? `Friends: ${s.friends.length || 'none yet'}${s.friends.length && s.told ? `, ${s.members.filter((m) => m.friend && !m.lost).length} here` : ''}` : s.told ? `Contacts: ${[seen || (s.muted ? 0 : 'nobody else yet'), ...extra].join(', ')}` : squad && up ? `Squad: ${s.others ? `${s.others} ${s.others === 1 ? 'other is' : 'others are'} in it` : 'only you so far'}` : open ? 'Shard: unknown until you transmit' : s.back ? 'Squad: your place in it is kept' : s.starts ? 'Squad: starts a new one' : `Squad: joins ${s.group.slice(0, 5)}`);
   const code = squad && tac.up && tac.door;
   $('door').hidden = !code || !(code.code || code.invite || code.closed); if (code) { $('group-code').hidden = code.closed || !code.code; $('shut').hidden = !code.closed; $('invite').hidden = code.closed || !code.invite; $('copy-code').hidden = $('group-code').hidden; $('group-code').textContent = covered(code.code ?? ''); $('group-code').ariaLabel = s.code ? `Squad code ${code.code}. Hide it` : 'Show the squad code'; }
   const states = s.net + Object.values(modules).map((m) => m.phase + m.up + m.down).join(); if (s.states !== states) { s.states = states; choices(); }
@@ -639,14 +641,15 @@ function members() {
   all.forEach((m, i) => {
     let r = crew.get(m.id);
     if (!r) {
-      r = { row: make('div'), name: make('span'), lines: make('div'), tags: make('div', { className: 'tags' }), seen: make('span', { className: 'seen' }), add: make('button', { type: 'button', className: 'small add', textContent: 'Add friend' }), out: make('button', { type: 'button', className: 'small out', textContent: '×', title: 'Take out of the squad', ariaLabel: 'Take out of the squad' }) };
-      r.acts = make('div', { className: 'acts' }, r.add, r.out);
+      r = { row: make('div'), name: make('span'), lines: make('div'), tags: make('div', { className: 'tags' }), seen: make('span', { className: 'seen' }), add: make('button', { type: 'button', className: 'small add', textContent: 'Add friend' }), out: make('button', { type: 'button', className: 'small out', textContent: '×', title: 'You lead the squad, so you can take them out', ariaLabel: 'Take out of the squad' }), mute: make('button', { type: 'button', className: 'small mute', textContent: 'Mute', title: 'Do not show them any more. Nobody is told' }) };
+      r.acts = make('div', { className: 'acts' }, r.add, r.out, r.mute);
       r.title = make('b', {}, r.name); r.row.append(r.title, r.lines, make('div', { className: 'marks' }, r.tags, r.seen, r.acts)); crew.set(m.id, r);
       r.add.onclick = () => tell('ally', { id: m.id });
+      r.mute.onclick = () => { tell('mute', { id: m.id }); s.members = s.members.filter((one) => one.id !== m.id); s.muted += 1; Sound.play('relay', .4); show(); };
       let asked = 0; r.out.onclick = () => { clearTimeout(asked); const calm = () => { asked = 0; r.out.textContent = '×'; r.acts.classList.remove('sure'); }; if (asked) { calm(); return tell('remove', { id: m.id }); } r.out.textContent = 'Really take out'; r.acts.classList.add('sure'); asked = setTimeout(calm, 3000); };
     }
     if ($('members').children[i] !== r.row) $('members').insertBefore(r.row, $('members').children[i] ?? null);
-    r.m = m; r.add.hidden = !(modules.tacnet.phase === 'live' && s.possible && m.group && !m.friend && !m.lost); r.add.disabled = !!asking; r.out.hidden = !(modules.tacnet.up && m.group);
+    r.m = m; r.add.hidden = !(modules.tacnet.phase === 'live' && s.possible && m.group && !m.friend && !m.lost); r.add.disabled = !!asking; r.out.hidden = !(modules.tacnet.up && m.group && s.lead); r.mute.hidden = m.friend || m.nets.join() !== 'stations';
     const key = JSON.stringify({ ...m, age_s: 0 }); if (key === r.key) return; r.key = key;
     const c = m.condition, role = c?.role && c.role !== 'unknown' ? c.role : '', alert = !m.lost && c?.alert;
     const lines = [[m.ship, m.status, role].filter(Boolean).join(', ') || (m.group ? 'Nothing right now' : 'Shares no ship'), condition(c), [m.place || 'Location not shared', c?.craft?.destination && 'to ' + c.craft.destination].filter(Boolean).join(', ')];
@@ -654,20 +657,22 @@ function members() {
     // The handle is what their program says. A friend is one because of the code, not because of the name.
     if (m.handle) lines.push(`Says they are ${m.handle}`);
     r.row.className = 'member' + (m.lost ? ' lost' : '') + (alert ? ' hit' : '');
-    r.name.textContent = r.title.title = m.callsign || m.friend_name || 'No name';
-    r.lines.replaceChildren(...lines.filter(Boolean).map((textContent) => make('p', { textContent, title: textContent })));
-    r.tags.replaceChildren(make('span', { textContent: m.nets.map((id) => NETS[id]?.short ?? id).join(' + '), className: 'on' }), ...(m.friend ? [make('span', { textContent: 'Friend: ' + m.friend_name, className: 'friend' })] : []), ...(alert ? [make('span', { textContent: alert, className: 'alert' })] : []));
+    r.name.textContent = r.title.title = m.name;
+    // Anybody can take any callsign. This is what the program itself has noticed.
+    r.lines.replaceChildren(...(m.note ? [make('p', { textContent: m.note, className: 'copy' })] : []), ...lines.filter(Boolean).map((textContent) => make('p', { textContent, title: textContent })));
+    r.tags.replaceChildren(make('span', { textContent: m.nets.map((id) => NETS[id]?.short ?? id).join(' + '), className: 'on' }), ...(m.friend ? [make('span', { textContent: 'Friend: ' + m.friend_name, className: 'friend' })] : []), ...(m.lead ? [make('span', { textContent: 'Lead', title: 'In the squad the longest. Only they can take others out' })] : []), ...(alert ? [make('span', { textContent: alert, className: 'alert' })] : []));
   });
-  for (const [id, text] of [['silent', s.silent && `${s.silent} silent: in the squad and can read you, but ${s.silent === 1 ? 'sends' : 'send'} nothing.`], ['away', s.gone && `${s.gone} away: lost the connection. The place is kept for 5 minutes.`]]) {
+  for (const [id, text] of [['silent', s.silent && `${s.silent} silent: in the squad and can read you, but ${s.silent === 1 ? 'sends' : 'send'} nothing.`], ['away', s.gone && `${s.gone} away: lost the connection. The place is kept for 5 minutes.`], ['tuned', s.tuned && `${s.tuned} silent: on your shard and can read you, but ${s.tuned === 1 ? 'says' : 'say'} nothing.`], ['muted', s.muted && `${s.muted} muted: you do not see them, but they can still read you.`]]) {
     let p = $('members').querySelector('.' + id); if (!text) { p?.remove(); continue; }
     if (!p) {
       p = make('div', { className: 'none ' + id }, make('span'));
       if (id === 'silent') { const b = make('button', { type: 'button', className: 'small', textContent: 'Take out' }); twice(b, 'Really?', () => tell('silent')); p.append(b); }
+      if (id === 'muted') p.append(make('button', { type: 'button', className: 'small', textContent: 'Show again', onclick: () => { tell('unmute'); s.muted = 0; Sound.play('relay', .4); show(); } }));
     }
-    if (p.firstChild.textContent !== text) p.firstChild.textContent = text; if (id === 'silent') p.lastChild.hidden = modules.tacnet.phase !== 'live'; if ($('members').lastChild !== p) $('members').append(p);
+    if (p.firstChild.textContent !== text) p.firstChild.textContent = text; if (id === 'silent') p.lastChild.hidden = modules.tacnet.phase !== 'live' || !s.lead; if ($('members').lastChild !== p) $('members').append(p);
   }
   ages();
-  const key = JSON.stringify(all.map((m) => [m.id, m.callsign, m.friend_name, m.lost, m.condition?.alert, Math.min(QUIET, m.age_s)]));
+  const key = JSON.stringify(all.map((m) => [m.id, m.name, m.lost, m.condition?.alert, Math.min(QUIET, m.age_s)]));
   if (key !== s.membersShown) { s.membersShown = key; contacts(); }
 }
 // The page of the IFF: all friends, and what those say who are heard on any net.
@@ -699,7 +704,7 @@ setInterval(() => { if (crew.size) ages(); }, 1000);
 // No directions are sent, so contacts stand evenly around. Nearer means heard more recently.
 function contacts() {
   dots.replaceChildren(...s.members.slice(0, 8).flatMap((m, i, all) => {
-    const a = -Math.PI / 4 + i / all.length * Math.PI * 2, r = 46 + (m.lost ? 20 : Math.min(20, m.age_s)), x = C + Math.cos(a) * r, y = C + Math.sin(a) * r, label = m.callsign || m.friend_name || '?';
+    const a = -Math.PI / 4 + i / all.length * Math.PI * 2, r = 46 + (m.lost ? 20 : Math.min(20, m.age_s)), x = C + Math.cos(a) * r, y = C + Math.sin(a) * r, label = m.name;
     const name = drawn('text', { x: Math.max(34, Math.min(150, x)), y: y + (y < C ? -9 : 19), 'text-anchor': 'middle', class: 'name' }, label.length > 9 ? label.slice(0, 8) + '…' : label);
     return [drawn('rect', { x: x - 4, y: y - 4, width: 8, height: 8, class: m.lost ? 'dot faded' : m.condition?.alert ? 'dot hit' : 'dot' }), name];
   }));

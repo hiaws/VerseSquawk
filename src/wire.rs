@@ -12,9 +12,19 @@ const MODES: [Mode; 3] = [Mode::Nav, Mode::Scm, Mode::Stealth];
 const SYSTEMS: [System; 7] = [System::Power, System::Weapons, System::Thrusters, System::Shields, System::Cooling, System::Quantum, System::Radar];
 const FACES: usize = 6;
 
-/// The most that `write` makes of a beacon with everything in it, and of one without a condition.
-pub const FULL: usize = 33 + 49 + 33 + 65 + 129 + 1 + 1 + 3 + 1 + 1 + 1 + FACES + 2 + 1 + 2 + 2 + 1 + 65 + 4;
-pub const PLAIN: usize = 33 + 49 + 33 + 65 + 129 + 1 + 1;
+/// The sender on All stations: their temporary id there, and its signature under who they are here. See
+/// `Session::vouch`. Without the signature it would only be a claim.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Also {
+    pub id: Key,
+    pub proof: [u8; 64],
+}
+
+pub const ALSO: usize = 32 + 64;
+/// The most that `write` makes of a beacon with everything in it, and of one without a condition. Both
+/// without an `Also`.
+pub const FULL: usize = 1 + 49 + 33 + 65 + 129 + 1 + 1 + 3 + 1 + 1 + 1 + FACES + 2 + 1 + 2 + 2 + 1 + 65 + 4;
+pub const PLAIN: usize = 1 + 49 + 33 + 65 + 129 + 1 + 1;
 /// The same with nothing but the handle.
 pub const HANDLE: usize = 1 + 1 + 33 + 1 + 1 + 1 + 1;
 
@@ -39,12 +49,11 @@ impl Writer {
     }
 }
 
-/// `also` is the sender's temporary id on another net, for those who may know that it is them.
-/// The beacon has to be tidied, else a text can be cut in the middle of a letter.
-pub fn write(beacon: &Beacon, also: Option<&Key>) -> Vec<u8> {
+/// `also` is for those who may know that it is them. The beacon has to be tidied, else a text can be cut in the middle of a letter.
+pub fn write(beacon: &Beacon, also: Option<&Also>) -> Vec<u8> {
     let mut to = Writer(Vec::with_capacity(FULL));
     to.0.push(also.is_some().into());
-    to.0.extend(also.into_iter().flatten());
+    if let Some(Also { id, proof }) = also { to.0.extend(id.iter().chain(proof)) }
     to.text(&beacon.callsign);
     for text in [&beacon.handle, &beacon.ship, &beacon.place] {
         to.text(text.as_deref().unwrap_or_default());
@@ -109,9 +118,9 @@ impl Reader<'_> {
 }
 
 /// None if it cannot be read. What follows is only there to fill up, and is not looked at.
-pub fn read(bytes: &[u8]) -> Option<(Beacon, Option<Key>)> {
+pub fn read(bytes: &[u8]) -> Option<(Beacon, Option<Also>)> {
     let mut from = Reader(bytes);
-    let also = if from.byte()? != 0 { Some(from.part()?) } else { None };
+    let also = if from.byte()? != 0 { Some(Also { id: from.part()?, proof: from.part()? }) } else { None };
     let mut beacon = Beacon { callsign: from.text()?.unwrap_or_default(), handle: from.text()?, ship: from.text()?, place: from.text()?, status: from.one(&STATUS, Status::Unknown)?, condition: None };
     if from.byte()? != 0 {
         let mut condition = Condition { hp: from.percent()?, role: from.one(&ROLES, Role::Unknown)?, alert: from.one(&ALERTS, Alert::Unknown)?, craft: None };
@@ -138,7 +147,7 @@ pub(crate) mod tests {
 
     /// As much as fits into a beacon.
     pub fn longest() -> Beacon {
-        let wide = |bytes: usize| "\u{10ffff}".repeat(bytes / 4);
+        let wide = |bytes: usize| "\u{10480}".repeat(bytes / 4);
         let craft = Craft {
             hull: Some(100), shields: vec![100; 6], hydrogen: Some(1), quantum: Some(0), mode: Some(Mode::Stealth), decoys: Some(65_534), noise: Some(0),
             warnings: SYSTEMS.to_vec(), destination: Some(wide(MAX_SHIP)), eta_s: Some(86_400),
@@ -151,12 +160,12 @@ pub(crate) mod tests {
 
     #[test]
     fn everything_comes_back_as_it_was() {
-        let (long, also) = (longest(), [7; 32]);
+        let (long, also) = (longest(), Also { id: [7; 32], proof: [8; 64] });
         assert_eq!(long.clone().tidied(), long);
         let bytes = write(&long, Some(&also));
-        assert_eq!((bytes.len(), read(&bytes)), (FULL, Some((long.clone(), Some(also)))));
+        assert_eq!((bytes.len(), read(&bytes)), (FULL + ALSO, Some((long.clone(), Some(also.clone())))));
         let plain = Beacon { condition: None, ..long.clone() };
-        assert_eq!(write(&plain, Some(&also)).len(), PLAIN);
+        assert_eq!(write(&plain, Some(&also)).len(), PLAIN + ALSO);
         let handle = Beacon { handle: long.handle.clone(), ..Beacon::default() };
         assert_eq!(write(&handle, None).len(), HANDLE);
         for beacon in [plain, handle, Beacon::default(), Beacon { condition: Some(Condition::default()), ..Beacon::default() }, Beacon { condition: Some(Condition { craft: Some(Craft::default()), ..Condition::default() }), ..Beacon::default() }] {

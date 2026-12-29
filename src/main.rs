@@ -7,7 +7,7 @@ use versesquawk::codes::{fingerprint_text, read_short, Code, Server};
 use versesquawk::api::{self, Board};
 use versesquawk::comms::{self, Controls, Event};
 use versesquawk::friends::{befriend, Identity};
-use versesquawk::model::{tidy, Choice, Net, MAX_CALLSIGN};
+use versesquawk::model::{Choice, Net};
 use versesquawk::knock::Secret;
 use versesquawk::mirror::Mirror;
 use versesquawk::share::{self, Entry, Orders, Plan, Trust};
@@ -38,6 +38,7 @@ options:
   --game-port 2942   the port of the game's telemetry
   --api-port 8480    the port of the group's page and API on this computer
   --no-api           without them
+  --hide-callsigns   do not show what strangers on All stations call themselves
   --mirror-port 2943 the port of the mirror
   --home FOLDER      where to keep your id, friends and trusted servers";
 
@@ -57,6 +58,7 @@ struct Options {
     game_port: Option<u16>,
     api_port: Option<u16>,
     no_api: bool,
+    hide_callsigns: bool,
     mirror_port: Option<u16>,
     home: Option<PathBuf>,
     words: Vec<String>,
@@ -73,6 +75,7 @@ impl Options {
                 "--game-port" => o.game_port = Some(value()?.parse().map_err(|_| USAGE)?),
                 "--api-port" => o.api_port = Some(value()?.parse().map_err(|_| USAGE)?),
                 "--no-api" => o.no_api = true,
+                "--hide-callsigns" => o.hide_callsigns = true,
                 "--mirror-port" => o.mirror_port = Some(value()?.parse().map_err(|_| USAGE)?),
                 "--home" => o.home = Some(value()?.into()),
                 "--version" if o.words.is_empty() => o.words.push(arg),
@@ -265,7 +268,7 @@ fn list_servers(file: &Path) -> Result<(), String> {
 
 fn forget_server(file: &Path, address: &str) -> Result<(), String> {
     let mut profile = profile(file)?;
-    profile.servers.remove(address).ok_or("You have not trusted a server with this address.")?;
+    if !profile.forget(address) { return Err("You have not trusted a server with this address.".into()) }
     vault::save(file, &profile)?;
     println!("{address} is forgotten. You are asked again before it is used.");
     Ok(())
@@ -308,7 +311,10 @@ fn ask_passphrase() -> Result<Zeroizing<String>, String> {
 /// Whether the player trusts this server. Every server is asked about once.
 fn trust(file: &Path, profile: &mut Profile, server: &Server) -> Result<(), String> {
     if let Trust::Known = share::trust(profile, server)? {
-        return Ok(());
+        // A private server can have a new pass.
+        if server.pass.is_none() || profile.server(&server.address).as_ref() == Some(server) { return Ok(()) }
+        profile.trust(server);
+        return vault::save(file, profile);
     }
     println!("\nYou have not used this server before.\n  address      {}\n  certificate  {}", server.address, fingerprint_text(&server.fingerprint));
     println!("Its owner sees the same certificate in the server's window. The server cannot read what you share,");
@@ -415,7 +421,7 @@ fn share_with_group(o: &Options, home: &Path, file: &Path) -> Result<(), String>
     };
     trust(file, &mut profile, &server)?;
     let optional = if net != Net::Tacnet { " Leave it empty for none" } else { "" };
-    let callsign = tidy(&ask(&format!("\nCallsign, the name to show. It does not have to be your account name.{optional}: "))?, MAX_CALLSIGN);
+    let callsign = ask(&format!("\nCallsign, the name to show. It does not have to be your account name.{optional}: "))?.trim().to_string();
     let choice = ask_choice(net, &callsign)?;
     let plan = Plan::new(net, server, entry, callsign, choice, &profile)?;
     let door = (!o.no_api).then(|| api::open_door(o.api_port)).transpose()?;
@@ -446,6 +452,7 @@ fn share_with_group(o: &Options, home: &Path, file: &Path) -> Result<(), String>
     });
     let (_acts, none) = mpsc::unbounded_channel();
     let board = Board::default();
+    board.hide_callsigns(o.hide_callsigns);
     let local = door.map(|door| api::open(&home.join("api.json"), door, board.clone())).transpose()?;
     if let Some(local) = &local {
         println!("\nWho is there, on this computer only:\n\n{}\n", local.url);

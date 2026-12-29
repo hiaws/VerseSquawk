@@ -1,7 +1,9 @@
 //! The codes that people copy to each other. Each has a checksum, so that a cut or mistyped one is noticed.
 //!
 //!   tps2.…  a server: its address and the fingerprint of its certificate
+//!   tps3.…  a private server: the same, and the pass that lets a player in
 //!   tpi3.…  an invite: a server, the name of a squad there, and a secret that opens the door
+//!   tpi4.…  the same for a private server, with its pass
 //!   tpf1.…  a friend code: a player's permanent id
 //!
 //! A squad also has a short code to read out, such as K7M2Q-83TF. The first part is from the server
@@ -16,7 +18,11 @@ pub struct Server {
     /// Such as https://example.org, see `Address`.
     pub address: String,
     pub fingerprint: Key,
+    /// What a private server lets nobody in without.
+    pub pass: Option<Pass>,
 }
+
+pub type Pass = [u8; 16];
 
 /// What the server calls a squad.
 pub type Name = [u8; 5];
@@ -74,8 +80,8 @@ fn write(kind: &str, parts: &[&[u8]]) -> String {
 impl Code {
     pub fn write(&self) -> String {
         match self {
-            Code::Server(s) => write("tps2", &[&s.fingerprint, s.address.as_bytes()]),
-            Code::Invite(s, name, secret) => write("tpi3", &[&s.fingerprint, secret, name, s.address.as_bytes()]),
+            Code::Server(s) => write(if s.pass.is_some() { "tps3" } else { "tps2" }, &[&s.fingerprint, s.pass.as_ref().map_or(&[], |pass| &pass[..]), s.address.as_bytes()]),
+            Code::Invite(s, name, secret) => write(if s.pass.is_some() { "tpi4" } else { "tpi3" }, &[&s.fingerprint, secret, name, s.pass.as_ref().map_or(&[], |pass| &pass[..]), s.address.as_bytes()]),
             Code::Friend(id) => write("tpf1", &[id]),
         }
     }
@@ -83,7 +89,7 @@ impl Code {
     pub fn read(text: &str) -> Result<Code, String> {
         let text: String = text.split_whitespace().collect();
         let (kind, rest) = text.split_once('.').ok_or("This is not a VerseSquawk code.")?;
-        if !["tps2", "tpi3", "tpf1"].contains(&kind) {
+        if !["tps2", "tps3", "tpi3", "tpi4", "tpf1"].contains(&kind) {
             return Err("This is not a VerseSquawk code, or it needs a newer version.".into());
         }
         let bytes = BASE64URL_NOPAD.decode(rest.as_bytes()).map_err(|_| BROKEN)?;
@@ -92,17 +98,21 @@ impl Code {
             return Err(BROKEN.into());
         }
         let (first, rest) = body.split_first_chunk::<32>().ok_or(BROKEN)?;
-        let server = |address: &[u8]| -> Result<Server, String> {
+        let server = |rest: &[u8]| -> Result<Server, String> {
+            let (pass, address) = match kind {
+                "tps3" | "tpi4" => rest.split_first_chunk().map(|(pass, address)| (Some(*pass), address)).ok_or(BROKEN)?,
+                _ => (None, rest),
+            };
             let address = std::str::from_utf8(address).map_err(|_| BROKEN)?;
             Address::read(address)?;
-            Ok(Server { address: address.into(), fingerprint: *first })
+            Ok(Server { address: address.into(), fingerprint: *first, pass })
         };
         match kind {
-            "tps2" => Ok(Code::Server(server(rest)?)),
-            "tpi3" => {
+            "tps2" | "tps3" => Ok(Code::Server(server(rest)?)),
+            "tpi3" | "tpi4" => {
                 let (secret, rest) = rest.split_first_chunk::<32>().ok_or(BROKEN)?;
-                let (name, address) = rest.split_first_chunk::<5>().filter(|(name, _)| is_name(&name[..])).ok_or(BROKEN)?;
-                Ok(Code::Invite(server(address)?, *name, *secret))
+                let (name, rest) = rest.split_first_chunk::<5>().filter(|(name, _)| is_name(&name[..])).ok_or(BROKEN)?;
+                Ok(Code::Invite(server(rest)?, *name, *secret))
             }
             _ if rest.is_empty() => Ok(Code::Friend(*first)),
             _ => Err(BROKEN.into()),
@@ -164,8 +174,9 @@ mod tests {
 
     #[test]
     fn codes_survive_the_trip_and_damage_is_noticed() {
-        let server = Server { address: "https://example.org".into(), fingerprint: [7; 32] };
-        for code in [Code::Server(server.clone()), Code::Invite(server, *b"K7M2Q", [9; 32]), Code::Friend([3; 32])] {
+        let server = Server { address: "https://example.org".into(), fingerprint: [7; 32], pass: None };
+        let private = Server { pass: Some([5; 16]), ..server.clone() };
+        for code in [Code::Server(server.clone()), Code::Invite(server, *b"K7M2Q", [9; 32]), Code::Server(private.clone()), Code::Invite(private, *b"K7M2Q", [9; 32]), Code::Friend([3; 32])] {
             let text = code.write();
             assert!(Code::read(&format!("  {}\n {} ", &text[..20], &text[20..])).ok() == Some(Code::read(&text).ok().unwrap()));
             assert!(Code::read(&text).ok() == Some(code));

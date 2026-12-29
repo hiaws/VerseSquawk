@@ -1,6 +1,6 @@
 # Lean messages
 
-What the client sends, when, and how large it may be. Built in version 0.5.
+What the client sends, when, and how large it may be. Built in version 0.5, and with keys for All stations in 0.7.
 
 ## Principles
 
@@ -20,7 +20,7 @@ The client compares what it would say with what it last sent, every 0.25 s.
 | Alert, status (such as downed, dead, quantum travel), seat | at once, but at least 0.5 s after the last message |
 | Everything else | at least 2 s after the last message |
 | Nothing for 15 s | the same state again, as a sign of life |
-| Somebody else starts transmitting, or the link is back | after a random 0 to 1 s, so that they need not wait for a change |
+| Somebody else starts transmitting, a friend has just added us, or the link is back | after a random 0 to 1 s, so that they need not wait for a change |
 | The player stops | a goodbye, at once |
 
 A message always carries the newest state. Changes that came up while waiting go out together.
@@ -41,13 +41,20 @@ A message always carries the newest state. Changes that came up while waiting go
 
 | Message | Content | With encryption |
 |---|---|---|
-| **State** | 512 bytes, always filled up | 658 bytes in a squad |
+| **State** | 576 bytes, always filled up | about 720 bytes in a squad, 689 on All stations |
 | **Friend marks** | the 64 places by which friends recognise the player, about 2 KB | about 2.2 KB |
+| **Hello**, on All stations | the public half of the listener's key | 136 bytes |
+| **Key**, on All stations | the sender's key, sealed for each listener who needs it | 24 bytes, and 88 for each listener. Everybody gets only their own, 80 bytes |
 
-- The state is binary, not JSON. Texts are cut to: callsign 48 bytes, ship 64, location 128, destination 64, handle 32. All of it together needs at most about 460 bytes.
+- The state is binary, not JSON. Texts are cut to: callsign 48 bytes, ship 64, location 128, destination 64, handle 32. All of it together, with the proof that two nets belong to one player, fits into the 576.
 - The friend marks go out when a transmission starts, when somebody else starts one, when the link is back, and when the friends change. Never with every state, and at most every 3 s.
 - On IFF and All stations the server keeps the last state and marks of everybody, still sealed, and gives them to who comes later.
 - All stations has no friend marks.
+- The hello goes out once, when a transmission starts there or the link is back. The server keeps it for who comes later.
+- The key goes out only right before a state: to newcomers after a second, so that several get it together, and to everybody
+  5 seconds after somebody has left, or when it is 3 minutes old. Many who leave cause one new key.
+- In a squad, the server says who leads and gives everybody a new note for the time after a restart: 112 bytes, and 32 for each
+  member. Both go out whenever somebody comes, goes or is back, or the key changes.
 - What members' programs tell each other (door, tries, adding friends, goodbye) has the size of a state.
 
 ## When a signal counts as lost
@@ -60,7 +67,7 @@ Up to 15 s since the last message is normal, and must not look like a problem on
 
 ## Limits on the server
 
-- On average 4 messages a second for each connection, and 10 in a burst. The rules above stay below 2.
+- On average 4 messages a second for each connection, and 10 in a burst. The rules above stay below 2, with the keys of All stations too.
 - A new kind of message needs a reason why it does not fit into the state.
 
 ## What it costs
@@ -73,6 +80,8 @@ Measured in the recordings of 19 and 20 December 2026: 11 minutes, without a rea
 | 10,000 players | 1.6 Gbit/s | 40 Mbit/s | 200 Mbit/s |
 
 These are calculated from the sizes, without the overhead of the network. Not tested under load. They are for squads only: on IFF and All stations everybody gets everything, so these stop at 100 players for each server or shard until they have a design of their own.
+
+A full shard was tested in the program itself, without a network: 100 players who all say something every 2 s, while every second one goes and another comes. Each of them received 38 KB/s and sent 1.5 messages a second.
 
 ## The price
 

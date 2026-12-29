@@ -9,7 +9,8 @@
 //! It takes both: a player who only one side has added is not recognised and can open nothing.
 use crate::codes::{Code, Key};
 use crate::crypto::{random, FriendKey, MAX_FRIENDS, SLOT, SLOTS};
-use crate::model::{tidy, MAX_CALLSIGN};
+use crate::model::MAX_CALLSIGN;
+use crate::names::named;
 use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
@@ -71,7 +72,7 @@ pub fn free_name(friends: &[Friend], name: &str, id: &Key) -> String {
 }
 
 pub fn add(me: &Identity, friends: &mut Vec<Friend>, name: &str, id: Key) -> Result<String, String> {
-    let name = tidy(name, MAX_CALLSIGN);
+    let name = named(name);
     if name.is_empty() {
         return Err("Give your friend a name.".into());
     }

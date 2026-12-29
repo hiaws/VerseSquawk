@@ -1,7 +1,8 @@
 //! How a message is sealed. Four layers, each with its own purpose:
 //!
 //!   signature   with the sender's temporary key: members cannot pretend to be each other
-//!   encryption  on the Tacnet with the squad's changing key, see `squad`; else with the net's
+//!   encryption  on the Tacnet with the squad's changing key, see `squad`; on All stations with the
+//!               sender's own, see `stations`; on IFF with the net's, which hides nothing
 //!   for friends a second encryption inside, with a key that only friends get, see `friends`
 //!   TLS         to the server: others on the network do not even see the temporary ids
 //!
@@ -9,7 +10,7 @@
 //! are longer, and go out only when somebody needs them, see docs/MESSAGES.md.
 use crate::codes::Key;
 use crate::model::{Beacon, Net};
-use crate::wire;
+use crate::wire::{self, Also};
 use argon2::{Algorithm, Argon2, Params, Version};
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::XChaCha20Poly1305;
@@ -26,14 +27,18 @@ const NONCE: usize = 24;
 const TAG: usize = 16;
 const SIGNATURE: usize = 64;
 /// A state, always filled up to this, and what a squad's programs tell each other.
-pub const STATE: usize = 512;
+pub const STATE: usize = 576;
 /// The marks by which friends recognise the player.
 pub const MARKS: usize = 8 + 8 + 32 + SLOTS;
 /// The same, sealed for the nets without a squad. One byte says which of both it is.
 pub const SEALED_STATE: usize = NONCE + SIGNATURE + STATE + 1 + TAG;
 pub const SEALED_MARKS: usize = NONCE + SIGNATURE + MARKS + 1 + TAG;
+/// What a listener on All stations says first: the key to seal for them with.
+pub const SEALED_HELLO: usize = NONCE + SIGNATURE + 32 + TAG;
 
 const SIGN_MESSAGE: &[u8] = b"transponder message v4";
+const SIGN_HELLO: &[u8] = b"transponder hello v5";
+const SIGN_ALSO: &[u8] = b"transponder also v5";
 const SIGN_JOIN: &[u8] = b"transponder join v4";
 
 pub fn random<const N: usize>() -> [u8; N] {
@@ -63,6 +68,23 @@ impl Session {
     pub fn join(&self, certificate: &Key, challenge: &Key, room: &Key) -> [u8; 64] {
         self.0.sign(&[SIGN_JOIN, certificate, challenge, room].concat()).to_bytes()
     }
+
+    /// Says that whoever has this id also has `other` in `room`, which is another net's. A room belongs to
+    /// one server or one squad, so nobody can use the sentence anywhere else, or for themselves.
+    pub fn vouch(&self, room: &Key, other: &Key) -> Also {
+        Also { id: self.id(), proof: self.0.sign(&[SIGN_ALSO, room, other].concat()).to_bytes() }
+    }
+}
+
+impl Also {
+    /// Whether it was said about `from` in `room`, by whom it names.
+    pub fn is_true(&self, room: &Key, from: &Key) -> bool {
+        is_signed(&self.id, &[SIGN_ALSO, room, from], &self.proof)
+    }
+}
+
+fn is_signed(by: &Key, what: &[&[u8]], signature: &[u8; SIGNATURE]) -> bool {
+    VerifyingKey::from_bytes(by).is_ok_and(|key| key.verify_strict(&what.concat(), &Signature::from_bytes(signature)).is_ok())
 }
 
 impl Default for Session {
@@ -72,11 +94,10 @@ impl Default for Session {
 }
 
 pub fn may_join(id: &Key, certificate: &Key, challenge: &Key, room: &Key, signature: &[u8; 64]) -> bool {
-    let signed = [SIGN_JOIN, certificate, challenge, room].concat();
-    VerifyingKey::from_bytes(id).is_ok_and(|key| key.verify_strict(&signed, &Signature::from_bytes(signature)).is_ok())
+    is_signed(id, &[SIGN_JOIN, certificate, challenge, room], signature)
 }
 
-/// The key of the IFF net, and what follows from it.
+/// The key of a net for everybody, and what follows from it.
 pub struct Group {
     cipher: XChaCha20Poly1305,
     room: Key,
@@ -102,8 +123,9 @@ impl Group {
     }
 
     /// The net of everybody on one shard of the game. Who knows the shard's id can work out the key,
-    /// and that is every player there. The server does not get the id. Whoever runs it could still try
-    /// one id after the other, so this is slow on purpose, and starts anew on every server.
+    /// and that is every player there. It finds the room and shows that somebody knows the id, but it
+    /// opens nothing that anybody says, see `stations`. The server does not get the id. Whoever runs it
+    /// could still try one id after the other, so this is slow on purpose, and starts anew on every server.
     pub fn stations(server: &Key, shard: &str) -> Result<Group, String> {
         let mut salt = [0; 16];
         Hkdf::<Sha256>::new(Some(b"transponder v4 stations"), server).expand(b"salt", &mut salt).expect("16 bytes are not too many");
@@ -115,15 +137,13 @@ impl Group {
         &self.room
     }
 
+    /// The same room with another key for the messages.
+    pub(crate) fn with(&self, key: &Key) -> Group {
+        Group { cipher: XChaCha20Poly1305::new(&(*key).into()), room: self.room }
+    }
+
     pub fn seal(&self, from: &Session, message: &Message) -> Result<Vec<u8>, String> {
-        let mut body = vec![0; SIGNATURE];
-        body.extend(message.write()?);
-        let id = from.id();
-        let signature = from.0.sign(&[SIGN_MESSAGE, &self.room, &id, &body[SIGNATURE..]].concat());
-        body[..SIGNATURE].copy_from_slice(&signature.to_bytes());
-        let nonce: [u8; NONCE] = random();
-        let sealed = self.cipher.encrypt(&nonce.into(), Payload { msg: &body, aad: &id }).map_err(|_| "Sealing failed.")?;
-        Ok([&nonce[..], &sealed].concat())
+        self.close(SIGN_MESSAGE, from, &message.write()?)
     }
 
     /// None if anything about it is wrong: another key, another sender, or a changed byte.
@@ -131,12 +151,36 @@ impl Group {
         if sealed.len() != SEALED_STATE && sealed.len() != SEALED_MARKS {
             return None;
         }
+        Message::read(&self.unclose(SIGN_MESSAGE, from, sealed)?)
+    }
+
+    /// The key with which others can seal something for `from`. The seal shows that they know the shard, and
+    /// the signature that it is theirs, in this room and under this temporary id.
+    pub(crate) fn hello(&self, from: &Session, public: &Key) -> Result<Vec<u8>, String> {
+        self.close(SIGN_HELLO, from, public)
+    }
+
+    pub(crate) fn read_hello(&self, from: &Key, sealed: &[u8]) -> Option<Key> {
+        if sealed.len() != SEALED_HELLO {
+            return None;
+        }
+        self.unclose(SIGN_HELLO, from, sealed)?.as_slice().try_into().ok()
+    }
+
+    fn close(&self, label: &[u8], from: &Session, what: &[u8]) -> Result<Vec<u8>, String> {
+        let id = from.id();
+        let signature = from.0.sign(&[label, &self.room, &id, what].concat());
+        let body = Zeroizing::new([&signature.to_bytes()[..], what].concat());
+        let nonce: [u8; NONCE] = random();
+        let sealed = self.cipher.encrypt(&nonce.into(), Payload { msg: &body, aad: &id }).map_err(|_| "Sealing failed.")?;
+        Ok([&nonce[..], &sealed].concat())
+    }
+
+    fn unclose(&self, label: &[u8], from: &Key, sealed: &[u8]) -> Option<Vec<u8>> {
         let (nonce, sealed) = sealed.split_first_chunk::<NONCE>()?;
         let plain = self.cipher.decrypt(&(*nonce).into(), Payload { msg: sealed, aad: from }).ok()?;
         let (signature, body) = plain.split_first_chunk::<SIGNATURE>()?;
-        let signed = [SIGN_MESSAGE, &self.room, from, body].concat();
-        VerifyingKey::from_bytes(from).ok()?.verify_strict(&signed, &Signature::from_bytes(signature)).ok()?;
-        Message::read(body)
+        is_signed(from, &[label, &self.room, from, body], signature).then(|| body.to_vec())
     }
 }
 
@@ -160,8 +204,8 @@ pub struct State {
     /// Sealed again. Random bytes if there is nothing for friends. On one net it always has the same length.
     pub for_friends: Vec<u8>,
     pub beacon: Beacon,
-    /// The sender's temporary id on another net.
-    pub also: Option<Key>,
+    /// The sender's temporary id on All stations, with the proof.
+    pub also: Option<Also>,
 }
 
 /// What friends recognise. For everybody else these are random bytes, see `friends`.
@@ -237,7 +281,7 @@ impl Message {
 fn private(net: Net) -> usize {
     match net {
         Net::Tacnet => wire::HANDLE,
-        Net::Iff => wire::PLAIN,
+        Net::Iff => wire::PLAIN + wire::ALSO,
         Net::Stations => 0,
     }
 }
@@ -263,7 +307,7 @@ impl FriendKey {
         nonce
     }
 
-    pub fn seal(&self, net: Net, from: &Key, number: u64, beacon: &Beacon, also: Option<&Key>) -> Result<Vec<u8>, String> {
+    pub fn seal(&self, net: Net, from: &Key, number: u64, beacon: &Beacon, also: Option<&Also>) -> Result<Vec<u8>, String> {
         let mut body = Zeroizing::new(wire::write(beacon, also));
         if body.len() > private(net) {
             return Err("The message for friends is too long.".into());
@@ -272,7 +316,7 @@ impl FriendKey {
         self.cipher().encrypt(&FriendKey::nonce(number).into(), Payload { msg: &body, aad: from }).map_err(|_| "Sealing failed.".into())
     }
 
-    pub fn open(&self, from: &Key, number: u64, sealed: &[u8]) -> Option<(Beacon, Option<Key>)> {
+    pub fn open(&self, from: &Key, number: u64, sealed: &[u8]) -> Option<(Beacon, Option<Also>)> {
         wire::read(&self.cipher().decrypt(&FriendKey::nonce(number).into(), Payload { msg: sealed, aad: from }).ok()?)
     }
 }
@@ -337,7 +381,7 @@ mod tests {
 
     #[test]
     fn every_state_has_the_same_length() {
-        let (group, ada, key, also) = (Group::new(random()), Session::new(), FriendKey::new(), random());
+        let (group, ada, key, also) = (Group::new(random()), Session::new(), FriendKey::new(), Session::new().vouch(&random(), &random()));
         for net in Net::ALL {
             // The longest that this net can carry: the condition only on the Tacnet, all else on IFF for friends.
             let plain = Beacon { condition: None, ..longest() };
@@ -345,7 +389,7 @@ mod tests {
             let (all, private) = match net { Net::Tacnet => (longest(), Some(handle)), Net::Iff => (Beacon::default(), Some(plain)), Net::Stations => (Beacon { ship: None, ..plain }, None) };
             let state = |beacon: &Beacon, private: &Option<Beacon>| {
                 let for_friends = private.as_ref().map_or_else(|| nothing_for_friends(net), |private| key.seal(net, &ada.id(), 1, private, Some(&also).filter(|_| net == Net::Iff)).unwrap());
-                Message::State(State { number: 1, time_ms: 2, mark: random(), for_friends, beacon: beacon.clone(), also: Some(also).filter(|_| net == Net::Tacnet) })
+                Message::State(State { number: 1, time_ms: 2, mark: random(), for_friends, beacon: beacon.clone(), also: Some(also.clone()).filter(|_| net == Net::Tacnet) })
             };
             let sealed = group.seal(&ada, &state(&all, &private)).unwrap();
             assert_eq!((sealed.len(), group.seal(&ada, &state(&Beacon::default(), &None)).unwrap().len()), (SEALED_STATE, SEALED_STATE), "{net:?}");
@@ -366,6 +410,16 @@ mod tests {
         assert_eq!(FriendKey::new().open(&ada.id(), 7, &sealed), None);
         assert_eq!(key.open(&ada.id(), 8, &sealed), None, "it belongs to one message");
         assert_eq!(key.open(&eve.id(), 7, &sealed), None, "Eve cannot pass it off as her own");
+    }
+
+    #[test]
+    fn nobody_can_claim_the_id_of_somebody_else_on_all_stations() {
+        let (ada, squad, eve, room) = (Session::new(), Session::new(), Session::new(), random());
+        let also = ada.vouch(&room, &squad.id());
+        assert!(also.is_true(&room, &squad.id()));
+        assert!(!also.is_true(&room, &eve.id()), "Eve has only copied it");
+        assert!(!also.is_true(&random(), &squad.id()), "it was said in another room");
+        assert!(!Also { id: ada.id(), ..eve.vouch(&room, &eve.id()) }.is_true(&room, &eve.id()), "Eve has signed it herself");
     }
 
     #[test]

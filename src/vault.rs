@@ -1,6 +1,6 @@
 //! What stays on the disk. On Windows it is encrypted for this Windows user, so that a copied
 //! file is worth nothing on another computer.
-use crate::codes::{Key, Server};
+use crate::codes::{Key, Pass, Server};
 use crate::crypto::random;
 use crate::friends::Friend;
 use crate::model::{Choice, Net};
@@ -17,6 +17,9 @@ pub struct Profile {
     pub friends: Vec<Friend>,
     /// The servers that the player trusts, and their certificates.
     pub servers: BTreeMap<String, Key>,
+    /// What lets the player into those that are private.
+    #[serde(default)]
+    pub passes: BTreeMap<String, Pass>,
     /// The address of the server that was used last.
     #[serde(default)]
     pub last: Option<String>,
@@ -26,6 +29,9 @@ pub struct Profile {
     /// The window hides the terms and the log.
     #[serde(default)]
     pub folded: bool,
+    /// Callsigns of strangers on All stations are not shown.
+    #[serde(default)]
+    pub no_callsigns: bool,
     /// The nets as they were when the player last went on air, to offer them once at the next start.
     /// Never the code of a squad: it is a new one after everybody who leaves.
     #[serde(default)]
@@ -59,18 +65,25 @@ impl Drop for Profile {
 
 impl Default for Profile {
     fn default() -> Profile {
-        Profile { secret: crate::FRIENDS.then(random), friends: Vec::new(), servers: BTreeMap::new(), last: None, api: ApiChoice::default(), folded: false, recall: Vec::new() }
+        Profile { secret: crate::FRIENDS.then(random), friends: Vec::new(), servers: BTreeMap::new(), passes: BTreeMap::new(), last: None, api: ApiChoice::default(), folded: false, no_callsigns: false, recall: Vec::new() }
     }
 }
 
 impl Profile {
     pub fn server(&self, address: &str) -> Option<Server> {
-        self.servers.get(address).map(|fingerprint| Server { address: address.into(), fingerprint: *fingerprint })
+        self.servers.get(address).map(|fingerprint| Server { address: address.into(), fingerprint: *fingerprint, pass: self.passes.get(address).copied() })
     }
 
     pub fn trust(&mut self, server: &Server) {
         self.servers.insert(server.address.clone(), server.fingerprint);
+        if let Some(pass) = server.pass { self.passes.insert(server.address.clone(), pass); }
         self.last = Some(server.address.clone());
+    }
+
+    /// False if the player did not trust it.
+    pub fn forget(&mut self, address: &str) -> bool {
+        self.passes.remove(address);
+        self.servers.remove(address).is_some()
     }
 
     /// A new permanent id. The friends go, because none of them would recognise it.

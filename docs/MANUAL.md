@@ -66,10 +66,20 @@ to, its own hold and cut, and its own temporary id. They can use different serve
   Tracking*: then the telemetry says it too.
 - **Comm array disconnected** means that you are on no shard, such as in the menu. You can stay connected. When you enter
   the game world, it connects by itself. It transmits by itself only if you held *Hold to restore* less than 2 minutes ago.
-- **Who hears you.** Your program works out a room and a key from the shard's ID and the server's certificate
-  (Argon2id, on purpose slowly). Only who has the same ID finds the same room.
-- **The server never gets the ID,** and neither the window nor the API shows it. A server that learns the ID in another
-  way, for example by playing on that shard, can read along. So can everybody else who learns it.
+- **Who hears you.** Your program works out a room from the shard's ID and the server's certificate (Argon2id, on purpose
+  slowly). Only who has the same ID finds the same room. The ID opens no message.
+- **Your messages are sealed for those who listen now.** Everybody on All stations has a key of their own, new for every
+  transmission. You make a key for what you say and seal it for each listener. It changes with every message, and is
+  replaced when somebody has left and every three minutes. So who comes later can open your last message and what follows,
+  but nothing before. A recording opens nothing, even with the shard's ID.
+- **Strangers can write what they want** into their callsign and location. *Mute* at a contact hides one of them until they
+  start a new transmission, *Show again* brings all back. *Hide callsigns* shows everybody as *Stranger*, and is kept for the
+  next start (in the terminal: `--hide-callsigns`). Your friends and your squad always stay visible. It happens only on your
+  computer: nobody is told, and who is muted can still read what you say.
+- **You see how many listen.** Who gets your key has to say that they are there. The window counts those who say nothing
+  more as *silent*.
+- **The server never gets the ID,** and neither the window nor the API shows it. Whoever learns it can listen like everybody
+  on the shard, also the server's owner, but only from then on and as one of the listeners that you see.
 - **Treat it as public.** That is why only the callsign and the location can be sent there, and only if you want.
 - **Another shard, or the menu, ends the transmission.** You have to hold the button again to be seen there. Only if the
   game itself was gone and is back on the same shard within 2 minutes, it goes on.
@@ -88,16 +98,23 @@ to, its own hold and cut, and its own temporary id. They can use different serve
   cannot read what was sent before, and who is out cannot read what is sent later.
 - **A new code whenever somebody goes.** Who left knows the old code, so it dies with their place, and so does the old
   invite. All members see the new one. Nobody has to do anything.
-- **Taking somebody out.** Every member can, with the × at a contact, or *Take out* for those who are silent. The others
-  read who did it. Whoever is out needs the new code.
+- **Taking somebody out.** Only who leads can: whoever has been in the squad the longest, at first the one who started it. A
+  contact who leads is marked *Lead*. Use the × at a contact, or *Take out* for those who are silent. The others read who did
+  it. Whoever is out needs the new code.
+- **When the one who leads goes,** the role passes to the next, and they are told. It passes on at once when they disconnect,
+  and after 5 minutes when they have lost the connection.
 - **Lost signal.** A contact turns grey as soon as the server says that the connection is gone, or after 35 seconds
   without a word. After 5 minutes it is gone. Cutting the transmission removes it at once. With nothing new to say, a
   program is silent for 15 seconds, so up to that is normal: see [MESSAGES.md](MESSAGES.md).
 - **Lost connection.** Your place is kept for 5 minutes (`--seat SECONDS` at the server), and your program comes back by
   itself. Disconnecting gives the place up at once.
 - **Another choice** of what you share needs a new agreement, but you keep your place meanwhile.
-- **The end.** A squad with nobody in it is deleted. Squads are only in the server's memory, so a restart of the server
-  ends them all, and everybody has to join a new one.
+- **The end.** A squad with nobody in it is deleted.
+- **If the server is restarted,** your squad goes on by itself, with the same code, and the log says so. The server has
+  forgotten it, but every member's program has a note from the server that says who is in it, and shows it. That works within
+  15 minutes after the start. In the first minute, nobody new can join. Somebody who was taken out has only an old note, and is
+  out again as soon as one of you is back. There is no key in the note: your programs go on with the one they have. New notes
+  come only when more than half of you are back. If the server is restarted again before that, a squad can be lost.
 
 ## Friends
 
@@ -115,6 +132,22 @@ trust, because here nothing is compared.
 Your contact book is only on your computer, encrypted for your Windows user. For another computer or a new Windows, make a
 backup in the window's settings or with `versesquawk-terminal friends backup FILE`. It is encrypted with a password of at least
 10 characters. Whoever has the file and the password can pretend to be you towards your friends.
+
+Once both of you have added each other while on air, you see each other as friends within a second or two.
+
+## Names
+
+- **Every script is welcome,** and simple emoji. A name needs at least one letter or number.
+- **What is taken out:** signs that nobody can see, more marks on a letter than any language needs, emoji that are put together
+  from several, and signs that are as long as a sentence.
+- **Not for callsigns:** *You*, *Friend* and *Server*, or what looks like them, because the window says these itself.
+- **Two of the same name:** the second one shows as *Ada 2*. Your friends keep the name that you gave them.
+
+## Copied callsigns
+
+Anybody can take any callsign. If a contact has the same one as your friend, somebody in your squad, another contact or you,
+or one that looks almost the same (`Rook` and `R00k`), a note at the contact says so. Only your own program compares, nothing
+is sent for it, and nobody is blocked. A friend is still marked as a friend, and somebody who copies the name is not.
 
 ## A server for others
 
@@ -140,13 +173,36 @@ dist\versesquawk-server.exe --cloudflare --address https://squawk.example.org
 - **Cloudflare cannot read along.** Inside the WebSocket runs the server's own TLS, and clients check its self-signed
   certificate as before. Cloudflare sees internet addresses, times and amounts of data.
 
-**Limits:** 40 connections and 4 squads for each address, 256 squads, 100 people on IFF and 100 on each shard, of whom at
-most 4 from one address. Too many knocks at a squad or too much data are refused as well.
+**A private server** lets in only who has its code:
+
+```powershell
+dist\versesquawk-server.exe --private --address https://squawk.example.org
+```
+
+- The code then has a secret in it, and so has every invite. Without it, a client is turned away before it can do anything.
+  Without `--private`, the address and the certificate are enough, and those are no secret.
+- To shut somebody out, stop the server, run `versesquawk-server new-code` and start it again. Everybody who is to stay needs
+  the new code. They paste it on the first page, and keep their friends and settings.
+- Everybody who has the code can pass it on. The server cannot tell who did.
+- The secret is in the file `pass` in the server's folder, beside the certificate. Keep both when you move the server.
+
+**Limits:** 1,024 connections, 40 of them for each address, and 4 squads for each address, 256 squads, 100 people on IFF and
+100 on each shard, of whom at most 4 from one address. 256 shards, and at most 8 where nobody is from another address. Too
+many knocks at a squad or too much data are refused as well.
+
+**When it gets crowded:**
+
+- 256 more connections are kept free for squad members who have lost theirs. They get back in even if the server is full.
+- If all places are taken, a connection makes way that is on no net: connected, but not transmitting on IFF or All stations.
+  Its program tries again by itself, after 16 seconds and then every 32, or at once if you transmit, and is back when there is room. It sends
+  nothing about the player by that.
+- An address can open 40 connections at once, and then one each second. So a household gets back in after a restart, but
+  nobody can open them again and again.
 
 **Updates:** The server has versions and releases of its own, and not every new client needs a new server. It asks GitHub at
 the start and every six hours, and says when there is a newer one, but never installs it itself. `versesquawk-server update`
 does that. It takes only versions that are signed with the project's own security key as a server. The new one runs from the
-next start on, and all squads end then. If client and server do not fit together, the client says so. Servers before 0.6.0 look
+next start on. Squads go on after it. If client and server do not fit together, the client says so. Servers before 0.6.0 look
 for updates among the clients' releases, where 0.6.0 is the last server.
 
 ## The window
@@ -215,7 +271,9 @@ and never gets the API's password. The program decides what is sent, with the sa
 | Your squad cannot read what is for friends | That part is sealed again, with a key that only your friends can work out. |
 | Who comes later cannot read what was before, and who is out cannot read on | The key changes every time (MLS). |
 | Nobody sits between you and a new friend | Both compare a six-digit number that any swapped key changes. |
+| The shard's ID opens nothing on All stations | Every listener has a key pair of their own for each transmission (X25519). What is said is sealed for those who listen now. |
 | Members cannot pretend to be each other | Every message is signed with the sender's temporary key (Ed25519). |
+| Nobody can say that they are you on another net | Both temporary ids sign that they belong together. Without that, they stay two contacts. |
 | Old messages cannot be played again | Each has a number and a time. The clocks may differ by 2 minutes. |
 | The size gives nothing away | Every state has the same length, whatever is in it. |
 | Only the server that you trust | Each has its own certificate. You are asked once. With another one, the client stops before it says anything. |
@@ -224,7 +282,7 @@ and never gets the API's password. The program decides what is sent, with the sa
 | Friends recognise you | Both must have added each other. Everybody else sees random bytes. |
 | You notice silent readers | The window and the page count who is connected to the squad without saying who they are, as far as the server is honest. |
 | You decide every time | No autostart. You agree to the terms once per connection, and every transmission needs its own full hold. The terminal needs a keyboard. Two exceptions are in the terms: telemetry that is back within 2 minutes, and one hold at the start that restores what the window lists. |
-| Nothing is stored about the squad | The server has no log and no files but its certificate. Squads are in its memory only. The client keeps your id, friends, trusted servers and the choices of your last transmission, encrypted for your Windows user. No values from the game are among them. |
+| Nothing is stored about the squad | The server has no log and no files but its certificate and, if it is private, its secret. Squads are in its memory only. The client keeps your id, friends, trusted servers and the choices of your last transmission, encrypted for your Windows user. No values from the game are among them. |
 
 ## The two ids
 
@@ -295,7 +353,7 @@ in the window under *For developers*, or without a window with `versesquawk-term
 ```json
 {
   "q3Vx…": {
-    "transponder": { "callsign": "Bob", "handle": "Bob_L", "me": false, "demo": false,
+    "transponder": { "name": "Bobby", "callsign": "Bob", "handle": "Bob_L", "me": false, "demo": false,
                      "friend": true, "friend_name": "Bobby", "group": true, "nets": ["tacnet", "iff"],
                      "age_s": 1, "lost": false, "status": "flying", "alert": null, "warnings": [] },
     "actor": { "vitals": { "health": { "current": 87, "max": 100 }, "oxygen": { "current": null, "max": null } } },
@@ -322,15 +380,16 @@ in the window under *For developers*, or without a window with `versesquawk-term
   "version": 5,
   "demo": false,
   "nets": {
-    "tacnet": { "server": "http://127.0.0.1:8470", "connected": true, "on_air": true, "silent": 0, "away": 0 },
+    "tacnet": { "server": "http://127.0.0.1:8470", "connected": true, "on_air": true, "silent": 0, "away": 0,
+                "muted": 0, "lead": true },
     "iff": null,
     "stations": null
   },
-  "me": { "id": "…", "callsign": "Ada", "nets": ["tacnet"], "group": true, "friend": false, "…": "as below" },
+  "me": { "id": "…", "name": "Ada", "callsign": "Ada", "nets": ["tacnet"], "group": true, "friend": false, "…": "as below" },
   "contacts": [
-    { "id": "…", "callsign": "Bob", "handle": "Bob_L", "ship": "…", "place": "…", "status": "flying",
+    { "id": "…", "name": "Bobby", "callsign": "Bob", "handle": "Bob_L", "ship": "…", "place": "…", "status": "flying",
       "condition": { "hp": 87, "role": "pilot", "craft": { "hull": 90, "shields": [100, 50], "mode": "SCM" } },
-      "friend": true, "friend_name": "Bobby", "group": true, "nets": ["tacnet"], "age_s": 1, "lost": false }
+      "friend": true, "friend_name": "Bobby", "note": null, "group": true, "lead": false, "nets": ["tacnet"], "age_s": 1, "lost": false }
   ]
 }
 ```
@@ -339,10 +398,18 @@ in the window under *For developers*, or without a window with `versesquawk-term
 
 | Field | What it says |
 |---|---|
+| `name` | What to show. No two contacts have the same. Your name for a friend, or else the callsign, with a number if it is taken |
+| `lead` | They have been in the squad the longest, and can take others out. At `nets.tacnet`: whether that is you |
 | `friend` | You added each other. `friend_name` is the name you gave them, and the only one here that nobody can fake |
+| `note` | Their callsign is the same as somebody else's or looks like it, such as *Same callsign as your friend Rook*. Else `null`. It is a text to show, and may change |
 | `group` | They are in your squad |
 | `nets` | On which nets they are heard now, or were heard last if `lost` is true |
 
+- **Treat every text as text.** `name`, `callsign`, `handle`, `place` and all others come from other people's programs. We
+  take out signs that cannot be seen, but `<`, `&` and quotes are allowed. In a web page, use `textContent` and never
+  `innerHTML`. An overlay that does otherwise lets a stranger on your shard run code in it.
+- **Muted strangers are not in the API.** `nets.stations.muted` says how many there are. If callsigns are hidden, a stranger's
+  `callsign` is empty and `name` is *Stranger*, *Stranger 2* and so on.
 - `friend` and `group` do not depend on each other, or on a net: both, one or none can be true. A program that asks these
   two goes on working when another net comes. Strangers on All stations have both `false`.
 - **One person, one entry.** If somebody is known on several nets, the values are put together. The id is then the one of
@@ -350,7 +417,7 @@ in the window under *For developers*, or without a window with `versesquawk-term
 - Temporary ids change. To know a friend again, use `friend_name`. Strangers cannot be known again, on purpose.
 - `lost` is true when the connection is gone or nothing was heard for 35 seconds, and `age_s` says for how long. Up to 15 is
   normal. `silent` are connected to the squad
-  without transmitting, `away` have lost the connection and still have their place.
+  without transmitting, or listen on All stations and say nothing. `away` have lost the connection and still have their place.
 - A net is `null` while it is off. `me` is `null` while you do not transmit on any.
 
 ## If Cloud Imperium wants less
@@ -369,12 +436,24 @@ These builds have no window. Add it with `--features window`.
 
 ## Not solved
 
-- **Every member of a squad has the same rights,** also to let others in and take others out. There is no leader.
+- **Every member of a squad can let others in** and pass the code on. Only taking out is for the one who leads. That one
+  cannot give the role away, except by leaving.
+- **A member with a changed program** can throw another one out by a broken key change. They can come back with the code.
+- **The server says who leads.** A dishonest one could name somebody else. It can shut members out anyway. It cannot let
+  anybody in or read anything.
 - **Traffic between friends has no forward secrecy.** Somebody who records it and later steals a permanent id can read the
   handle in it, and on IFF everything. A new id does not help for old recordings.
-- **All stations is as public as the shard's ID,** see above.
+- **All stations stays a public call.** Every stranger on the shard can listen, and so can whoever runs the server if they
+  find out the shard's ID. You see how many listen, but not who the silent ones are.
+- **A dishonest server that knows the shard's ID** could also put its own keys in the place of the listeners', and read
+  along without being counted as one more. No program can notice that by itself. A signed note from Cloud Imperium that a
+  key belongs to a player on a shard would close most of this gap. The game offers no such thing today.
+- **Enough computers can always crowd out a public server.** 25 addresses with 4 places each fill IFF, or one shard, and 13
+  can take all rooms for shards. There are no accounts and no captchas, on purpose. A private server avoids it.
+- **A copied callsign is only marked.** Nobody can check who somebody is, except for your friends.
 - **IFF has room for 100 people per server.** The server cannot tell friends from strangers, so all are in one room.
-- **A dishonest server** can hide for some minutes that somebody was taken out, and can hide wrong tries at the code from the
+- **A dishonest server** can hide that somebody has gone, or ignore that you take them out, so that they go on reading. Who
+  shows no sign of life for about 8 minutes is named in the log. Then start a new squad. It can also hide wrong tries at the code from the
   squad. With the help of all others in a full squad, that makes about 1 in 6,800 instead of 1 in 210,000.
 - `api.json` holds the password of the local API. If you move it out of your own folder with `--home`, other users of the
   computer may be able to read it.

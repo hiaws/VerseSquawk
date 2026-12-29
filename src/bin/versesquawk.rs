@@ -24,7 +24,7 @@ use versesquawk::codes::{fingerprint_text, read_short, Code, Key, Server};
 use versesquawk::comms::{self, Act, Controls, Den, Event};
 use versesquawk::friends::{befriend, Friend, Identity};
 use versesquawk::mirror::Mirror;
-use versesquawk::model::{tidy, Choice, Net, MAX_CALLSIGN};
+use versesquawk::model::{tidy, Choice, Net};
 use versesquawk::knock::Secret;
 use versesquawk::readout;
 use versesquawk::share::{self, Entry, Orders, Plan, Trust};
@@ -101,6 +101,11 @@ enum Ask {
     /// Takes a member out of the squad, or all who are there and do not transmit.
     Remove { id: String },
     Silent,
+    /// Does not show this stranger any more, or shows all again who were muted.
+    Mute { id: String },
+    Unmute,
+    /// Whether to show what strangers call themselves.
+    Callsigns { on: bool },
     /// The player's own telemetry for other programs on this computer.
     Mirror { on: bool, actions: bool },
     /// The API for other programs on this computer, and made-up players in it.
@@ -575,6 +580,9 @@ impl Desk {
                 (_, Ask::Passphrase { text }) => { self.passphrase(Zeroizing::new(text)); Ok(()) }
                 (_, Ask::Data { on }) => { lock(&self.watched).data = on; Ok(()) }
                 (_, Ask::Forget) => { self.forget(); Ok(()) }
+                (_, Ask::Mute { id }) => { if let Some(id) = member(&id) { self.board.mute(id) } Ok(()) }
+                (_, Ask::Unmute) => { self.board.unmute(); Ok(()) }
+                (_, Ask::Callsigns { on }) => { self.callsigns(on); Ok(()) }
                 (_, Ask::Fold { on }) => { self.fold(on); Ok(()) }
                 (_, Ask::Choose { net: of, choice }) => { net = of; self.choose(net, choice) }
                 (_, Ask::Squad { code }) => { net = Net::Tacnet; self.squad(&code) }
@@ -597,10 +605,11 @@ impl Desk {
     }
 
     fn hello(&mut self) {
+        self.board.hide_callsigns(self.profile.no_callsigns);
         let nets: Vec<Value> = Net::ALL.iter().map(|net| json!({ "id": net, "name": net.name(), "meaning": net.meaning().join(" ") })).collect();
         let recall = self.recall();
         let servers: Vec<&String> = self.profile.servers.keys().collect();
-        self.say(json!({ "is": "start", "nets": nets, "servers": servers, "last": self.profile.last, "folded": self.profile.folded, "problem": self.broken, "recall": recall }));
+        self.say(json!({ "is": "start", "nets": nets, "servers": servers, "last": self.profile.last, "folded": self.profile.folded, "nocallsigns": self.profile.no_callsigns, "problem": self.broken, "recall": recall }));
         self.show_friends(None);
         self.show_mirror(None);
         self.show_api(None);
@@ -738,6 +747,12 @@ impl Desk {
         self.say(json!({ "is": "api", "on": port.is_some(), "port": port.unwrap_or(set), "usual": api::PORT, "open": self.local.is_some(), "demo": self.board.has_demo(), "file": self.home.join("api.json").display().to_string(), "problem": problem }));
     }
 
+    fn callsigns(&mut self, on: bool) {
+        self.board.hide_callsigns(!on);
+        self.profile.no_callsigns = !on;
+        let _ = vault::save(&self.home.join("profile"), &self.profile);
+    }
+
     fn fold(&mut self, on: bool) {
         self.profile.folded = on;
         let _ = vault::save(&self.home.join("profile"), &self.profile); // it is no harm if this is forgotten
@@ -848,7 +863,7 @@ impl Desk {
         let server = |profile: &Profile| match profile.server(at) {
             Some(server) => Ok(server),
             None if at.is_empty() => Err("Choose a server, or paste the code of one.".to_string()),
-            None => match Code::read(at)? { Code::Server(server) | Code::Invite(server, ..) => Ok(server), _ => Err("This is not a server code. One starts with tps2.".into()) },
+            None => match Code::read(at)? { Code::Server(server) | Code::Invite(server, ..) => Ok(server), _ => Err("This is not a server code. One starts with tps.".into()) },
         };
         let (server, entry) = match (net, code) {
             (Net::Iff | Net::Stations, _) | (_, "") => (server(&self.profile)?, Entry::New),
@@ -862,7 +877,9 @@ impl Desk {
             },
         };
         let known = share::trust(&self.profile, &server)?;
-        self.seats[net as usize].plan = Some(Plan::new(net, server.clone(), entry, tidy(callsign, MAX_CALLSIGN), choice, &self.profile)?);
+        // An old code of a server that has become private since then does not make us lose the pass.
+        let server = Server { pass: server.pass.or_else(|| self.profile.server(&server.address)?.pass), ..server };
+        self.seats[net as usize].plan = Some(Plan::new(net, server.clone(), entry, callsign.to_string(), choice, &self.profile)?);
         match known {
             Trust::Known => self.trusted(),
             Trust::New => {

@@ -117,12 +117,22 @@ fn id_of(credential: &Credential, signature_key: &[u8]) -> Option<Key> {
     (credential.serialized_content() == signature_key).then(|| signature_key.try_into().ok())?
 }
 
+/// What a change is about, as the server has told everybody: who comes in, and who has no place any more.
+/// The server cannot see into the change. So the members check that it is about nobody else.
+#[derive(Clone, Copy, Default)]
+pub struct About<'a> {
+    pub comes: Option<&'a Key>,
+    pub gone: &'a [Key],
+}
+
 /// Members come and go, or somebody renews their own key. Nothing else belongs into a change, and
-/// everybody keeps an id that can be shown.
-fn fits(change: &StagedCommit, from: &Key) -> bool {
+/// everybody keeps an id that can be shown. Nobody can take out a member who still has a place.
+fn fits(change: &StagedCommit, from: &Key, about: About, member: impl Fn(LeafNodeIndex) -> Option<Key>) -> bool {
     let shown = |leaf: &LeafNode| id_of(leaf.credential(), leaf.signature_key().as_slice());
     change.queued_proposals().all(|p| matches!(p.proposal(), Proposal::Add(_) | Proposal::Remove(_)))
-        && change.add_proposals().all(|p| shown(p.add_proposal().key_package().leaf_node()).is_some())
+        && change.add_proposals().count() == usize::from(about.comes.is_some())
+        && change.add_proposals().all(|p| shown(p.add_proposal().key_package().leaf_node()).as_ref() == about.comes)
+        && change.remove_proposals().all(|p| member(p.remove_proposal().removed()).is_some_and(|id| about.gone.contains(&id)))
         && change.update_path_leaf_node().is_none_or(|leaf| shown(leaf) == Some(*from))
 }
 
@@ -285,11 +295,12 @@ impl Squad {
 
     /// Somebody else's change. None if it does not fit. Then nothing has changed here, and not at any
     /// other member either, because all check the same.
-    pub fn follow(&mut self, from: &Key, commit: &[u8]) -> Option<Change> {
+    pub fn follow(&mut self, from: &Key, commit: &[u8], about: About) -> Option<Change> {
         self.withdraw();
         let before = self.members();
         let (sender, _, ProcessedMessageContent::StagedCommitMessage(staged)) = self.take(commit).ok()? else { return None };
-        if sender != *from || !fits(&staged, from) {
+        let member = |leaf| self.group.member_at(leaf).and_then(|m| id_of(&m.credential, &m.signature_key));
+        if sender != *from || !fits(&staged, from, about, member) {
             return None;
         }
         self.group.merge_staged_commit(&self.provider, *staged).ok()?;
@@ -327,7 +338,7 @@ mod tests {
         let (commit, welcome) = host.add(&id, &new.package).unwrap();
         assert_eq!(host.accepted().unwrap().came, [id]);
         for other in others.iter_mut() {
-            assert_eq!(other.follow(&host.me.id(), &commit).unwrap().came, [id]);
+            assert_eq!(other.follow(&host.me.id(), &commit, About { comes: Some(&id), gone: &[] }).unwrap().came, [id]);
         }
         new.enter(&welcome, &host.me.id()).unwrap()
     }
@@ -348,8 +359,8 @@ mod tests {
         assert_eq!(heard(&mut eve, &bob.me.id(), &all), Some("all".into()));
         let commit = bob.remove(&[eve.me.id()]).unwrap();
         assert_eq!(bob.accepted().unwrap().went, [eve.me.id()]);
-        assert_eq!(ada.follow(&bob.me.id(), &commit).unwrap(), Change { came: vec![], went: vec![eve.me.id()], out: false });
-        assert!(eve.follow(&bob.me.id(), &commit).unwrap().out);
+        assert_eq!(ada.follow(&bob.me.id(), &commit, About { comes: None, gone: &[eve.me.id()] }).unwrap(), Change { came: vec![], went: vec![eve.me.id()], out: false });
+        assert!(eve.follow(&bob.me.id(), &commit, About { comes: None, gone: &[eve.me.id()] }).unwrap().out);
         let later = ada.seal(&message("later")).unwrap();
         assert_eq!(heard(&mut eve, &ada.me.id(), &later), None);
         assert!(eve.seal(&message("eve")).is_err());
@@ -394,10 +405,10 @@ mod tests {
         let (first, _) = ada.add(&one.me.id(), &one.package).unwrap();
         bob.add(&two.me.id(), &two.package).unwrap();
         ada.accepted().unwrap();
-        bob.follow(&ada.me.id(), &first).unwrap();
+        bob.follow(&ada.me.id(), &first, About { comes: Some(&one.me.id()), gone: &[] }).unwrap();
         let (second, welcome) = bob.add(&two.me.id(), &two.package).unwrap();
         bob.accepted().unwrap();
-        ada.follow(&bob.me.id(), &second).unwrap();
+        ada.follow(&bob.me.id(), &second, About { comes: Some(&two.me.id()), gone: &[] }).unwrap();
         let two = two.enter(&welcome, &bob.me.id()).unwrap();
         assert_eq!(ada.members(), two.members());
         // An id that is not that of the package, and a welcome from somebody else.
@@ -417,13 +428,13 @@ mod tests {
         assert!(before.is_some() && before == door(&ada));
         let commit = ada.remove(&[eve.me.id()]).unwrap();
         ada.accepted().unwrap();
-        bob.follow(&ada.me.id(), &commit).unwrap();
-        assert!(eve.follow(&ada.me.id(), &commit).unwrap().out);
+        bob.follow(&ada.me.id(), &commit, About { comes: None, gone: &[eve.me.id()] }).unwrap();
+        assert!(eve.follow(&ada.me.id(), &commit, About { comes: None, gone: &[eve.me.id()] }).unwrap().out);
         assert!(door(&ada).is_some() && door(&ada) == door(&bob) && door(&ada) != before && door(&eve).is_none());
         // A new key without anybody coming or going.
         let commit = bob.renew().unwrap();
         bob.accepted().unwrap();
-        assert_eq!(ada.follow(&bob.me.id(), &commit).unwrap(), Change::default());
+        assert_eq!(ada.follow(&bob.me.id(), &commit, About::default()).unwrap(), Change::default());
         let sealed = ada.seal(&message("on")).unwrap();
         assert_eq!(heard(&mut bob, &ada.me.id(), &sealed), Some("on".into()));
         // A code with a number far ahead is refused, else no newer one could be made.
@@ -440,8 +451,8 @@ mod tests {
         // Eve makes one that ends the group for all, and one that is nothing at all.
         let odd = eve.group.commit_builder().force_self_update(true).load_psks(eve.provider.storage()).unwrap()
             .build(eve.provider.rand(), eve.provider.crypto(), &eve.me, |_| true).unwrap().stage_commit(&eve.provider).unwrap().into_commit().to_bytes().unwrap();
-        assert_eq!(bob.follow(&ada.me.id(), &odd), None, "from somebody else");
-        assert_eq!(bob.follow(&eve.me.id(), b"nonsense"), None);
+        assert_eq!(bob.follow(&ada.me.id(), &odd, About::default()), None, "from somebody else");
+        assert_eq!(bob.follow(&eve.me.id(), b"nonsense", About::default()), None);
         eve.withdraw();
         let sealed = ada.seal(&message("on")).unwrap();
         assert_eq!((heard(&mut bob, &ada.me.id(), &sealed), heard(&mut eve, &ada.me.id(), &sealed)), (Some("on".into()), Some("on".into())));
@@ -450,8 +461,35 @@ mod tests {
         ada.accepted().unwrap();
         let sealed = ada.seal(&message("new")).unwrap();
         assert_eq!(bob.open(&ada.me.id(), &sealed).err(), Some(Closed::Newer));
-        bob.follow(&ada.me.id(), &commit).unwrap();
+        bob.follow(&ada.me.id(), &commit, About { comes: None, gone: &[eve.me.id()] }).unwrap();
         assert_eq!(heard(&mut bob, &ada.me.id(), &sealed), Some("new".into()));
+    }
+
+    #[test]
+    fn a_change_is_about_nobody_but_those_whom_the_server_named() {
+        let mut ada = Squad::found(Session::new()).unwrap();
+        let mut bob = let_in(&mut ada, &mut []);
+        let mut eve = let_in(&mut ada, &mut [&mut bob]);
+        // Eve takes Ada out, and tells the server that it is about nothing, or about somebody who has gone.
+        let commit = eve.remove(&[ada.me.id()]).unwrap();
+        for gone in [&[][..], &[random()], &[eve.me.id()]] {
+            assert_eq!(bob.follow(&eve.me.id(), &commit, About { comes: None, gone }), None);
+        }
+        eve.withdraw();
+        // Or she lets in somebody whom the server does not know.
+        let mallory = Newcomer::new(Session::new()).unwrap();
+        let (commit, _) = eve.add(&mallory.me.id(), &mallory.package).unwrap();
+        for comes in [None, Some(&random())] {
+            assert_eq!(bob.follow(&eve.me.id(), &commit, About { comes, gone: &[] }), None);
+        }
+        eve.withdraw();
+        // Or she names somebody and does not give them the key.
+        let commit = eve.renew().unwrap();
+        assert_eq!(bob.follow(&eve.me.id(), &commit, About { comes: Some(&random()), gone: &[] }), None);
+        eve.withdraw();
+        // Nothing has happened to the others.
+        let sealed = ada.seal(&message("on")).unwrap();
+        assert_eq!((heard(&mut bob, &ada.me.id(), &sealed), heard(&mut eve, &ada.me.id(), &sealed)), (Some("on".into()), Some("on".into())));
     }
 
     #[test]

@@ -1,5 +1,7 @@
 //! What one player tells the others.
 use serde::{Deserialize, Serialize};
+use unicode_normalization::char::{decompose_canonical, decompose_compatible, is_combining_mark};
+use unicode_normalization::UnicodeNormalization;
 
 /// In letters. The others are in bytes, so that every message fits, see `wire`.
 pub const MAX_CALLSIGN: usize = 24;
@@ -202,7 +204,7 @@ impl Beacon {
         let text = |t: Option<String>, max| t.map(|t| cut(&tidy(&t, max), max)).filter(|t| !t.is_empty());
         let percent = |p: Option<u8>| p.map(|p| p.min(100));
         Beacon {
-            callsign: cut(&tidy(&self.callsign, MAX_CALLSIGN), MAX_CALLSIGN_BYTES),
+            callsign: crate::names::callsign(&self.callsign),
             handle: text(self.handle, MAX_HANDLE),
             ship: text(self.ship, MAX_SHIP),
             place: text(self.place, MAX_PLACE),
@@ -311,19 +313,58 @@ impl Words {
 }
 
 /// At most so many bytes, and only whole letters.
-fn cut(text: &str, max: usize) -> String {
+pub(crate) fn cut(text: &str, max: usize) -> String {
     let end = (0..=max.min(text.len())).rev().find(|end| text.is_char_boundary(*end)).unwrap_or(0);
     text[..end].trim_end().to_string()
 }
 
-/// Without control characters and the invisible ones that reorder or hide text, at most `max` long.
+/// Marks that any letter can carry, whatever its script. Two are enough for every real name.
+fn is_accent(c: char) -> bool {
+    matches!(c, '\u{300}'..='\u{36f}' | '\u{483}'..='\u{489}' | '\u{1ab0}'..='\u{1aff}' | '\u{1dc0}'..='\u{1dff}' | '\u{20d0}'..='\u{20ff}' | '\u{fe20}'..='\u{fe2f}')
+}
+
+/// What cannot be seen, reorders the text, or looks different on every computer.
+fn is_hidden(c: char) -> bool {
+    c.is_control() || matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}' | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+        | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}' | '\u{e000}'..='\u{f8ff}' | '\u{fe00}'..='\u{fe0e}' | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffc}' | '\u{fffe}'..='\u{ffff}'
+        | '\u{1d159}' | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{10ffff}')
+}
+
+/// A text from somebody else, or for them, at most `max` long. Every script stays as it is. What goes is
+/// what cannot be seen, and piles of marks that would cover the lines around it.
 pub fn tidy(text: &str, max: usize) -> String {
-    let hidden = |c: char| {
-        matches!(c, '\u{ad}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{3164}' | '\u{feff}' | '\u{ffa0}'
-            | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{e0000}'..='\u{e0fff}')
-    };
-    let kept: String = text.trim().chars().filter(|c| !c.is_control() && !hidden(*c)).take(max).collect();
-    kept.trim().to_string()
+    let mut kept = String::new();
+    // The marks on the letter before, or none if there is nothing to carry them. And whether a joiner came last.
+    let (mut marks, mut joined): (Option<Vec<char>>, bool) = (None, false);
+    // The same letter can be written in two ways. After this there is one.
+    for c in text.nfc() {
+        let joins = std::mem::replace(&mut joined, c == '\u{200d}');
+        if c.is_whitespace() {
+            if !kept.is_empty() && !kept.ends_with(' ') { kept.push(' ') }
+            marks = None;
+        } else if is_hidden(c) {
+        } else if is_combining_mark(c) {
+            let Some(marks) = &mut marks else { continue };
+            // This one makes a symbol colourful, and is nothing on a letter.
+            if c == '\u{fe0f}' && kept.ends_with(char::is_alphanumeric) { continue }
+            // A script's own marks can be more: Burmese has four on one letter, and Hindi three.
+            let fits = marks.len() < 4 && (!is_accent(c) || marks.iter().filter(|c| is_accent(**c)).count() < 2);
+            if fits && !marks.contains(&c) {
+                marks.push(c);
+                kept.push(c);
+            }
+        } else {
+            // One picture made of several stays the first of them. And one letter is no whole sentence.
+            let (mut parts, picture) = (0, joins && !c.is_alphanumeric());
+            decompose_compatible(c, |_| parts += 1);
+            if picture || parts > 4 || matches!(c, '\u{a9c5}' | '\u{fdfd}' | '\u{12031}' | '\u{12219}' | '\u{1242b}') { continue }
+            kept.push(c);
+            let mut own = Vec::new(); // an é has one already
+            decompose_canonical(c, |part| if is_combining_mark(part) { own.push(part) });
+            marks = Some(own);
+        }
+    }
+    kept.chars().take(max).collect::<String>().trim_end().to_string()
 }
 
 /// What the player agreed to share where the net leaves the choice. See `Choice::on`.
@@ -363,6 +404,23 @@ mod tests {
     fn a_value_at_an_edge_does_not_flip() {
         for (now, before, sent) in [(52, None, 50), (52, Some(50), 50), (53, Some(50), 55), (53, Some(55), 55), (52, Some(55), 50), (1, None, 1), (1, Some(0), 1), (0, Some(1), 0), (99, Some(100), 99), (100, Some(99), 100), (98, None, 99), (3, Some(1), 1)] {
             assert_eq!(step(now, before), sent, "{now} after {before:?}");
+        }
+    }
+
+    #[test]
+    fn a_text_keeps_its_script_and_loses_its_tricks() {
+        // Real words, also from scripts that put a lot on one letter: Vietnamese, Thai, Hindi, Burmese, Hebrew, Tibetan.
+        for text in ["Ada", "Zoé", "Nguyễn", "ที่นี่", "ज़िंदगी", "မြို့", "שָׁלוֹם", "བསྒྲུབས", "محمد", "Дима", "明日香", "김민준", "Ada 🚀", "❤\u{fe0f}", "👋🏽", "x² ½ ﬁ"] {
+            assert_eq!(tidy(text, 24), text.nfc().collect::<String>(), "{text}");
+        }
+        assert_eq!(tidy("Zoe\u{301}", 24), tidy("Zoé", 24));
+        for (text, left) in [
+            (format!("A{}da", "\u{301}\u{302}\u{303}\u{489}\u{20dd}".repeat(5)), "Á\u{302}da".to_string()),
+            ("\u{301}\u{302}\u{303}".into(), String::new()), (" \u{301}a".into(), "a".into()), ("\u{2800}\u{2800}".into(), String::new()), ("\u{e000}\u{f8ff}\u{10fffd}".into(), String::new()),
+            ("\u{fdfd}".repeat(16), String::new()), ("👨\u{200d}👩\u{200d}👧 Ada".into(), "👨 Ada".into()), ("A\u{fe0f}\u{fe00}\u{34f}da".into(), "Ada".into()),
+            ("A\u{202e}da\u{200b}".into(), "Ada".into()), ("  Ada \u{a0}\u{3000}\n 1  ".into(), "Ada 1".into()), ("Adele Ada".into(), "Adele".into()),
+        ] {
+            assert_eq!(tidy(&text, if text == "Adele Ada" { 6 } else { 24 }), left, "{text:?}");
         }
     }
 

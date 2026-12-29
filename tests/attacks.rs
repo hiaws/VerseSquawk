@@ -4,20 +4,25 @@ use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::time::{sleep, timeout};
-use versesquawk::codes::{Key, Name, Server};
+use versesquawk::codes::{Code, Key, Name, Server};
 use versesquawk::crypto::{random, Group, Message, Session, State, SEALED_STATE};
 use versesquawk::knock::{self, Entrance, Knocking, Opening, Place, Secret};
 use versesquawk::link::{Failure, Link};
-use versesquawk::squad::{room_of, Heard, Newcomer, Secrets, Squad};
+use versesquawk::stations::{Call, Visit, SEALED_CALL, SLOT};
+use versesquawk::squad::{room_of, About, Change, Heard, Newcomer, Secrets, Squad};
 use versesquawk::model::{Beacon, Net};
-use versesquawk::relay::{kind, serve, Certificate, MAX_FRAME};
+use versesquawk::relay::{kind, serve, Certificate, Rules, MAX_FRAME};
 use versesquawk::roster::{Ear, Roster};
 
 async fn start(scheme: &str, cloudflare: bool) -> Server {
+    start_with(scheme, Rules { cloudflare, seat: SEAT, ..Rules::default() }).await
+}
+
+async fn start_with(scheme: &str, rules: Rules) -> Server {
     let certificate = Certificate::new().unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let server = Server { address: format!("{scheme}://{}", listener.local_addr().unwrap()), fingerprint: certificate.fingerprint() };
-    tokio::spawn(async move { serve(listener, &certificate, cloudflare, SEAT).await });
+    let server = Server { address: format!("{scheme}://{}", listener.local_addr().unwrap()), fingerprint: certificate.fingerprint(), pass: rules.pass };
+    tokio::spawn(async move { serve(listener, &certificate, rules).await });
     server
 }
 
@@ -50,17 +55,34 @@ fn state(number: u64, beacon: Beacon) -> Message {
     Message::State(State { number, time_ms: 1, mark: random(), for_friends: vec![], beacon, also: None })
 }
 
+/// As long as a message on All stations. The server cannot tell with which key it is sealed.
 fn sealed(group: &Group, from: &Session, number: u64) -> Vec<u8> {
     let beacon = Beacon { callsign: "Ada".into(), ..Beacon::default() };
-    group.seal(from, &state(number, beacon)).unwrap()
+    [&number.to_be_bytes()[..], &group.seal(from, &state(number, beacon)).unwrap()].concat()
 }
 
+/// The next frame, but for what a squad's server says after every change of who is in it.
 async fn next(link: &mut Link) -> Option<(u8, Vec<u8>)> {
-    timeout(Duration::from_secs(3), link.from.recv()).await.expect("nothing came")
+    loop {
+        let frame = timeout(Duration::from_secs(3), link.from.recv()).await.expect("nothing came");
+        if !frame.as_ref().is_some_and(|(kind, _)| [kind::LEAD, kind::PAPER].contains(kind)) { return frame }
+    }
 }
 
 async fn quiet(link: &mut Link) -> bool {
-    timeout(Duration::from_millis(300), link.from.recv()).await.is_err()
+    while let Ok(frame) = timeout(Duration::from_millis(300), link.from.recv()).await {
+        if !frame.is_some_and(|(kind, _)| [kind::LEAD, kind::PAPER].contains(&kind)) { return false }
+    }
+    true
+}
+
+/// Everything until it is quiet: who leads, and the newest paper.
+async fn told(link: &mut Link) -> (Key, Vec<u8>) {
+    let (mut lead, mut paper) = ([0; 32], Vec::new());
+    while let Ok(Some((kind, body))) = timeout(Duration::from_millis(300), link.from.recv()).await {
+        match kind { kind::LEAD => lead = body.try_into().unwrap(), kind::PAPER => paper = body, _ => {} }
+    }
+    (lead, paper)
 }
 
 /// Stands between the client and the real server, as Cloudflare does: it ends the HTTP request,
@@ -113,7 +135,7 @@ async fn members_hear_each_other_and_only_their_own_group() {
     let (kind, body) = next(&mut b).await.unwrap();
     assert_eq!((kind, &body[..32]), (kind::MESSAGE, &ada.id()[..]));
     let mut roster = Roster::default();
-    roster.receive(group.open(&ada.id(), &body[32..]).unwrap(), group.room(), &EAR, &ada.id(), 1, Instant::now()).unwrap();
+    roster.receive(group.open(&ada.id(), &body[40..]).unwrap(), group.room(), &EAR, &ada.id(), 1, Instant::now()).unwrap();
     assert_eq!(roster.members[&ada.id()].beacon.callsign, "Ada");
     assert!(quiet(&mut a).await && quiet(&mut e).await && quiet(&mut waiting).await);
     drop(a);
@@ -151,7 +173,7 @@ async fn a_service_in_between_learns_nothing_and_cannot_take_the_servers_place()
     let (real, fake) = (start("http", true).await, start("http", true).await);
     let (group, ada, bob) = (Group::new(random()), Session::new(), Session::new());
     let (address, copy) = middleman(bare(&real)).await;
-    let through = Server { address, fingerprint: real.fingerprint };
+    let through = Server { address, fingerprint: real.fingerprint, pass: None };
     let mut a = enter(&through, &ada, &group).await;
     let mut b = enter(&through, &bob, &group).await;
     let message = sealed(&group, &ada, 1);
@@ -167,7 +189,7 @@ async fn a_service_in_between_learns_nothing_and_cannot_take_the_servers_place()
     }
     // It leads the client to another server.
     let (address, copy) = middleman(bare(&fake)).await;
-    assert!(matches!(Link::open(&Server { address, fingerprint: real.fingerprint }).await, Err(Failure::NotTrusted)));
+    assert!(matches!(Link::open(&Server { address, fingerprint: real.fingerprint, pass: None }).await, Err(Failure::NotTrusted)));
     assert!(!copy.lock().unwrap().is_empty());
     // Without the visitor's address in it, nobody gets in.
     assert!(matches!(Link::open(&real).await, Err(Failure::Unreachable)));
@@ -182,7 +204,7 @@ async fn the_same_port_speaks_https_with_the_servers_own_certificate() {
     enter(&plain, &bob, &group).await;
     assert_eq!(next(&mut a).await, Some((kind::HERE, bob.id().to_vec())));
     for address in [server.address, plain.address] {
-        assert!(matches!(Link::open(&Server { address, fingerprint: random() }).await, Err(Failure::NotTrusted)));
+        assert!(matches!(Link::open(&Server { address, fingerprint: random(), pass: None }).await, Err(Failure::NotTrusted)));
     }
 }
 
@@ -218,7 +240,7 @@ async fn a_copied_certificate_without_its_key_is_refused() {
                 tls.write_all(&versesquawk::relay::frame(kind::CHALLENGE, &[&[0; 32]])).await.ok()?;
                 tls.flush().await.ok()
             });
-            let opened = Link::open(&Server { address, fingerprint }).await.is_ok();
+            let opened = Link::open(&Server { address, fingerprint, pass: None }).await.is_ok();
             (opened, accept.await.unwrap().is_some())
         }
     };
@@ -247,7 +269,7 @@ async fn an_old_connection_gives_way_to_a_new_one_of_the_same_player() {
 async fn who_floods_or_breaks_the_rules_is_thrown_out() {
     let server = server().await;
     let group = Group::new(random());
-    for wrong in [vec![0; SEALED_STATE - 1], vec![0; SEALED_STATE + 1], vec![], vec![0; MAX_FRAME * 3]] {
+    for wrong in [vec![0; SEALED_CALL - 1], vec![0; SEALED_CALL + 1], vec![0; SEALED_STATE], vec![], vec![0; MAX_FRAME * 3]] {
         let mut link = enter(&server, &Session::new(), &group).await;
         let _ = link.send(&wrong).await;
         assert_eq!(next(&mut link).await, None);
@@ -309,7 +331,7 @@ async fn an_address_has_a_limit_and_strangers_get_nothing() {
 #[tokio::test]
 async fn the_api_answers_only_with_the_token_and_only_to_this_computer() {
     use versesquawk::api;
-    let group = api::Group { net: Net::Tacnet, roster: Roster::default(), me: Some(([1; 32], Beacon { callsign: "Ada".into(), ..Beacon::default() })), server: "x:1".into(), connected: true, silent: 0, away: 0 };
+    let group = api::Group { net: Net::Tacnet, roster: Roster::default(), me: Some(([1; 32], Beacon { callsign: "Ada".into(), ..Beacon::default() })), server: "x:1".into(), connected: true, silent: 0, away: 0, session: None, lead: None };
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let board = api::Board::default();
@@ -384,6 +406,20 @@ async fn come_in(server: &Server, name: Name, host: (&mut Link, &mut Squad), sec
     Some((link, squad))
 }
 
+/// What a member's program does with a change.
+fn follow(squad: &mut Squad, body: &[u8]) -> Option<Change> {
+    let (from, rest) = body.split_first_chunk::<32>()?;
+    let (comes, rest) = rest[8..].split_first_chunk::<32>()?;
+    let (gone, change) = rest[1..].split_at(usize::from(rest[0]) * 32);
+    squad.follow(from, change, About { comes: Some(comes).filter(|id| **id != [0; 32]), gone: gone.as_chunks::<32>().0 })
+}
+
+async fn back(server: &Server, name: Name, squad: &Squad, paper: &[u8]) -> Link {
+    let mut link = Link::open(server).await.unwrap();
+    link.enter(kind::RESUME, &squad.me, &room_of(&name), &[&squad.epoch().to_be_bytes(), paper].concat()).await.unwrap();
+    link
+}
+
 fn secrets() -> Secrets {
     Secrets { version: 1, short: *b"83TF", long: random() }
 }
@@ -439,7 +475,7 @@ async fn a_lost_member_can_come_back_for_a_while_and_not_later() {
     let mut b = Link::open(&server).await.unwrap();
     b.enter(kind::RESUME, &bob.me, &room_of(&name), &bob.epoch().to_be_bytes()).await.unwrap();
     let Some((kind::CHANGE, body)) = next(&mut b).await else { panic!() };
-    assert_eq!(bob.follow(body[..32].try_into().unwrap(), &body[40..]).unwrap().came, [carol.me.id()]);
+    assert_eq!(follow(&mut bob, &body).unwrap().came, [carol.me.id()]);
     assert_eq!(next(&mut b).await, Some((kind::JOINED, vec![])));
     assert_eq!(next(&mut a).await, Some((kind::HERE, bob.me.id().to_vec())));
     a.send(&ada.seal(&say("Ada")).unwrap()).await.unwrap();
@@ -483,25 +519,327 @@ async fn only_the_next_change_counts_and_only_from_a_member() {
     assert_eq!(next(&mut a).await, Some((kind::STALE, (number - 1).to_be_bytes().to_vec())));
     a.change(number, Some(&random()), &change, &[]).await.unwrap();
     assert_eq!(next(&mut a).await, Some((kind::STALE, number.to_be_bytes().to_vec())));
+    // Nor for somebody who still has a place.
+    a.change(number, None, &change, &bob.me.id()).await.unwrap();
+    assert_eq!(next(&mut a).await, Some((kind::STALE, number.to_be_bytes().to_vec())));
     assert!(quiet(&mut b).await);
     a.change(number, None, &change, &[]).await.unwrap();
     ada.accepted().unwrap();
     let Some((kind::CHANGE, body)) = next(&mut b).await else { panic!() };
-    assert!(bob.follow(body[..32].try_into().unwrap(), &body[40..]).unwrap().out);
+    assert_eq!(follow(&mut bob, &body), None, "the server was told something else than what it is");
     assert_eq!(next(&mut a).await.unwrap().0, kind::CHANGE);
-    // Bob still has the connection, and gets what is sent. But he has no key to it any more.
-    a.send(&ada.seal(&say("later")).unwrap()).await.unwrap();
-    let (_, body) = next(&mut b).await.unwrap();
-    assert_eq!(heard(&mut bob, &body), None);
-    // The server hears who is out, and ends that as well.
-    let change = ada.renew().unwrap();
-    a.change(number + 1, None, &change, &bob.me.id()).await.unwrap();
-    assert_eq!(next(&mut b).await.unwrap().0, kind::CHANGE);
+}
+
+#[tokio::test]
+async fn only_who_leads_takes_others_out() {
+    let server = server().await;
+    let (mut a, mut ada, name) = found(&server).await;
+    let secrets = secrets();
+    let (mut b, mut bob) = come_in(&server, name, (&mut a, &mut ada), &secrets, Secret::Long(secrets.long)).await.unwrap();
+    let (mut c, mut carol) = come_in(&server, name, (&mut a, &mut ada), &secrets, Secret::Long(secrets.long)).await.unwrap();
+    while let Some((kind, body)) = next(&mut b).await {
+        if kind == kind::CHANGE { follow(&mut bob, &body).unwrap(); break }
+    }
+    for link in [&mut a, &mut b, &mut c] { assert_eq!(told(link).await.0, ada.me.id()) }
+    // Bob asks for it, and then says that Ada has gone.
+    b.write(kind::TAKE, &[&ada.me.id()]).await.unwrap();
+    let change = bob.remove(&[ada.me.id()]).unwrap();
+    bob.withdraw();
+    b.change(bob.epoch(), None, &change, &ada.me.id()).await.unwrap();
+    assert_eq!(next(&mut b).await, Some((kind::STALE, bob.epoch().to_be_bytes().to_vec())));
+    assert!(quiet(&mut a).await && quiet(&mut c).await);
+    // Ada does it. Bob hears that it was her, and nothing after it.
+    a.write(kind::TAKE, &[&bob.me.id(), &ada.me.id(), &random::<32>()]).await.unwrap();
+    let told_all = (kind::TAKE, [ada.me.id(), bob.me.id()].concat());
+    for link in [&mut a, &mut b, &mut c] { assert_eq!(next(link).await.as_ref(), Some(&told_all)) }
     assert_eq!(next(&mut b).await, None);
+    let mut b = back(&server, name, &bob, &[]).await;
+    assert_eq!(next(&mut b).await, Some((kind::NOBODY, vec![])));
+    let change = ada.remove(&[bob.me.id()]).unwrap();
+    a.change(ada.epoch(), None, &change, &bob.me.id()).await.unwrap();
+    ada.accepted().unwrap();
+    let Some((kind::CHANGE, body)) = next(&mut c).await else { panic!() };
+    assert_eq!(follow(&mut carol, &body).unwrap().went, [bob.me.id()]);
+    // When Ada goes, Carol leads.
+    a.leave().await.unwrap();
+    assert_eq!(told(&mut c).await.0, carol.me.id());
+}
+
+/// Servers with one certificate: each one is the one before it after a restart.
+async fn restarts(count: usize, seat: Duration) -> Vec<Server> {
+    let certificate = serde_json::to_string(&Certificate::new().unwrap()).unwrap();
+    let mut servers = Vec::new();
+    for _ in 0..count {
+        let certificate: Certificate = serde_json::from_str(&certificate).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        servers.push(Server { address: format!("http://{}", listener.local_addr().unwrap()), fingerprint: certificate.fingerprint(), pass: None });
+        tokio::spawn(async move { serve(listener, &certificate, Rules { seat, ..Rules::default() }).await });
+    }
+    servers
+}
+
+/// All frames until it is quiet, and whether the connection has ended.
+async fn all(link: &mut Link) -> (Vec<(u8, Vec<u8>)>, bool) {
+    let mut frames = Vec::new();
+    loop {
+        match timeout(Duration::from_millis(300), link.from.recv()).await {
+            Ok(Some(frame)) => frames.push(frame),
+            Ok(None) => return (frames, true),
+            Err(_) => return (frames, false),
+        }
+    }
+}
+
+#[tokio::test]
+async fn after_a_restart_only_the_members_find_together_again() {
+    let servers = restarts(2, SEAT).await;
+    let (before, after) = (&servers[0], &servers[1]);
+    let (mut a, mut ada, name) = found(before).await;
+    let secrets = secrets();
+    let (mut b, mut bob) = come_in(before, name, (&mut a, &mut ada), &secrets, Secret::Long(secrets.long)).await.unwrap();
+    let (mut c, carol) = come_in(before, name, (&mut a, &mut ada), &secrets, Secret::Long(secrets.long)).await.unwrap();
+    while let Some((kind, body)) = next(&mut b).await {
+        if kind == kind::CHANGE { follow(&mut bob, &body).unwrap(); break }
+    }
+    let old = told(&mut c).await.1;
+    // Ada takes Carol out, and there is a new key.
+    a.write(kind::TAKE, &[&carol.me.id()]).await.unwrap();
+    let change = ada.remove(&[carol.me.id()]).unwrap();
+    a.change(ada.epoch(), None, &change, &carol.me.id()).await.unwrap();
+    ada.accepted().unwrap();
+    while let Some((kind, body)) = next(&mut b).await {
+        if kind == kind::CHANGE { follow(&mut bob, &body).unwrap(); break }
+    }
+    let (one, two) = (told(&mut a).await.1, told(&mut b).await.1);
+    assert!(!old.is_empty() && one == two && one != old);
+    // While the server still runs, a paper is worth nothing.
+    assert_eq!(next(&mut back(before, name, &carol, &old).await).await, Some((kind::NOBODY, vec![])));
+    // Afterwards a changed one is worth nothing either, nor one that names others, nor one for another squad.
+    let mut changed = one.clone();
+    changed[60] ^= 1;
+    let stranger = Squad::found(Session::new()).unwrap();
+    for (name, squad, paper) in [(name, &ada, &changed), (name, &ada, &vec![]), (name, &stranger, &one), (name, &carol, &one), (*b"AAAAA", &ada, &one)] {
+        assert_eq!(next(&mut back(after, name, squad, paper).await).await, Some((kind::NOBODY, vec![])));
+    }
+    // Carol is the first, with her old one. She gets in, but nobody can knock at her door.
+    let mut c = back(after, name, &carol, &old).await;
+    assert_eq!(next(&mut c).await, Some((kind::JOINED, vec![1])));
+    let mut late = Link::open(after).await.unwrap();
+    late.enter(kind::KNOCK, &Session::new(), &room_of(&name), &[0; 34]).await.unwrap();
+    assert_eq!(next(&mut late).await, Some((kind::FULL, vec![])));
+    // When somebody comes who really is in the squad, she is out.
+    let mut b = back(after, name, &bob, &two).await;
+    assert_eq!(next(&mut b).await, Some((kind::JOINED, vec![1])));
+    assert_eq!(next(&mut b).await, Some((kind::AWAY, ada.me.id().to_vec())), "and not Carol");
+    while let Some((kind, _)) = next(&mut c).await {
+        if kind == kind::NOBODY { break }
+        assert_eq!(kind, kind::AWAY);
+    }
+    assert_eq!(next(&mut c).await, None);
+    assert_eq!(next(&mut back(after, name, &carol, &old).await).await, Some((kind::NOBODY, vec![])), "nor does she get in again");
+    let mut a = back(after, name, &ada, &one).await;
+    assert_eq!(next(&mut a).await, Some((kind::JOINED, vec![1])));
+    assert_eq!(next(&mut b).await, Some((kind::HERE, ada.me.id().to_vec())));
+    // The key is the one from before, and Ada still leads.
+    assert_eq!(told(&mut b).await.0, ada.me.id());
+    a.send(&ada.seal(&say("Ada")).unwrap()).await.unwrap();
+    let (kind, body) = next(&mut b).await.unwrap();
+    assert_eq!((kind, heard(&mut bob, &body)), (kind::MESSAGE, Some("Ada".into())));
+    // Who does not come back loses the place, as always.
+    drop(b);
+    assert_eq!(next(&mut a).await, Some((kind::HERE, bob.me.id().to_vec())));
+    assert_eq!(next(&mut a).await, Some((kind::AWAY, bob.me.id().to_vec())));
+    assert_eq!(next(&mut a).await, Some((kind::GONE, bob.me.id().to_vec())));
 }
 
 #[test]
 fn a_key_does_not_show_in_the_room() {
     let key: Key = random();
     assert_ne!(Group::new(key).room(), &key);
+}
+
+/// Two who are tuned in, and a third who has the shard's id and sits in the room, but says no hello. And a
+/// server that gives everything to everybody.
+#[tokio::test]
+async fn on_all_stations_a_key_reaches_only_its_listener() {
+    let server = server().await;
+    let group = Group::stations(&server.fingerprint, "made_up_1").unwrap();
+    let (ada, bob, eve) = (Session::new(), Session::new(), Session::new());
+    let now = Instant::now();
+    let (mut adas, mut bobs, mut eves) = (Visit::new(ada.id(), now), Visit::new(bob.id(), now), Visit::new(eve.id(), now));
+    let mut e = enter(&server, &eve, &group).await;
+    let mut a = enter(&server, &ada, &group).await;
+    a.send(&adas.enter(&group, &ada, now).unwrap()).await.unwrap();
+    let mut b = enter(&server, &bob, &group).await;
+    // Bob came later. The server has kept Ada's hello for him.
+    b.send(&bobs.enter(&group, &bob, now).unwrap()).await.unwrap();
+    let hear = async |link: &mut Link, wanted: u8| loop {
+        let (kind, body) = next(link).await.unwrap();
+        if kind == wanted { return (<Key>::try_from(&body[..32]).unwrap(), body[32..].to_vec()) }
+    };
+    let (id, hello) = hear(&mut b, kind::MESSAGE).await;
+    assert!(bobs.meet(&group, &id, &hello) && id == ada.id());
+    let (id, hello) = hear(&mut a, kind::MESSAGE).await;
+    assert!(adas.meet(&group, &id, &hello) && id == bob.id());
+    let keys = adas.serve(true, now).unwrap();
+    assert_eq!(keys.len(), 24 + 32 + SLOT, "Eve has said no hello, so there is nothing for her");
+    a.write(kind::KEYS, &[&keys]).await.unwrap();
+    let said = adas.seal(&group, &ada, &state(1, Beacon { callsign: "Ada".into(), ..Beacon::default() })).unwrap();
+    a.send(&said).await.unwrap();
+    let (id, key) = hear(&mut b, kind::KEYS).await;
+    assert!(matches!(bobs.take(&group, &id, &key), Call::Early));
+    let (_, message) = hear(&mut b, kind::MESSAGE).await;
+    assert!(matches!(bobs.hear(&group, &id, &message), Call::Message(Message::State(state)) if state.beacon.callsign == "Ada"));
+    // Eve has heard both hellos and the message, but no key.
+    let mut heard = Vec::new();
+    while let Ok(Some(frame)) = timeout(Duration::from_millis(300), e.from.recv()).await { heard.push(frame) }
+    assert_eq!(heard.iter().map(|(kind, _)| *kind).collect::<Vec<_>>(), [kind::HERE, kind::MESSAGE, kind::HERE, kind::MESSAGE, kind::MESSAGE]);
+    // Even if the server gives her Bob's, and she says hello to herself now, it opens nothing.
+    assert!(eves.meet(&group, &ada.id(), &heard[1].1[32..]));
+    assert!(matches!(eves.take(&group, &ada.id(), &key), Call::Bad));
+    assert!(matches!(eves.hear(&group, &ada.id(), &message), Call::Early) && group.open(&ada.id(), &message[8..]).is_none());
+    // No keys on a net that has none, and no nonsense.
+    for (kind, room, wrong) in [(kind::JOIN, *Group::iff(&server.fingerprint).room(), keys.clone()), (kind::TUNE, *group.room(), keys[1..].to_vec())] {
+        let mut link = Link::open(&server).await.unwrap();
+        link.enter(kind, &Session::new(), &room, &[]).await.unwrap();
+        link.write(kind::KEYS, &[&wrong]).await.unwrap();
+        timeout(Duration::from_secs(3), async { while link.from.recv().await.is_some() {} }).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn nobody_gets_into_a_private_server_without_its_pass() {
+    let server = start_with("http", Rules { pass: Some(random()), seat: SEAT, ..Rules::default() }).await;
+    for pass in [None, Some(random())] {
+        assert!(matches!(Link::open(&Server { pass, ..server.clone() }).await, Err(Failure::Private)));
+    }
+    let (_a, _, _) = found(&server).await;
+    // The way through the code is the same for an invite.
+    let invite = Code::read(&Code::Invite(server.clone(), *b"K7M2Q", random()).write()).ok().unwrap();
+    assert!(matches!(invite, Code::Invite(named, ..) if named == server));
+    // Whoever leaves the pass out and only waits or knocks gets the same answer. What somebody else has shown is
+    // for their connection only.
+    let old = versesquawk::relay::show_pass(&server.pass.unwrap(), &server.fingerprint, &random());
+    for (kind, body) in [(kind::WAIT, &[][..]), (kind::JOIN, &[0; 128]), (kind::PASS, &old), (kind::PASS, &[])] {
+        let mut tls = bare_link(&server).await;
+        let (first, challenge) = versesquawk::relay::read_frame(&mut tls).await.unwrap();
+        assert_eq!((first, challenge.len(), challenge[32]), (kind::CHALLENGE, 33, 1));
+        tls.write_all(&versesquawk::relay::frame(kind, &[body])).await.unwrap();
+        tls.flush().await.unwrap();
+        assert_eq!(versesquawk::relay::read_frame(&mut tls).await.unwrap(), (kind::PRIVATE, vec![]));
+        assert!(versesquawk::relay::read_frame(&mut tls).await.is_err());
+    }
+}
+
+/// The server's TLS, and nothing of the client above it.
+async fn bare_link(server: &Server) -> tokio_rustls::client::TlsStream<Box<dyn versesquawk::web::Stream>> {
+    use tokio_rustls::rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+    use tokio_rustls::rustls::{pki_types::*, *};
+    #[derive(Debug)]
+    struct Any;
+    impl ServerCertVerifier for Any {
+        fn verify_server_cert(&self, _: &CertificateDer<'_>, _: &[CertificateDer<'_>], _: &ServerName<'_>, _: &[u8], _: UnixTime) -> Result<ServerCertVerified, Error> { Ok(ServerCertVerified::assertion()) }
+        fn verify_tls12_signature(&self, _: &[u8], _: &CertificateDer<'_>, _: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, Error> { Ok(HandshakeSignatureValid::assertion()) }
+        fn verify_tls13_signature(&self, _: &[u8], _: &CertificateDer<'_>, _: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, Error> { Ok(HandshakeSignatureValid::assertion()) }
+        fn supported_verify_schemes(&self) -> Vec<SignatureScheme> { versesquawk::relay::provider().signature_verification_algorithms.supported_schemes() }
+    }
+    let address = versesquawk::codes::Address::read(&server.address).unwrap();
+    let outside = versesquawk::web::connect(&address, server.fingerprint).await.unwrap();
+    let mut config = ClientConfig::builder_with_provider(versesquawk::relay::provider()).with_protocol_versions(&[&version::TLS13]).unwrap().dangerous().with_custom_certificate_verifier(Arc::new(Any)).with_no_client_auth();
+    config.alpn_protocols = vec![versesquawk::relay::ALPN.to_vec()];
+    tokio_rustls::TlsConnector::from(Arc::new(config)).connect(ServerName::try_from("x.invalid").unwrap(), outside).await.unwrap()
+}
+
+#[tokio::test]
+async fn a_member_comes_back_even_if_the_server_is_full() {
+    let server = start_with("http", Rules { places: 2, seat: SEAT, ..Rules::default() }).await;
+    let (mut a, mut ada, name) = found(&server).await;
+    let secrets = secrets();
+    let (b, bob) = come_in(&server, name, (&mut a, &mut ada), &secrets, Secret::Long(secrets.long)).await.unwrap();
+    drop(b);
+    assert_eq!(next(&mut a).await, Some((kind::AWAY, bob.me.id().to_vec())));
+    // Somebody else takes the place that is free now, and stays.
+    let _eve = enter(&server, &Session::new(), &Group::new(random())).await;
+    let mut late = Link::open(&server).await.unwrap();
+    late.enter(kind::TUNE, &Session::new(), Group::new(random()).room(), &[]).await.unwrap();
+    assert_eq!(next(&mut late).await, Some((kind::FULL, vec![])));
+    let mut b = Link::open(&server).await.unwrap();
+    b.enter(kind::RESUME, &bob.me, &room_of(&name), &bob.epoch().to_be_bytes()).await.unwrap();
+    assert_eq!(next(&mut b).await, Some((kind::JOINED, vec![])));
+    // The place is his again, for whatever comes next.
+    b.wait().await.unwrap();
+    assert_eq!(next(&mut b).await.unwrap().0, kind::HERE);
+    assert!(quiet(&mut b).await);
+    // And nobody can say it who is no member.
+    let mut eve = Link::open(&server).await.unwrap();
+    eve.enter(kind::RESUME, &Session::new(), &room_of(&name), &bob.epoch().to_be_bytes()).await.unwrap();
+    assert_eq!(next(&mut eve).await, Some((kind::NOBODY, vec![])));
+}
+
+#[tokio::test]
+async fn one_member_cannot_flood_the_changes() {
+    let servers = restarts(3, SEAT * 10).await;
+    let (mut a, mut ada, name) = found(&servers[0]).await;
+    let secrets = secrets();
+    let (mut b, bob) = come_in(&servers[0], name, (&mut a, &mut ada), &secrets, Secret::Long(secrets.long)).await.unwrap();
+    let (one, two) = (told(&mut a).await.1, told(&mut b).await.1);
+    // As long as a frame may be. The server adds something to it, and then nobody could read it.
+    b.change(bob.epoch(), None, &vec![0; MAX_FRAME - 1 - 44], &[]).await.unwrap();
+    assert!(all(&mut b).await.1);
+    assert!(!all(&mut a).await.1);
+    // After a restart Bob is first, and tries to push out what Ada needs: with large changes, and with many.
+    for (server, count, size) in [(&servers[1], 7, 48_000), (&servers[2], 300, 1)] {
+        let mut b = back(server, name, &bob, &two).await;
+        assert_eq!(next(&mut b).await.unwrap().0, kind::JOINED);
+        for n in 0..count { if b.change(bob.epoch() + n, None, &vec![0; size], &[]).await.is_err() { break } }
+        let (frames, ended) = all(&mut b).await;
+        assert!(ended && frames.iter().filter(|(kind, _)| *kind == kind::CHANGE).count() < 100);
+        let (frames, ended) = all(&mut back(server, name, &ada, &one).await).await;
+        assert!(!ended && frames.contains(&(kind::JOINED, vec![1])));
+    }
+}
+
+#[tokio::test]
+async fn who_was_taken_out_gets_no_better_paper_from_a_restart() {
+    let servers = restarts(3, SEAT * 10).await;
+    let (mut a, mut ada, name) = found(&servers[0]).await;
+    let secrets = secrets();
+    let (mut c, carol) = come_in(&servers[0], name, (&mut a, &mut ada), &secrets, Secret::Long(secrets.long)).await.unwrap();
+    let old = told(&mut c).await.1;
+    a.write(kind::TAKE, &[&carol.me.id()]).await.unwrap();
+    let change = ada.remove(&[carol.me.id()]).unwrap();
+    a.change(ada.epoch(), None, &change, &carol.me.id()).await.unwrap();
+    ada.accepted().unwrap();
+    let newest = told(&mut a).await.1;
+    // Carol is there before Ada, and makes changes that are none.
+    let mut c = back(&servers[1], name, &carol, &old).await;
+    for n in 0..3 { c.change(carol.epoch() + n, None, &[0; 10], &[]).await.unwrap() }
+    let (frames, _) = all(&mut c).await;
+    assert!(frames.contains(&(kind::JOINED, vec![1])) && frames.iter().all(|(kind, _)| *kind != kind::PAPER));
+    // After the next restart she has only the old one, and Ada stays.
+    let mut a = back(&servers[2], name, &ada, &newest).await;
+    assert_eq!(next(&mut a).await, Some((kind::JOINED, vec![1])));
+    assert_eq!(next(&mut back(&servers[2], name, &carol, &old).await).await, Some((kind::NOBODY, vec![])));
+    let (frames, ended) = all(&mut a).await;
+    assert!(!ended && frames.iter().any(|(kind, _)| *kind == kind::PAPER), "alone in it, so there is a new paper");
+}
+
+#[tokio::test]
+async fn a_change_that_gives_a_newcomer_no_key_is_left_out() {
+    let server = server().await;
+    let (mut a, mut ada, name) = found(&server).await;
+    let eve = Session::new();
+    let mut e = Link::open(&server).await.unwrap();
+    e.enter(kind::KNOCK, &eve, &room_of(&name), &[0; 34]).await.unwrap();
+    assert_eq!(next(&mut a).await.unwrap().0, kind::KNOCK);
+    let change = ada.renew().unwrap();
+    a.change(ada.epoch(), Some(&eve.id()), &change, &[]).await.unwrap();
+    // The server cannot know it. The members do: see `a_change_is_about_nobody_but_those_whom_the_server_named`.
+    // And who leads takes out whoever has a place and no key, see `keep_house`.
+    let (frames, _) = all(&mut a).await;
+    assert!(frames.contains(&(kind::HERE, eve.id().to_vec())));
+    ada.withdraw();
+    a.write(kind::TAKE, &[&eve.id()]).await.unwrap();
+    let (frames, ended) = all(&mut e).await;
+    assert!(ended && frames.iter().any(|(kind, _)| *kind == kind::TAKE));
 }

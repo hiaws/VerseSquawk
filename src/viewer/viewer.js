@@ -47,15 +47,16 @@ function draw(group) {
   body.replaceChildren();
   line(body, group.me, ["you"], "sent");
   for (const m of group.contacts) {
-    line(body, m, [m.nets.map((net) => ({ tacnet: "Tacnet", iff: "IFF", stations: "All stations" })[net] ?? net).join(" + "), m.friend && "friend: " + m.friend_name], m.lost ? "last seen " + Math.floor(m.age_s / 60) + ":" + String(m.age_s % 60).padStart(2, "0") + " ago" : m.age_s < 18 ? "just now" : m.age_s + " s ago");
+    line(body, m, [m.nets.map((net) => ({ tacnet: "Tacnet", iff: "IFF", stations: "All stations" })[net] ?? net).join(" + "), m.friend && "friend: " + m.friend_name, m.note], m.lost ? "last seen " + Math.floor(m.age_s / 60) + ":" + String(m.age_s % 60).padStart(2, "0") + " ago" : m.age_s < 18 ? "just now" : m.age_s + " s ago");
   }
   $("list").hidden = false;
   const others = group.contacts.length;
   $("state").textContent = group.demo ? "Demo: everybody here is made up. Switch it off in VerseSquawk to see your contacts." : Object.values(group.nets).some((net) => net && !net.connected) ? "A server cannot be reached. Trying again."
     : others === 0 ? "Nobody else is here yet." : others === 1 ? "1 other player is here." : others + " other players are here.";
   const { silent = 0, away = 0 } = group.nets.tacnet || {};
-  $("silent").hidden = silent + away === 0;
-  $("silent").textContent = [silent && silent + " in the squad can read you, but do not say who they are.", away && away + " lost the connection, their place is kept for 5 minutes."].filter(Boolean).join(" ");
+  const tuned = group.nets.stations?.silent ?? 0;
+  $("silent").hidden = silent + away + tuned === 0;
+  $("silent").textContent = [silent && silent + " in the squad can read you, but do not say who they are.", away && away + " lost the connection, their place is kept for 5 minutes.", tuned && tuned + " on your shard can read you, but say nothing."].filter(Boolean).join(" ");
 }
 
 function hide(message) {

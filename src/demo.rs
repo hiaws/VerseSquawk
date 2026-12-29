@@ -144,7 +144,7 @@ impl Demo {
     pub fn new(cast: Cast, now: Instant) -> Demo {
         let cast = Cast { friends: cast.friends.min(MOST), squad: cast.squad.min(MOST), strangers: cast.strangers.min(MOST), ..cast };
         let board = Board::default();
-        let seats = Net::ALL.map(|net| board.seat(Group { net, roster: Roster::default(), me: None, server: "https://demo.invalid".into(), connected: true, silent: 0, away: 0 }));
+        let seats = Net::ALL.map(|net| board.seat(Group { net, roster: Roster::default(), me: None, server: "https://demo.invalid".into(), connected: true, silent: 0, away: 0, session: None, lead: Some(id(Net::Tacnet, 0, 0)) }));
         let demo = Demo { board, seats, began: now, cast };
         demo.play(now);
         demo
@@ -163,7 +163,7 @@ impl Demo {
                 // A sign of life comes every 15 seconds, and at once if something changes.
                 let age = lost.unwrap_or(if matches!(who, 1..=4) { t % 2 } else { (t + u64::from(who) * 4) % 15 });
                 let also = (net != Net::Stations && who == NOMAD && self.cast.strangers > 0).then(|| id(Net::Stations, NOMAD, 0));
-                (id(net, who, life), Member { beacon, friend, heard: now.checked_sub(Duration::from_secs(age)).unwrap_or(now), away: lost.is_some(), also })
+                (id(net, who, life), Member { beacon, friend, heard: now.checked_sub(Duration::from_secs(age)).unwrap_or(now), since: now, away: lost.is_some(), also })
             }).collect();
             let me = if net == Net::Stations { only("Demo Me", None) } else { landed("Me", "Drake Cutlass Black", "Stanton > Hurston > Lorville") };
             group.me = Some((id(net, 0, 0), me));
@@ -308,7 +308,7 @@ mod tests {
     fn the_demo_never_touches_what_is_real() {
         let board = Board::default();
         board.demo(Some(Cast::default()), Instant::now());
-        assert!(board.snapshot()["contacts"].as_array().unwrap().is_empty() && board.on_stations().is_none() && board.has_demo());
+        assert!(board.snapshot()["contacts"].as_array().unwrap().is_empty() && board.vouch(&[0; 32], &[0; 32]).is_none() && board.has_demo());
         board.demo(None, Instant::now());
         let all = board.contacts_json(Instant::now());
         assert!(all["demo"] == false && all["contacts"].as_array().unwrap().is_empty() && all["me"].is_null());

@@ -1,6 +1,6 @@
 [package]
 name = "versesquawk-board"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2021"
 rust-version = "1.94"
 description = "Shows everybody whom VerseSquawk receives, for up to a hundred people. Read only. Unofficial prototype."

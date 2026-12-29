@@ -12,7 +12,7 @@ const s = { all: null, at: 0, off: 'waiting', address: '', filter: 'all', find: 
 
 // ---- what a contact is
 
-const nameOf = (m) => m.callsign || m.friend_name || m.handle || 'No name';
+const nameOf = (m) => (m.callsign || m.friend_name ? m.name : '') || m.callsign || m.friend_name || m.handle || 'No name';
 const down = (m) => m.status === 'downed' || m.status === 'dead', alertOf = (m) => !m.lost && m.condition?.alert || '';
 const age = (m) => m.age_s + Math.floor((performance.now() - s.at) / 1000);
 const mean = (list) => list?.length ? Math.round(list.reduce((a, b) => a + b) / list.length) : undefined;

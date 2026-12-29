@@ -1,6 +1,6 @@
 [package]
 name = "versesquawk"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2021"
 rust-version = "1.94"
 description = "Shares ship, place and status with a squad, end-to-end encrypted. Unofficial prototype."
@@ -48,6 +48,7 @@ webpki-roots = "1"
 wry = { version = "0.58.2", default-features = false, features = ["os-webview"], optional = true }
 x25519-dalek = { version = "3.0.0", features = ["static_secrets", "zeroize"] }
 zeroize = "1.9.2"
+unicode-normalization = "0.1.26"
 
 # The client's update for Windows is a .zip.
 [target.'cfg(windows)'.dependencies]
@@ -74,4 +75,8 @@ overflow-checks = true
 [profile.dev.package.argon2]
 opt-level = 3
 [profile.dev.package.blake2]
+opt-level = 3
+[profile.dev.package.curve25519-dalek]
+opt-level = 3
+[profile.dev.package.sha2]
 opt-level = 3

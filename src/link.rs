@@ -2,7 +2,7 @@
 //! the player trusts. No authority and no name can stand in for it.
 use crate::codes::{Address, Key, Server};
 use crate::crypto::Session;
-use crate::relay::{fingerprint, frame, kind, provider, read_frame, ALPN};
+use crate::relay::{fingerprint, frame, kind, provider, read_frame, show_pass, ALPN, ONLY_BACK, PRIVATE};
 use crate::web;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -59,6 +59,10 @@ pub enum Failure {
     NotTrusted,
     /// It speaks another protocol, so one of the two is of another version.
     OtherVersion,
+    /// It is private, and we have no pass for it or an old one.
+    Private,
+    /// It has no place for us at the moment.
+    Full,
     Unreachable,
 }
 
@@ -73,6 +77,8 @@ pub struct Link {
     pub from: mpsc::Receiver<(u8, Vec<u8>)>,
     /// When we last sent anything.
     pub wrote: Instant,
+    /// The server is full, and takes only those who come back to their squad.
+    pub only_back: bool,
 }
 
 impl Link {
@@ -146,15 +152,27 @@ async fn connect(server: &Server, protocol: &[u8]) -> Result<Link, Failure> {
         Some(rustls::Error::AlertReceived(rustls::AlertDescription::NoApplicationProtocol)) => Failure::OtherVersion,
         _ => Failure::Unreachable,
     })?;
-    let (mut from, to) = tokio::io::split(tls);
-    let (first, challenge) = read_frame(&mut from).await.map_err(gone)?;
-    let challenge: Key = challenge.try_into().map_err(|_| Failure::Unreachable)?;
-    if first != kind::CHALLENGE {
-        return Err(Failure::Unreachable);
+    let (mut from, mut to) = tokio::io::split(tls);
+    let (first, body) = read_frame(&mut from).await.map_err(gone)?;
+    let (challenge, says) = match (first, body.split_first_chunk::<32>()) {
+        (kind::CHALLENGE, Some((challenge, says))) => (*challenge, says.first().copied().unwrap_or(0)),
+        (kind::FULL, _) => return Err(Failure::Full),
+        _ => return Err(Failure::Unreachable),
+    };
+    let mut only_back = says & ONLY_BACK != 0;
+    if says & PRIVATE != 0 {
+        let pass = server.pass.as_ref().ok_or(Failure::Private)?;
+        to.write_all(&frame(kind::PASS, &[&show_pass(pass, &server.fingerprint, &challenge)])).await.map_err(gone)?;
+        to.flush().await.map_err(gone)?;
+        match read_frame(&mut from).await.map_err(gone)? {
+            (kind::PASS, trial) => only_back = trial == [1],
+            (kind::FULL, _) => return Err(Failure::Full),
+            _ => return Err(Failure::Private),
+        }
     }
     let (pass_on, frames) = mpsc::channel(64);
     tokio::spawn(receive(from, pass_on));
-    Ok(Link { to, server: server.fingerprint, challenge, from: frames, wrote: Instant::now() })
+    Ok(Link { to, server: server.fingerprint, challenge, from: frames, wrote: Instant::now(), only_back })
 }
 
 async fn receive(mut from: ReadHalf<Stream>, pass_on: mpsc::Sender<(u8, Vec<u8>)>) {

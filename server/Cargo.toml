@@ -1,6 +1,6 @@
 [package]
 name = "versesquawk-server"
-version = "0.6.0" # its own: it can stay behind the client's, or be ahead
+version = "0.7.0" # its own: it can stay behind the client's, or be ahead
 edition = "2021"
 rust-version = "1.94"
 description = "Passes on sealed messages between VerseSquawk clients. It cannot read them. Unofficial prototype."

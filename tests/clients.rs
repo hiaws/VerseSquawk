@@ -1,4 +1,5 @@
 //! The real client against the real server. Only the game is played by the test.
+use std::net::SocketAddr;
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex};
 use std::thread::{sleep, spawn, JoinHandle};
@@ -9,16 +10,17 @@ use tokio::sync::{mpsc, watch, Notify};
 use versesquawk::api::Board;
 use versesquawk::codes::{read_short, Code, Key, Name, Server};
 use versesquawk::comms::{self, Act, Controls, Den, Event};
-use versesquawk::crypto::Session;
+use versesquawk::crypto::{nothing_for_friends, Message, Session, State};
 use versesquawk::friends::{Friend, Identity};
 use versesquawk::knock::{Knocking, Place, Secret};
 use versesquawk::link::{Failure, Link};
-use versesquawk::model::{Choice, Net};
-use versesquawk::relay::{kind, serve, Certificate};
+use versesquawk::model::{Beacon, Choice, Net};
+use versesquawk::relay::{kind, serve, Certificate, Rules};
 use versesquawk::share::{Entry, Orders, Plan};
 use versesquawk::sighting::{Ending, Game, Sighting};
 use versesquawk::squad::{room_of, Newcomer, Secrets, Squad, Talk};
 use versesquawk::vault::Profile;
+use versesquawk::wire::Also;
 
 const PATIENCE: Duration = Duration::from_secs(12);
 
@@ -26,31 +28,66 @@ const PATIENCE: Duration = Duration::from_secs(12);
 struct Place1 {
     server: Server,
     cut: Arc<Notify>,
+    /// Where the server listens now, with which certificate and rules, and in which runtime.
+    to: Arc<Mutex<SocketAddr>>,
+    certificate: String,
+    rules: Rules,
+    runs: Option<tokio::runtime::Runtime>,
     _runtime: tokio::runtime::Runtime,
 }
 
+fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap()
+}
+
+fn run(certificate: &str, rules: Rules) -> (SocketAddr, tokio::runtime::Runtime) {
+    let runtime = runtime();
+    let certificate: Certificate = serde_json::from_str(certificate).unwrap();
+    let inner = runtime.block_on(TcpListener::bind("127.0.0.1:0")).unwrap();
+    let to = inner.local_addr().unwrap();
+    runtime.spawn(async move { serve(inner, &certificate, rules).await });
+    (to, runtime)
+}
+
+impl Place1 {
+    /// The server ends, forgets everything, and starts again.
+    fn restart(&mut self) {
+        self.runs.take().unwrap().shutdown_timeout(Duration::from_secs(1));
+        self.cut.notify_waiters();
+        let (to, runs) = run(&self.certificate, self.rules.clone());
+        *self.to.lock().unwrap() = to;
+        self.runs = Some(runs);
+    }
+}
+
 fn server() -> Place1 {
-    let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    server_with(Rules::default())
+}
+
+fn server_with(rules: Rules) -> Place1 {
+    let runtime = runtime();
     let cut = Arc::new(Notify::new());
+    let made = Certificate::new().unwrap();
+    let certificate = serde_json::to_string(&made).unwrap();
+    let (to, runs) = run(&certificate, rules.clone());
+    let to = Arc::new(Mutex::new(to));
     let server = runtime.block_on(async {
-        let certificate = Certificate::new().unwrap();
-        let (inner, outer) = (TcpListener::bind("127.0.0.1:0").await.unwrap(), TcpListener::bind("127.0.0.1:0").await.unwrap());
-        let to = inner.local_addr().unwrap();
-        let server = Server { address: format!("http://{}", outer.local_addr().unwrap()), fingerprint: certificate.fingerprint() };
-        tokio::spawn(async move { serve(inner, &certificate, false, Duration::from_secs(300)).await });
+        let outer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let server = Server { address: format!("http://{}", outer.local_addr().unwrap()), fingerprint: made.fingerprint(), pass: rules.pass };
+        let to = to.clone();
         let cut = cut.clone();
         tokio::spawn(async move {
             while let Ok((mut here, _)) = outer.accept().await {
-                let cut = cut.clone();
+                let (cut, to) = (cut.clone(), *to.lock().unwrap());
                 tokio::spawn(async move {
-                    let mut there = TcpStream::connect(to).await.unwrap();
+                    let Ok(mut there) = TcpStream::connect(to).await else { return };
                     tokio::select! { _ = copy_bidirectional(&mut here, &mut there) => {}, () = cut.notified() => {} }
                 });
             }
         });
         server
     });
-    Place1 { server, cut, _runtime: runtime }
+    Place1 { server, cut, to, certificate, rules, runs: Some(runs), _runtime: runtime }
 }
 
 fn part(n: u8, body: &[u8]) -> Vec<u8> {
@@ -80,7 +117,7 @@ struct Module {
     events: Receiver<Event>,
     seen: Vec<Event>,
     end: JoinHandle<(Result<String, String>, Option<Den>)>,
-    _friends: watch::Sender<Vec<Friend>>,
+    friends: watch::Sender<Vec<Friend>>,
 }
 
 impl Player {
@@ -118,7 +155,7 @@ impl Player {
             println!("{name} ends: {:?}", done.0);
             done
         });
-        Module { orders, acts, events, seen: Vec::new(), end, _friends: friends }
+        Module { orders, acts, events, seen: Vec::new(), end, friends }
     }
 
     /// Who is there, with the callsign, the nets and the health.
@@ -383,13 +420,14 @@ fn a_transmission_waits_for_the_game_and_goes_on() {
     is(&mut wide[0], Event::Retuned);
     until("Ada only in the squad", || bob.sees() == [("Ada".into(), 1, Some(70))]);
     // A cut in between counts.
+    let before = a.count(|event| *event == Event::Resumed);
     ada.quit();
     is(&mut a, Event::Paused);
     a.orders.send_modify(Orders::cut);
     is(&mut a, Event::Cut);
     ada.game(60.0, "made_up_2");
     sleep(Duration::from_secs(1));
-    assert_eq!((bob.names(), a.count(|event| *event == Event::Resumed)), (String::new(), 1));
+    assert_eq!((bob.names(), a.count(|event| *event == Event::Resumed)), (String::new(), before));
 }
 
 #[test]
@@ -507,4 +545,226 @@ fn another_version_is_named_as_that() {
         let end = at._runtime.block_on(Link::open_as(&at.server, b"transponder/3"));
         assert!(matches!(end, Err(Failure::OtherVersion)), "{:?}", end.err());
     }
+}
+
+#[test]
+fn who_is_connected_but_silent_makes_way_and_comes_back() {
+    let at = server_with(Rules { places: 1, ..Rules::default() });
+    let ada = Player::new("Ada");
+    ada.game(100.0, "made_up_1");
+    let mut a = ada.start(Net::Stations, &at.server, Entry::New, None);
+    let is = |module: &mut Module, wanted: Event| module.wait(&format!("{wanted:?}"), |event| (*event == wanted).then_some(()));
+    is(&mut a, Event::Shard("ready"));
+    sleep(Duration::from_secs(5)); // connected for a moment only, she keeps the place
+    let other = at._runtime.block_on(async { Link::open(&at.server).await.unwrap() });
+    is(&mut a, Event::Lost);
+    drop(other);
+    sleep(Duration::from_secs(8)); // she does not hurry, or she would take the place of the next one
+    is(&mut a, Event::Back);
+    sleep(Duration::from_secs(1));
+    assert_eq!(a.count(|event| matches!(event, Event::Sent { .. })), 0, "she has ordered nothing");
+    // On air she keeps the place.
+    a.transmit();
+    a.wait("sent", |event| matches!(event, Event::Sent { .. }).then_some(()));
+    sleep(Duration::from_secs(6));
+    at._runtime.block_on(async {
+        let mut late = Link::open(&at.server).await.unwrap();
+        late.wait().await.unwrap();
+        assert_eq!(late.from.recv().await.unwrap().0, kind::FULL);
+    });
+    assert_eq!(a.count(|event| *event == Event::Lost), 1);
+}
+
+#[test]
+fn a_private_server_tells_the_player_what_is_missing() {
+    let at = server_with(Rules { pass: Some([7; 16]), ..Rules::default() });
+    let ada = Player::new("Ada");
+    let old = ada.start(Net::Tacnet, &Server { pass: Some([8; 16]), ..at.server.clone() }, Entry::New, None);
+    let end = old.end.join().unwrap().0.unwrap_err();
+    assert!(end.starts_with("This server is private") && end.ends_with("Nothing was sent."), "{end}");
+    let mut a = ada.start(Net::Tacnet, &at.server, Entry::New, None);
+    let (_, invite) = a.door();
+    let Ok(Code::Invite(server, squad, secret)) = Code::read(&invite) else { panic!() };
+    let mut b = Player::new("Bob").start(Net::Tacnet, &server, Entry::Code { squad, secret: Secret::Long(secret) }, None);
+    b.door();
+}
+
+#[test]
+fn a_false_claim_on_all_stations_does_not_join_two_people() {
+    let at = server();
+    let (ada, bob, eve) = (Player::new("Ada"), Player::new("Bob"), Player::new("Eve"));
+    for player in [&ada, &bob, &eve] { player.game(100.0, "made_up_1") }
+    // Ada hears Eve in the squad, and Bob as a stranger. Eve would like to be taken for him.
+    let mut a = ada.start(Net::Tacnet, &at.server, Entry::New, None);
+    let (_, invite) = a.door();
+    let mut wide: Vec<Module> = [&ada, &bob].map(|player| player.start(Net::Stations, &at.server, Entry::New, None)).into();
+    for module in &mut wide {
+        module.wait("shard", |event| (*event == Event::Shard("ready")).then_some(()));
+        module.transmit();
+    }
+    a.transmit();
+    let mut bobs = None;
+    until("Bob", || { bobs = ada.board.snapshot()["contacts"][0]["id"].as_str().map(|id| data_encoding::BASE64URL_NOPAD.decode(id.as_bytes()).unwrap()); bobs.is_some() });
+    let bobs: Key = bobs.unwrap().try_into().unwrap();
+    at._runtime.block_on(async {
+        let (mut link, mut squad, _) = intruder(&at.server, &invite).await;
+        let mine = Session::new().vouch(&squad.room(), &squad.me.id());
+        for (number, also) in [Also { id: bobs, ..mine }, Session::new().vouch(&squad.room(), &squad.me.id())].into_iter().enumerate() {
+            let time_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+            let beacon = Beacon { callsign: "Bob".into(), ..Beacon::default() };
+            let state = State { number: number as u64 + 1, time_ms, mark: [0; 8], for_friends: nothing_for_friends(Net::Tacnet), beacon, also: Some(also) };
+            link.send(&squad.seal(&Message::State(state)).unwrap()).await.unwrap();
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            let all = ada.board.snapshot();
+            let (all, note) = (all["contacts"].as_array().unwrap(), |net: &str| all["contacts"].as_array().unwrap().iter().find(|c| c["nets"] == serde_json::json!([net])).map(|c| c["note"].clone()));
+            assert_eq!(all.len(), 2, "two people");
+            // But both have one name, and the player gets to know that.
+            assert_eq!((note("stations"), note("tacnet")), (Some("Same callsign as somebody in your squad".into()), Some(serde_json::Value::Null)));
+        }
+    });
+}
+
+/// Two friends who add each other while both are on air. Returns how long the first one waited for the
+/// second, and how many messages both sent in the seconds after it.
+fn add_each_other(net: Net) -> (Duration, usize) {
+    let at = server();
+    let (mut ada, mut bob) = (Player::new("Ada"), Player::new("Bob"));
+    let keys: [Key; 3] = [[1; 32], [2; 32], [3; 32]];
+    let friend = |name: &str, key: Key| Friend { name: name.into(), id: Identity::new(key).id() };
+    for (player, key) in [(&mut ada, keys[0]), (&mut bob, keys[1])] {
+        player.profile.secret = Some(key);
+        player.profile.friends = vec![friend("Eve", keys[2])]; // without a friend there is no IFF
+    }
+    let mut a = ada.start(net, &at.server, Entry::New, None);
+    let entry = if net == Net::Tacnet { by_code(&a.door().0) } else { Entry::New };
+    let mut b = bob.start(net, &at.server, entry, None);
+    until("both are ready", || a.count(|event| matches!(event, Event::Ready)) + b.count(|event| matches!(event, Event::Ready)) == 2);
+    for module in [&mut a, &mut b] {
+        module.transmit();
+        module.wait("sent", |event| matches!(event, Event::Sent { .. }).then_some(()));
+    }
+    let knows = |player: &Player, name: &str| player.board.snapshot()["contacts"].as_array().unwrap().iter().any(|c| c["friend_name"] == name);
+    a.friends.send(vec![friend("Eve", keys[2]), friend("Bob", keys[1])]).unwrap();
+    sleep(Duration::from_secs(4)); // the first one's news is out, and nothing changes in the game
+    assert!(!knows(&ada, "Bob") && !knows(&bob, "Ada"), "both have to add the other");
+    let start = Instant::now();
+    b.friends.send(vec![friend("Eve", keys[2]), friend("Ada", keys[0])]).unwrap();
+    until("both know each other", || knows(&ada, "Bob") && knows(&bob, "Ada"));
+    let took = start.elapsed();
+    let sent = |module: &mut Module| module.count(|event| matches!(event, Event::Sent { .. }));
+    sleep(Duration::from_millis(500));
+    let before = sent(&mut a) + sent(&mut b);
+    sleep(Duration::from_secs(8));
+    (took, sent(&mut a) + sent(&mut b) - before)
+}
+
+#[test]
+fn friends_who_add_each_other_in_the_squad_do_not_wait() {
+    let (took, more) = add_each_other(Net::Tacnet);
+    assert!(took < Duration::from_secs(5), "{took:?}");
+    assert!(more <= 2, "only signs of life, not an answer to every answer: {more}");
+}
+
+#[test]
+fn friends_who_add_each_other_on_iff_do_not_wait() {
+    let (took, more) = add_each_other(Net::Iff);
+    assert!(took < Duration::from_secs(5), "{took:?}");
+    assert!(more <= 2, "only signs of life, not an answer to every answer: {more}");
+}
+
+fn id_of(player: &Player, name: &str) -> Key {
+    let all = player.board.snapshot();
+    let id = all["contacts"].as_array().unwrap().iter().find(|c| c["callsign"] == name).unwrap()["id"].as_str().unwrap().to_string();
+    data_encoding::BASE64URL_NOPAD.decode(id.as_bytes()).unwrap().try_into().unwrap()
+}
+
+#[test]
+fn a_squad_outlives_a_restart_of_the_server_and_only_who_leads_takes_others_out() {
+    let mut at = server();
+    let (ada, bob, cleo) = (Player::new("Ada"), Player::new("Bob"), Player::new("Cleo"));
+    let mut a = ada.start(Net::Tacnet, &at.server, Entry::New, None);
+    let (code, _) = a.door();
+    let mut b = bob.start(Net::Tacnet, &at.server, by_code(&code), None);
+    b.door();
+    let mut c = cleo.start(Net::Tacnet, &at.server, by_code(&code), None);
+    c.door();
+    [&a, &b, &c].iter().for_each(|module| module.transmit());
+    let all_there = || ada.names() == "Bob Cleo" && bob.names() == "Ada Cleo" && cleo.names() == "Ada Bob";
+    until("all three", all_there);
+    let leads = |player: &Player| player.board.snapshot()["nets"]["tacnet"]["lead"] == true;
+    assert!(leads(&ada) && !leads(&bob) && !leads(&cleo));
+    // Two restarts, one right after the other.
+    for _ in 0..2 {
+        at.restart();
+        for module in [&mut a, &mut b, &mut c] {
+            module.wait("lost", |event| (*event == Event::Lost).then_some(()));
+            assert_eq!(module.note(), "The server was restarted. The squad goes on, with the same code.");
+        }
+        ada.game(50.0, "");
+        until("Ada's news", || bob.sees().first().is_some_and(|(name, _, hp)| name == "Ada" && *hp == Some(50)));
+        until("all three again", all_there);
+        ada.game(100.0, "");
+        until("Ada is well", || bob.sees().first().is_some_and(|(_, _, hp)| *hp == Some(100)));
+    }
+    assert_eq!(a.count(|event| matches!(event, Event::Door { .. })), 1, "the code is the same");
+    // Bob does not lead, so it changes nothing if he wants to take somebody out.
+    b.acts.send(Act::Remove(id_of(&bob, "Ada"))).unwrap();
+    sleep(Duration::from_secs(3));
+    assert!(all_there());
+    a.acts.send(Act::Remove(id_of(&ada, "Cleo"))).unwrap();
+    assert_eq!(b.note(), "Ada took Cleo out of the squad.");
+    assert!(c.end.join().unwrap().0.unwrap_err().starts_with("Ada took you out"));
+    let new = a.door().0;
+    assert!(new != code && b.door().0 == new);
+    // The door still works, and when Ada goes, Bob leads.
+    sleep(Duration::from_secs(4));
+    let mut c = cleo.start(Net::Tacnet, &at.server, by_code(&new), None);
+    c.door();
+    a.disconnect().0.unwrap();
+    assert!(b.note().starts_with("You lead the squad now"));
+    c.transmit();
+    until("Bob and Cleo", || bob.names() == "Cleo" && leads(&bob));
+    b.acts.send(Act::Remove(id_of(&bob, "Cleo"))).unwrap();
+    assert!(c.end.join().unwrap().0.unwrap_err().starts_with("Bob took you out"));
+}
+
+#[test]
+fn a_place_without_a_key_does_not_last() {
+    let at = server();
+    let ada = Player::new("Ada");
+    let mut a = ada.start(Net::Tacnet, &at.server, Entry::New, None);
+    let (code, _) = a.door();
+    let (name, short): (Name, [u8; 4]) = (code.as_bytes()[..5].try_into().unwrap(), code.as_bytes()[code.len() - 4..].try_into().unwrap());
+    runtime().block_on(async {
+        let next = async |link: &mut Link, wanted: u8| loop {
+            let (kind, body) = tokio::time::timeout(Duration::from_secs(8), link.from.recv()).await.ok()??;
+            if kind == wanted { return Some(body) }
+        };
+        // Bob knows the code, but his program is another one.
+        let me = Session::new();
+        let mut b = Link::open(&at.server).await.unwrap();
+        let (knocking, first) = Knocking::start(Place { server: at.server.fingerprint, squad: name }, me.id(), &Secret::Short(short));
+        b.enter(kind::KNOCK, &me, &room_of(&name), &first).await.unwrap();
+        let body = next(&mut b, kind::ANSWER).await.unwrap();
+        let host: Key = body[..32].try_into().unwrap();
+        let new = Newcomer::new(me).unwrap();
+        let (awaiting, second) = knocking.show(&host, &body[33..], &new.package).unwrap();
+        b.write(kind::KNOCK, &[&second]).await.unwrap();
+        let body = next(&mut b, kind::WELCOME).await.unwrap();
+        let mut bob = new.enter(&awaiting.enter(&body[32..]).unwrap().welcome, &host).unwrap();
+        // He names Eve as the newcomer, and only makes a new key.
+        let eve = Session::new();
+        let mut e = loop {
+            tokio::time::sleep(Duration::from_millis(3200)).await; // only so many may knock
+            let mut e = Link::open(&at.server).await.unwrap();
+            e.enter(kind::KNOCK, &eve, &room_of(&name), &[0; 34]).await.unwrap();
+            if tokio::time::timeout(Duration::from_secs(1), next(&mut b, kind::KNOCK)).await.is_ok_and(|body| body.is_some()) { break e }
+        };
+        let change = bob.renew().unwrap();
+        b.change(bob.epoch(), Some(&eve.id()), &change, &[]).await.unwrap();
+        assert!(next(&mut e, kind::WELCOME).await.is_some());
+        let body = next(&mut e, kind::TAKE).await.expect("Ada takes her out");
+        assert_eq!((&body[..32], &body[32..]), (&host[..], &eve.id()[..]));
+    });
+    until("Ada has read it", || a.note() == "You took a member who did not transmit out of the squad.");
 }

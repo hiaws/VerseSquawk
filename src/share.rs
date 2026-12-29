@@ -7,7 +7,7 @@ use crate::knock::Secret;
 use crate::model::{Choice, Net, Words};
 use crate::sighting::{words, Ending, Game, Guard, Source};
 use crate::vault::Profile;
-use crate::{game, FRIENDS, REMOTE_SERVERS};
+use crate::{game, names, FRIENDS, REMOTE_SERVERS};
 use std::path::Path;
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
@@ -42,6 +42,11 @@ pub struct Plan {
 impl Plan {
     /// Fails if the net cannot work like this.
     pub fn new(net: Net, server: Server, entry: Entry, callsign: String, choice: Choice, profile: &Profile) -> Result<Plan, String> {
+        let typed = !callsign.trim().is_empty();
+        let callsign = names::callsign(&callsign);
+        if typed && callsign.is_empty() {
+            return Err(names::NO_CALLSIGN.into());
+        }
         let mut plan = Plan { net, server, entry, callsign, choice };
         plan.choose(net, choice, profile)?;
         Ok(plan)
@@ -217,11 +222,13 @@ pub fn terms(plan: &Plan, api: Option<u16>, now: &Words, more: &[Term], send: &s
             "Your health and your ship's condition. ",
         ),
         Net::Stations => (
-            lines(&["Every player on your shard who listens on this server, so strangers.", "Treat it as public. Which shard you are on comes from the game's", "log or its telemetry. Who wants to can claim another one, and listen there."]),
+            lines(&["Every player on your shard who listens on this server, so strangers.", "Treat it as public. Which shard you are on comes from the game's", "log or its telemetry. Who wants to can claim another one, and listen", "there. You see how many listen, also those who say nothing."]),
             vec![
                 mark(choice.callsign, "your callsign"),
                 mark(choice.place, "your location, as the star map names it. Strangers can"),
                 "        use it to find and hunt you".into(),
+                always("a key that is good for this transmission only, so that others"),
+                "        can seal what they say for you. It shows that you listen".into(),
             ],
             "Your in-game handle, ship, status and condition. ",
         ),
@@ -229,7 +236,7 @@ pub fn terms(plan: &Plan, api: Option<u16>, now: &Words, more: &[Term], send: &s
     let server = match net {
         Net::Tacnet => lines(&["Cannot read it. It sees your internet address, when you are", "connected, and who is in the squad together."]),
         Net::Iff => lines(&["Cannot read it. It sees your internet address, when you are", "connected, and that you use IFF, but not who your friends are."]),
-        Net::Stations => lines(&["Does not get the shard's id, only a value made from it. But its owner", "could try all ids until one fits, or simply play on your shard, and", "then read it like everybody there. It sees your internet address."]),
+        Net::Stations => lines(&["Does not get the shard's id, only a value made from it. But its owner", "could try all ids until one fits, or simply play on your shard, and", "then listen like everybody there. What was said before that stays", "closed to them. It sees your internet address."]),
     };
     let mut server = server;
     server.extend(lines(&["It also sees when something changes, and many messages in a short", "time look like a fight. A service in front of it, such as Cloudflare,", "sees your internet address and the times. If you use two nets", "there, it can tell that both are you."]));
@@ -243,7 +250,7 @@ pub fn terms(plan: &Plan, api: Option<u16>, now: &Words, more: &[Term], send: &s
                 Entry::Back(squad) => format!("Connects to the server and goes back to your squad {}.", String::from_utf8_lossy(squad)),
             };
             let mut all: Vec<String> = first.lines().map(str::to_string).collect();
-            all.extend(lines(&["You stay in it until you disconnect. The others see that somebody", "is there. Only while you transmit do they learn anything about you.", "Any member can remove another one.", PAUSE[0], PAUSE[1], PAUSE[2]]));
+            all.extend(lines(&["You stay in it until you disconnect. The others see that somebody", "is there. Only while you transmit do they learn anything about you.", "Whoever has been in it the longest can take others out.", PAUSE[0], PAUSE[1], PAUSE[2]]));
             all
         }
     };
@@ -360,7 +367,7 @@ mod tests {
 
     #[test]
     fn a_net_that_cannot_work_is_refused() {
-        let server = Server { address: "http://127.0.0.1:1".into(), fingerprint: [1; 32] };
+        let server = Server { address: "http://127.0.0.1:1".into(), fingerprint: [1; 32], pass: None };
         let mut profile = Profile::default();
         let plan = |net, callsign: &str, profile: &Profile| Plan::new(net, server.clone(), Entry::New, callsign.into(), Choice { callsign: true, friends: true, ..Choice::default() }, profile);
         assert!(plan(Net::Tacnet, "", &profile).is_err());
