@@ -67,6 +67,11 @@ fn hash(text: &[u8]) -> Key {
     Sha256::digest(text).into()
 }
 
+/// Whether this is the passphrase with that hash.
+pub(crate) fn fits(given: &[u8], hash_of: &Key) -> bool {
+    hash(given).ct_eq(hash_of).into()
+}
+
 /// It runs until this is dropped.
 pub struct Control {
     file: PathBuf,
@@ -173,7 +178,7 @@ impl Desk {
 
     fn knows(&self, headers: &HeaderMap) -> bool {
         let given = headers.get(header::AUTHORIZATION).and_then(|v| v.as_bytes().strip_prefix(b"Bearer ")).unwrap_or_default();
-        hash(given).ct_eq(&*self.hash.borrow()).into()
+        fits(given, &self.hash.borrow())
     }
 
     fn has_budget(&self, now: Instant) -> bool {

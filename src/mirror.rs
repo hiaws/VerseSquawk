@@ -1,13 +1,16 @@
 //! The player's own telemetry once more, for programs on this computer. It is the same service as the
 //! game's (gRPC, sc.game.telemetry.v1.GameTelemetryService), with the same passphrase, so a program that
-//! reads the game can read this without a change: only the port is another one.
+//! reads the game can read this without a change: only the port is another one. VerseSquawk's own passphrase
+//! opens it as well. That one stays the same when the game makes a new one.
 //!
 //! Every frame is passed on byte by byte, as the game made it. That is more than VerseSquawk itself
 //! ever sends, or shows outside the advanced monitor: money, CrimeStat and all the rest. So it is off until the player switches it
-//! on, answers only this computer, and only who knows the game's passphrase.
+//! on, answers only this computer, and only who knows one of the two passphrases.
 //!
 //! However many programs listen, the game has one connection to serve. Actions press something in the
 //! game, so they are passed on only if the player has allowed it as well.
+use crate::codes::Key;
+use crate::control;
 use crate::http2::{message, Status, SERVICE, STREAM};
 use crate::sighting::{Ending, Source};
 #[cfg(test)]
@@ -27,6 +30,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use subtle::ConstantTimeEq;
 use tokio::sync::broadcast::{self, error::RecvError};
+use tokio::sync::watch;
 
 pub const PORT: u16 = 2943;
 const ACT: &str = "TriggerGameAction";
@@ -63,6 +67,8 @@ impl From<Ending> for End {
 struct Inner {
     find: Find,
     known: Mutex<Option<Source>>,
+    /// The hash of VerseSquawk's own passphrase, if there is one.
+    own: watch::Sender<Option<Key>>,
     wrong: Mutex<(u32, Option<Instant>)>,
     feed: Mutex<Option<broadcast::Sender<Piece>>>,
     clients: Arc<AtomicUsize>,
@@ -70,6 +76,23 @@ struct Inner {
 }
 
 type Shared = Arc<Inner>;
+
+/// With which passphrase a program came.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Way {
+    Game,
+    Own(Key),
+}
+
+impl Way {
+    /// The end as this program should hear it. Only the game's own passphrase gets wrong when the game makes a new
+    /// one. Whoever came with ours can simply try again, and "wrong passphrase" would make programs give up.
+    fn end(self, end: End) -> End {
+        if self != Way::Game && end.0 == Status::UNAUTHENTICATED { End::new(Status::UNAVAILABLE, "The game has a new passphrase. Try again.") } else { end }
+    }
+}
+
+const RENEWED: &str = "VerseSquawk has a new passphrase.";
 
 fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
     value.lock().unwrap_or_else(PoisonError::into_inner)
@@ -83,7 +106,7 @@ pub struct Mirror {
 
 impl Mirror {
     /// Runs until it is dropped.
-    pub fn open(port: Option<u16>, actions: bool, find: Find) -> Result<Mirror, String> {
+    pub fn open(port: Option<u16>, actions: bool, own: Option<Key>, find: Find) -> Result<Mirror, String> {
         let failed = |e: std::io::Error| format!("The mirror cannot be opened: {e}");
         let port = port.unwrap_or(PORT);
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).map_err(|e| format!("Port {port} cannot be used for the mirror: {e}\nTry another one with --mirror-port."))?;
@@ -91,7 +114,7 @@ impl Mirror {
         listener.set_nonblocking(true).map_err(failed)?;
         let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().map_err(failed)?;
         let listener = { let _inside = runtime.enter(); tokio::net::TcpListener::from_std(listener).map_err(failed)? };
-        let inner = Arc::new(Inner { find, known: Mutex::default(), wrong: Mutex::default(), feed: Mutex::default(), clients: Arc::default(), actions: actions.into() });
+        let inner = Arc::new(Inner { find, known: Mutex::default(), own: watch::channel(own).0, wrong: Mutex::default(), feed: Mutex::default(), clients: Arc::default(), actions: actions.into() });
         let router = Router::new().route(&format!("{SERVICE}{{method}}"), post(call)).layer(DefaultBodyLimit::max(MAX_ASKED)).with_state(inner.clone());
         let listener = listener.tap_io(|socket| drop(socket.set_nodelay(true)));
         runtime.spawn(async move { axum::serve(listener, router).await });
@@ -101,6 +124,11 @@ impl Mirror {
     /// How many programs listen now.
     pub fn clients(&self) -> usize {
         self.inner.clients.load(Ordering::SeqCst)
+    }
+
+    /// Another passphrase of our own. Whoever listens with the old one is out.
+    pub fn renew(&self, own: Option<Key>) {
+        self.inner.own.send_if_modified(|now| std::mem::replace(now, own) != own);
     }
 
     pub fn allow_actions(&self, on: bool) {
@@ -152,10 +180,13 @@ async fn call(State(mirror): State<Shared>, Path(method): Path<String>, version:
     }
     let result = match mirror.source(&headers).await {
         Err(end) => Err(end),
-        Ok(source) => match method.as_str() {
-            STREAM => mirror.stream(source).await,
+        Ok((source, way)) => match method.as_str() {
+            STREAM => mirror.stream(source, way).await,
             ACT if !mirror.actions.load(Ordering::SeqCst) => Err(End::new(Status::PERMISSION_DENIED, "VerseSquawk passes on telemetry only. The player can allow actions for its mirror.")),
-            ACT | LIST => ask(source, method, body).await,
+            ACT | LIST => ask(source, method, body).await.map_err(|end| {
+                if end.0 == Status::UNAUTHENTICATED { *lock(&mirror.known) = None }
+                way.end(end)
+            }),
             _ => Err(End::new(Status::UNIMPLEMENTED, "")),
         },
     };
@@ -199,8 +230,8 @@ impl Drop for Client {
 }
 
 impl Inner {
-    /// The game, if the caller knows its passphrase.
-    async fn source(self: &Arc<Self>, headers: &HeaderMap) -> Result<Source, End> {
+    /// The game, if the caller knows its passphrase or ours.
+    async fn source(self: &Arc<Self>, headers: &HeaderMap) -> Result<(Source, Way), End> {
         let given = headers.get(header::AUTHORIZATION).and_then(|v| v.as_bytes().strip_prefix(b"Bearer ")).map(<[u8]>::to_vec);
         {
             let mut wrong = lock(&self.wrong);
@@ -209,12 +240,14 @@ impl Inner {
         }
         let inner = self.clone();
         let found = tokio::task::spawn_blocking(move || {
-            let fits = |source: &Source| given.as_ref().is_some_and(|given| given.ct_eq(source.passphrase.as_bytes()).into());
-            if let Some(source) = lock(&inner.known).clone().filter(fits) { return Ok(source) }
+            let own = (*inner.own.borrow()).filter(|own| given.as_ref().is_some_and(|given| control::fits(given, own)));
+            let way = own.map_or(Way::Game, Way::Own);
+            let fits = |source: &Source| own.is_some() || given.as_ref().is_some_and(|given| given.ct_eq(source.passphrase.as_bytes()).into());
+            if let Some(source) = lock(&inner.known).clone().filter(fits) { return Ok((source, way)) }
             // The player may have made a new one.
             let source = (inner.find)().ok_or(End::new(Status::UNAVAILABLE, "The game's telemetry passphrase is not known here."))?;
             *lock(&inner.known) = Some(source.clone());
-            if fits(&source) { return Ok(source) }
+            if fits(&source) { return Ok((source, way)) }
             let mut wrong = lock(&inner.wrong);
             *wrong = (wrong.0 + 1, Some(Instant::now()));
             Err(End::new(Status::UNAUTHENTICATED, "The passphrase is missing or wrong."))
@@ -222,31 +255,44 @@ impl Inner {
         found.await.map_err(|_| End::new(Status::INTERNAL, ""))?
     }
 
-    async fn stream(self: &Arc<Self>, source: Source) -> Result<Response, End> {
+    async fn stream(self: &Arc<Self>, source: Source, way: Way) -> Result<Response, End> {
         if self.clients.load(Ordering::SeqCst) >= MAX_CLIENTS {
             return Err(End::new(Status::RESOURCE_EXHAUSTED, "Too many programs listen."));
         }
         let client = Client::new(&self.clients);
+        let mut own = self.own.subscribe();
         let mut pieces = self.listen(source);
         // An end that comes at once is told as the game does it: as the whole answer.
         let first = match tokio::time::timeout(Duration::from_millis(500), pieces.recv()).await {
-            Ok(Ok(Piece::End(end))) => return Err(end),
+            Ok(Ok(Piece::End(end))) => return Err(way.end(end)),
             Ok(Ok(frame)) => Some(frame),
             _ => None,
         };
-        let state = (client, pieces, first, false);
-        let body = futures_util::stream::unfold(state, |(client, mut pieces, mut first, over)| async move {
+        // Ends when the passphrase is not ours any more. The game's own ends with the game's stream.
+        let renewed = Box::pin(async move {
+            let Way::Own(came_with) = way else { return std::future::pending().await };
+            // An error is a mirror that closes, and then the frames end as well.
+            if own.wait_for(|now| *now != Some(came_with)).await.is_err() { std::future::pending().await }
+        });
+        let state = (client, pieces, first, false, renewed);
+        let body = futures_util::stream::unfold(state, move |(client, mut pieces, mut first, over, mut renewed)| async move {
             if over { return None }
             let piece = loop {
                 if let Some(first) = first.take() { break first }
-                match pieces.recv().await {
+                let heard = tokio::select! {
+                    biased;
+                    () = &mut renewed => break Piece::End(End::new(Status::UNAUTHENTICATED, RENEWED)),
+                    heard = pieces.recv() => heard,
+                };
+                match heard {
+                    Ok(Piece::End(end)) => break Piece::End(way.end(end)),
                     Ok(piece) => break piece,
                     Err(RecvError::Lagged(_)) => {}
                     Err(RecvError::Closed) => break Piece::End(End::new(Status::UNAVAILABLE, "The mirror was switched off.")),
                 }
             };
             let (frame, over) = match piece { Piece::Frame(bytes) => (Frame::data(bytes), false), Piece::End(end) => (end.trailers(), true) };
-            Some((Ok::<_, Infallible>(frame), (client, pieces, None, over)))
+            Some((Ok::<_, Infallible>(frame), (client, pieces, None, over, renewed)))
         });
         Ok(answer(None, Body::new(http_body_util::StreamBody::new(body))))
     }
@@ -340,7 +386,7 @@ mod tests {
         let (calls, over): (Arc<AtomicUsize>, Arc<AtomicBool>) = Default::default();
         let (port, _runtime) = game("made up", calls.clone(), over.clone());
         let find = move || Some(Source { port, passphrase: Zeroizing::new("made up".into()), guard: Guard::None, log: None });
-        let mirror = Mirror::open(Some(0), false, Box::new(find)).unwrap();
+        let mirror = Mirror::open(Some(0), false, None, Box::new(find)).unwrap();
         let open = |passphrase| Stream::open(mirror.port, passphrase).unwrap();
         for wrong in [None, Some("made u"), Some("made upp"), Some("")] {
             assert_eq!(open(wrong).next(WAIT), Err(Status::UNAUTHENTICATED));
@@ -379,9 +425,37 @@ mod tests {
     #[test]
     fn without_the_game_it_says_so() {
         let free = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        let mirror = Mirror::open(Some(0), false, Box::new(move || Some(Source { port: free, passphrase: Zeroizing::new("x".into()), guard: Guard::None, log: None }))).unwrap();
+        let mirror = Mirror::open(Some(0), false, None, Box::new(move || Some(Source { port: free, passphrase: Zeroizing::new("x".into()), guard: Guard::None, log: None }))).unwrap();
         assert_eq!(Stream::open(mirror.port, Some("x")).unwrap().next(WAIT), Err(Status::UNAVAILABLE));
-        let nothing = Mirror::open(Some(0), false, Box::new(|| None)).unwrap();
+        let nothing = Mirror::open(Some(0), false, None, Box::new(|| None)).unwrap();
         assert_eq!(Stream::open(nothing.port, Some("x")).unwrap().next(WAIT), Err(Status::UNAVAILABLE));
+    }
+
+    #[test]
+    fn our_own_passphrase_opens_it_too() {
+        let (calls, over): (Arc<AtomicUsize>, Arc<AtomicBool>) = Default::default();
+        let (port, _runtime) = game("made up", calls.clone(), over.clone());
+        let find = move || Some(Source { port, passphrase: Zeroizing::new("made up".into()), guard: Guard::None, log: None });
+        let ((ours, hash), (new, new_hash)) = (control::passphrase(), control::passphrase());
+        let mirror = Mirror::open(Some(0), false, Some(hash), Box::new(find)).unwrap();
+        let open = |passphrase: &str| Stream::open(mirror.port, Some(passphrase)).unwrap();
+        let end = |stream: &mut Stream| std::iter::repeat_with(|| stream.next(WAIT)).find_map(Result::err);
+        assert_eq!(open(&new).next(WAIT), Err(Status::UNAUTHENTICATED));
+        let (mut with_ours, mut with_the_games) = (open(&ours), open("made up"));
+        for stream in [&mut with_ours, &mut with_the_games] { assert!(stream.next(WAIT).unwrap().is_some()) }
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        // It allows no more than the game's.
+        assert_eq!(Stream::call(mirror.port, Some(&ours), ACT, b"x").unwrap().next(WAIT), Err(Status::PERMISSION_DENIED));
+        // A new one of ours: only who came with the old one is out.
+        mirror.renew(Some(hash));
+        assert!(with_ours.next(WAIT).unwrap().is_some(), "the same one is no new one");
+        mirror.renew(Some(new_hash));
+        assert_eq!((end(&mut with_ours), &with_ours.why[..]), (Some(Status::UNAUTHENTICATED), RENEWED.as_bytes()));
+        assert_eq!(open(&ours).next(WAIT), Err(Status::UNAUTHENTICATED));
+        let mut again = open(&new);
+        assert!(again.next(WAIT).unwrap().is_some() && with_the_games.next(WAIT).unwrap().is_some());
+        // A new one of the game's: ours is still right, so its programs are told to try again.
+        over.store(true, Ordering::SeqCst);
+        assert_eq!((end(&mut again), end(&mut with_the_games)), (Some(Status::UNAVAILABLE), Some(Status::UNAUTHENTICATED)));
     }
 }

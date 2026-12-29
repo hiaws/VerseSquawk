@@ -16,6 +16,8 @@
   not get, and when the next message goes out. *Advanced* is a wall with all instruments, each with who gets it. A dark one
   stays on your computer, and money, CrimeStat and contract are covered. *All values* has the full list. *Hide* and *Monitor*
   close and open it, also for the next start. The tab beside the terms is now *Log*.
+- **The mirror takes VerseSquawk's own passphrase too**, not only the game's. It is the one for control from other programs, and
+  you can make it below the mirror's switch. It goes on working when the game makes a new passphrase.
 - **VerseSquawk runs once.** If you start it again, the window that is already open comes to the front.
 - **Fixed:** the first click on the pin, which keeps the window above the game, could do nothing.
 - **Fixed:** a telemetry passphrase that you typed counts for the mirror too, also if the game's settings have another one.

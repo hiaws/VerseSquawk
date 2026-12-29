@@ -109,21 +109,22 @@ fn run(args: Vec<String>) -> Result<(), String> {
         ["friends", "restore", from] => restore(&file, Path::new(from)),
         ["servers"] => list_servers(&file),
         ["servers", "forget", address] => forget_server(&file, address),
-        ["mirror"] => mirror(&o, false),
-        ["mirror", "--actions"] => mirror(&o, true),
+        ["mirror"] => mirror(&o, &file, false),
+        ["mirror", "--actions"] => mirror(&o, &file, true),
         ["demo"] => demo(&o, &home),
         _ => Err(USAGE.into()),
     }
 }
 
 /// The player's own telemetry for other programs here, until Ctrl+C. No server is asked for anything.
-fn mirror(o: &Options, actions: bool) -> Result<(), String> {
+fn mirror(o: &Options, file: &Path, actions: bool) -> Result<(), String> {
     let (port, folder) = (o.game_port, o.game.clone());
     if share::source(port, folder.as_deref()).is_err() {
         return Err("The game's telemetry passphrase cannot be read from its settings. Start the game once with telemetry switched on, or name its folder with --game.".into());
     }
-    let mirror = Mirror::open(o.mirror_port, actions, Box::new(move || share::source(port, folder.as_deref()).ok()))?;
-    println!("Your telemetry is at 127.0.0.1:{}, for programs on this computer that have the game's passphrase.", mirror.port);
+    let own = vault::load(file)?.and_then(|profile: Profile| profile.control.hash);
+    let mirror = Mirror::open(o.mirror_port, actions, own, Box::new(move || share::source(port, folder.as_deref()).ok()))?;
+    println!("Your telemetry is at 127.0.0.1:{}, for programs on this computer that have the game's passphrase{}.", mirror.port, if own.is_some() { " or VerseSquawk's" } else { "" });
     println!("It is the game's own service, byte by byte, with everything in it, also your money and CrimeStat.");
     println!("{}", if actions { "These programs can also press actions in the game." } else { "Actions in the game are refused. To allow them: versesquawk-terminal mirror --actions" });
     println!("Ctrl+C stops it.");

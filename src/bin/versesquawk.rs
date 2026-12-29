@@ -929,7 +929,7 @@ impl Desk {
             (None, true) => {
                 let (port, folder, typed) = (self.options.game_port, self.options.game.clone(), self.typed.clone());
                 let find = move || { let by_hand = lock(&typed).clone(); by_hand.or_else(|| share::source(port, folder.as_deref()).ok()) };
-                match Mirror::open(self.options.mirror_port, actions, Box::new(find)) {
+                match Mirror::open(self.options.mirror_port, actions, self.profile.control.hash, Box::new(find)) {
                     Ok(mirror) => watched.mirror = Some(mirror),
                     Err(why) => problem = Some(why),
                 }
@@ -1083,9 +1083,11 @@ impl Desk {
         self.show_control(None, Some(text));
     }
 
-    /// The page gets a new passphrase once, to show it. After that, nobody has it here.
+    /// The page gets a new passphrase once, to show it. After that, nobody has it here. The mirror takes it too.
     fn show_control(&self, problem: Option<String>, secret: Option<Zeroizing<String>>) {
-        self.say(json!({ "is": "control", "on": self.profile.control.on, "open": self.control.is_some(), "port": self.control_port(), "file": self.home.join("control.json").display().to_string(), "problem": problem, "secret": secret.as_ref().map(|text| text.as_str()) }));
+        let own = self.profile.control.hash;
+        if let Some(mirror) = &lock(&self.watched).mirror { mirror.renew(own) }
+        self.say(json!({ "is": "control", "known": own.is_some(), "on": self.profile.control.on, "open": self.control.is_some(), "port": self.control_port(), "file": self.home.join("control.json").display().to_string(), "problem": problem, "secret": secret.as_ref().map(|text| text.as_str()) }));
     }
 
     fn callsigns(&mut self, on: bool) {

@@ -32,9 +32,13 @@
   <div class="row"><h2>Settings</h2><button type="button" id="from-settings" class="small">Go back</button></div>
   <div class="part">
     <h3>Mirror of your own telemetry</h3>
-    <p>For overlays and tools on this computer that are made for the game's telemetry. They connect here instead, with the same passphrase, and get everything exactly as the game sends it. That includes your money and CrimeStat, which VerseSquawk sends to nobody, unless you choose it for a friend.</p>
+    <p>For overlays and tools on this computer that are made for the game's telemetry. They connect here instead, with the same passphrase or with VerseSquawk's own, and get everything exactly as the game sends it. That includes your money and CrimeStat, which VerseSquawk sends to nobody, unless you choose it for a friend.</p>
     <div class="switches"><button type="button" id="mirror"></button><button type="button" id="mirror-actions"></button></div>
     <p id="mirror-state" role="status"></p>
+    <div id="mirror-pass" class="pass" hidden>
+      <div class="row"><input id="mirror-secret" readonly aria-label="VerseSquawk's passphrase"><button type="button" id="mirror-copy" class="small">Copy</button><button type="button" id="mirror-new" class="small">New passphrase</button></div>
+      <p id="mirror-note" class="quiet"></p>
+    </div>
     <p class="quiet">Off at every start. The second switch lets these programs press actions in the game, such as the landing gear.<span id="never"> VerseSquawk itself never does.</span></p>
   </div>
   <div class="part">
@@ -71,7 +75,7 @@
       <p>For a Stream Deck and the like, on this computer only. They can always cut, disconnect and bring up the window. To connect and transmit, they need your yes at the end of the terms of a net, after each start of VerseSquawk. They never press anything in the game.</p>
       <div class="switches"><button type="button" id="control"></button><label for="control-port">Port</label><input id="control-port" inputmode="numeric" maxlength="5" autocomplete="off" spellcheck="false"><button type="button" id="control-set">Use port</button></div>
       <p id="control-state" role="status"></p>
-      <div id="control-pass" hidden>
+      <div id="control-pass" class="pass" hidden>
         <div class="row"><input id="control-secret" readonly aria-label="Control passphrase"><button type="button" id="control-copy" class="small">Copy</button><button type="button" id="control-new" class="small">New passphrase</button></div>
         <p id="control-note" class="quiet"></p>
         <div id="lent"></div>

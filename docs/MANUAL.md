@@ -336,14 +336,18 @@ game's telemetry only needs another port:
 |---|---|---|
 | Address | `127.0.0.1:2942` | `127.0.0.1:2943`, or `--mirror-port PORT` |
 | Service | `sc.game.telemetry.v1.GameTelemetryService` (gRPC, HTTP/2 without TLS) | the same |
-| Passphrase | `authorization: Bearer …` | the same as the game's |
+| Passphrase | `authorization: Bearer …` | the same as the game's, or VerseSquawk's own |
 | `TelemetryStream` | every frame | the same frames, byte by byte |
 | `ListTriggerableActions` | yes | passed on to the game |
 | `TriggerGameAction` | yes | refused with `PERMISSION_DENIED`, unless you allow it |
 
 - Switch it on in the window's settings, or run `versesquawk-terminal mirror`. It is off at every start.
 - **It has everything in it,** also your money and CrimeStat, which VerseSquawk sends to nobody, unless you choose it for a friend. That is why it asks
-  for the game's passphrase, and why it is open to this computer only.
+  for a passphrase, and why it is open to this computer only.
+- **VerseSquawk's own passphrase** is the one of "Control from other programs". It works here also while that is off. Make it
+  there, or in the settings below the mirror's switch. It is shown once. When the game makes a new passphrase, ours stays the
+  same: the streams end with `UNAVAILABLE`, and the next try works. A new one of ours ends the streams that came with the old
+  one with `UNAUTHENTICATED`. Whoever has it can read all of your telemetry while the mirror is on.
 - Any number of programs share one connection to the game. If the game ends, they get `UNAVAILABLE`, as from the game.
 - Actions, such as the landing gear, are a switch of their own (`mirror --actions`). VerseSquawk presses nothing by itself.
 - It needs no server and no net. Nothing leaves your computer.

@@ -236,6 +236,10 @@ $('control-port').onkeydown = (e) => { if (e.key === 'Enter' && !$('control-set'
 $('control-set').onclick = () => tell('control', { on: true, port: listed('control-port') });
 twice($('control-new'), 'Really new?', () => tell('rekey'));
 $('control-copy').onclick = () => copy($('control-copy'), $('control-secret').value);
+// The same passphrase opens the mirror. Only if there is one already, a new one costs something.
+twice($('mirror-new'), 'Really new?', () => tell('rekey'));
+{ const sure = $('mirror-new').onclick; $('mirror-new').onclick = (e) => s.control?.known ? sure(e) : tell('rekey'); }
+$('mirror-copy').onclick = () => copy($('mirror-copy'), $('mirror-secret').value);
 $('copy-file').onclick = () => copy($('copy-file'), s.api.file);
 $('copy-example').onclick = () => copy($('copy-example'), $('example').textContent);
 $('licences').ontoggle = async () => { const text = $('licences').lastChild; if ($('licences').open && !text.textContent) text.textContent = await (await fetch('/licences.txt')).text(); };
@@ -253,6 +257,8 @@ function switches() {
     $('control').ariaPressed = c.on; $('control').textContent = `Control: ${c.on ? 'on' : 'off'}`; $('control-set').disabled = !c.on || !listed('control-port') || listed('control-port') === c.port;
     $('control-state').textContent = c.problem ?? (!c.on ? 'No program can switch anything.' : c.open ? `Open at http://127.0.0.1:${c.port}.` : 'Not open.'); $('control-state').className = c.problem ? 'bad' : '';
     $('control-pass').hidden = !c.on; $('control-secret').hidden = $('control-copy').hidden = !$('control-secret').value;
+    const secret = $('mirror-secret').value = $('control-secret').value; $('mirror-secret').hidden = $('mirror-copy').hidden = !secret; $('mirror-pass').hidden = !s.mirror;
+    $('mirror-note').textContent = secret ? 'Shown only now. It opens the mirror like the game\'s passphrase, and stays the same when the game makes a new one.' : c.known ? 'VerseSquawk\'s passphrase works here too. It is the one for "Control from other programs", and is not shown again. A new one ends the old one everywhere.' : 'If you do not want to give a program the game\'s passphrase, make one of VerseSquawk\'s.';
     $('control-note').textContent = $('control-secret').value ? 'Shown only now. Paste it into the settings of the other program.' : 'The passphrase is not shown again. If you have lost it, make a new one. The old one then stops working.';
     $('lent').replaceChildren(...!c.on ? [] : !allowed.length ? [make('p', { className: 'quiet', textContent: 'They may not connect or transmit on any net yet. You allow it at the end of the terms of each net.' })] : allowed.map((id) => make('div', { className: 'row' }, make('span', { textContent: `${NETS[id].short}: ${modules[id].grant === 'given' ? 'may connect and transmit' : 'paused, because you cut or disconnected'}` }), ...(modules[id].grant === 'paused' ? [make('button', { type: 'button', className: 'small', textContent: 'Allow again', onclick: () => tell('allow', { net: id }) })] : []), make('button', { type: 'button', className: 'small', textContent: 'Take back', onclick: () => tell('takeback', { net: id }) }))));
   }
@@ -583,7 +589,7 @@ const heard = {
     for (const [id, grant] of Object.entries(m.nets)) { const paused = grant === 'paused' && modules[id].grant !== 'paused'; modules[id].grant = grant; if (paused) heard.outside({ text: `${NETS[id].short}: paused for other programs, until you allow it again.` }); }
     switches(); show();
   },
-  control(m) { if (!m.problem || !s.control) $('control-port').value = m.port; s.control = m; if (m.secret) $('control-secret').value = m.secret; if (!m.on) $('control-secret').value = ''; m.secret = null; $('control-file').textContent = m.file; switches(); show(); if (s.recall) recalled(); },
+  control(m) { if (!m.problem || !s.control) $('control-port').value = m.port; s.control = m; if (m.secret) $('control-secret').value = m.secret; else if (!m.on) $('control-secret').value = ''; m.secret = null; $('control-file').textContent = m.file; switches(); show(); if (s.recall) recalled(); },
   // It comes up without the keyboard, and a button that had it before must not get a key that is meant for the game.
   window(m) {
     const now = { dock: s.size === 'dock', pin: $('pin').ariaPressed === 'true' }[m.do];
