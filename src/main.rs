@@ -405,22 +405,21 @@ fn ask_net(profile: &Profile) -> Result<Net, String> {
     }
 }
 
-fn ask_choice(net: Net, callsign: &str) -> Result<Choice, String> {
-    let mut choice = Choice { callsign: !callsign.is_empty(), ..Choice::default() };
+fn ask_choice(net: Net) -> Result<Choice, String> {
+    let mut choice = Choice::default();
     if net == Net::Stations {
         println!("Strangers on your shard get this. Nothing else about you is sent, also if you want it.");
         choice.place = yes("Share your location with them?")?;
         return Ok(choice);
     }
-    if net == Net::Iff {
-        println!("Your friends always see your in-game handle.");
-        choice.ship = yes("Share your ship?")?;
-    } else {
-        println!("The Tacnet always shows your callsign, ship, status and condition. Your friends in the squad also get your handle.");
-    }
+    if net == Net::Tacnet { println!("Your friends in the squad get your in-game handle in any case.") }
+    choice.ship = yes("Share your ship?")?;
+    choice.condition = yes(if choice.ship { "Share your condition, and that of your ship? Without it, nobody sees that you need help." } else { "Share your condition? Without it, nobody sees that you need help." })?;
     choice.place = yes("Share your location?")?;
-    if net == Net::Tacnet {
-        choice.handle = yes("Show everybody your in-game handle?")?;
+    choice.handle = yes(if net == Net::Tacnet { "Show everybody your in-game handle?" } else { "Share your in-game handle?" })?;
+    if net == Net::Iff {
+        choice.flight = yes("Share everything about your flight and your weapons?")?;
+        choice.money = yes("Share your money and your CrimeStat?")?;
     }
     Ok(choice)
 }
@@ -448,9 +447,8 @@ fn share_with_group(o: &Options, home: &Path, file: &Path) -> Result<(), String>
         },
     };
     trust(file, &mut profile, &server)?;
-    let optional = if net != Net::Tacnet { " Leave it empty for none" } else { "" };
-    let callsign = ask(&format!("\nCallsign, the name to show. It does not have to be your account name.{optional}: "))?.trim().to_string();
-    let choice = ask_choice(net, &callsign)?;
+    let callsign = ask("\nCallsign, the name to show. It always goes out, and does not have to be your account name: ")?.trim().to_string();
+    let choice = ask_choice(net)?;
     let plan = Plan::new(net, server, entry, callsign, choice, &profile)?;
     // The place is taken in any case: that takes away what a crashed program has left. Sharing works without the API too.
     let mut door = None;
@@ -523,7 +521,7 @@ fn line(event: &Event, net: Net) -> Option<String> {
         Event::Resumed => "The game is back, and you are on air again.".into(),
         Event::NoGame | Event::GameOver => "The game's telemetry is not there, so the transmission is over.".into(),
         Event::Retuned => "You are on another shard now, so the transmission is over. Start again if you want to transmit there.".into(),
-        Event::Sent { .. } | Event::Cut | Event::NotSent | Event::Shard(_) | Event::Group(_) | Event::Crew(_) | Event::Ally { .. } | Event::Friend(_) | Event::Hand { .. } | Event::Pressed { .. } => return None,
+        Event::Sent { .. } | Event::Gives(_) | Event::Cut | Event::NotSent | Event::Shard(_) | Event::Group(_) | Event::Crew(_) | Event::Ally { .. } | Event::Friend(_) | Event::Hand { .. } | Event::Pressed { .. } => return None,
     })
 }
 

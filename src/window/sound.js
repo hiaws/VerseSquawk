@@ -1,6 +1,6 @@
 // Heavy voltage: a charge that builds up while the button is held, silence, and a breaker that slams shut.
 const Sound = {
-  on: true, takes: {}, charging: null,
+  on: true, level: .25, takes: {}, charging: null,
   async load() {
     this.ctx = new AudioContext({ latencyHint: 'interactive' });
     // Only the loudest peaks are rounded off, so that sounds may overlap.
@@ -8,7 +8,9 @@ const Sound = {
     for (let i = 0; i < 4097; i++) { const x = (i / 2048 - 1) * 2, a = Math.abs(x); curve[i] = Math.sign(x) * (a < .7 ? a : .7 + .3 * Math.tanh((a - .7) / .3)); }
     lid.curve = curve;
     this.out = this.ctx.createGain(); this.out.gain.value = .5; // the curve covers twice the range
-    this.out.connect(lid); lid.connect(this.ctx.destination);
+    // The slider is behind it. What has to be heard goes around the mute, but not around the slider.
+    this.loud = this.ctx.createGain(); this.loud.gain.value = this.level; this.loud.connect(this.ctx.destination);
+    this.out.connect(lid); lid.connect(this.loud); this.mute(!this.on);
     await Promise.all(['spinup', 'charge', 'slam', 'cut', 'release', 'relay', 'relay2', 'switch', 'here', 'restore'].map(async (name) => {
       this.takes[name] = await this.ctx.decodeAudioData(await (await fetch(`/sounds/${name}.mp3`)).arrayBuffer());
     }));
@@ -26,7 +28,7 @@ const Sound = {
   // Also with the sound off: another program has put the player on air, and they have to know.
   always(name) {
     if (this.on || !this.takes[name]) return this.play(name);
-    this.ctx.resume(); const source = this.ctx.createBufferSource(); source.buffer = this.takes[name]; source.connect(this.ctx.destination); source.start(); this.forced = (this.forced ?? 0) + 1;
+    this.ctx.resume(); const source = this.ctx.createBufferSource(); source.buffer = this.takes[name]; source.connect(this.loud); source.start(); this.forced = (this.forced ?? 0) + 1;
   },
   // Until somebody has seen it, and also with the sound off.
   alarm(on) {
@@ -37,13 +39,16 @@ const Sound = {
         const at = this.ctx.currentTime + after, horn = this.ctx.createOscillator(), soft = this.ctx.createBiquadFilter(), gain = this.ctx.createGain();
         horn.type = 'sawtooth'; horn.frequency.value = tone; soft.type = 'lowpass'; soft.frequency.value = 1500;
         gain.gain.setValueAtTime(0, at); gain.gain.linearRampToValueAtTime(.4, at + .02); gain.gain.setValueAtTime(.4, at + .26); gain.gain.linearRampToValueAtTime(0, at + .32);
-        horn.connect(soft); soft.connect(gain); gain.connect(this.ctx.destination); horn.start(at); horn.stop(at + .34);
+        horn.connect(soft); soft.connect(gain); gain.connect(this.loud); horn.start(at); horn.stop(at + .34);
       }
       this.calls = (this.calls ?? 0) + 1;
     };
     call(); this.alarming = setInterval(call, 1300);
   },
-  charge(done, name = 'charge') { this.hush(); this.charging = this.play(name, 1, done * HOLD); },
+  // The take is longer than the hold: only its end is played, so that the blow comes in time.
+  charge(done, name = 'spinup') { this.hush(); this.charging = this.play(name, 1, LONG - HOLD + done * HOLD); },
+  // Never quite silent: whoever wants that has the mute, and that lets the alarms through.
+  volume(level) { this.level = Math.max(.02, level); if (this.loud) this.loud.gain.setTargetAtTime(this.level, this.ctx.currentTime, .02); },
   hush(slow = .05) {
     if (!this.charging) return;
     const { source, gain } = this.charging, now = this.ctx.currentTime;

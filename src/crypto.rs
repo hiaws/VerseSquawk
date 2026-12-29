@@ -10,8 +10,7 @@
 //! Every state has the same length, so the server cannot guess the ship from it. The marks for friends
 //! are longer, and go out only when somebody needs them. So are the drawers, see docs/MESSAGES.md.
 use crate::codes::Key;
-use crate::drawers::Set;
-use crate::model::{Beacon, Net};
+use crate::model::{Beacon, Choice, Net};
 use crate::wire::{self, Also};
 use argon2::{Algorithm, Argon2, Params, Version};
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
@@ -304,6 +303,17 @@ fn private(net: Net) -> usize {
     }
 }
 
+/// The order is the format, see docs/MESSAGES.md.
+fn in_bits(choice: Choice) -> u8 {
+    let Choice { handle, place, ship, condition, flight, money, .. } = choice;
+    [handle, place, ship, condition, flight, money].into_iter().enumerate().map(|(at, on)| u8::from(on) << at).sum()
+}
+
+fn from_bits(bits: u8) -> Choice {
+    let on = |at: u8| bits & 1 << at != 0;
+    Choice { handle: on(0), place: on(1), ship: on(2), condition: on(3), flight: on(4), money: on(5), ..Choice::default() }
+}
+
 /// The key to what a player sends only to friends. It is new with every new set of marks. That to a drawer
 /// belongs to two friends and one transmission instead.
 pub struct FriendKey(pub(crate) Zeroizing<[u8; 16]>);
@@ -327,21 +337,22 @@ impl FriendKey {
     }
 
     /// `standard` is what all friends are given on IFF. A ship that nobody flies now is given all the same.
-    pub fn seal(&self, net: Net, from: &Key, number: u64, beacon: &Beacon, also: Option<&Also>, standard: Set) -> Result<Vec<u8>, String> {
+    /// Up to 0.7.0 programs know only the first three.
+    pub fn seal(&self, net: Net, from: &Key, number: u64, beacon: &Beacon, also: Option<&Also>, standard: Choice) -> Result<Vec<u8>, String> {
         let mut body = Zeroizing::new(wire::write(beacon, also));
         if body.len() > private(net) {
             return Err("The message for friends is too long.".into());
         }
         body.resize(private(net), 0);
-        if net == Net::Iff { body[private(net) - 1] = <[u8; 32]>::from(standard)[0] }
+        if net == Net::Iff { body[private(net) - 1] = in_bits(standard) }
         self.cipher().encrypt(&FriendKey::nonce(number).into(), Payload { msg: &body, aad: from }).map_err(|_| "Sealing failed.".into())
     }
 
-    pub fn open(&self, from: &Key, number: u64, sealed: &[u8]) -> Option<(Beacon, Option<Also>, Set)> {
+    pub fn open(&self, from: &Key, number: u64, sealed: &[u8]) -> Option<(Beacon, Option<Also>, Choice)> {
         let body = self.cipher().decrypt(&FriendKey::nonce(number).into(), Payload { msg: sealed, aad: from }).ok()?;
-        let standard = body.last().map_or(0, |bits| bits & 0b111);
+        let standard = from_bits(body.last().copied().unwrap_or(0));
         let (beacon, also) = wire::read(&body)?;
-        Some((beacon, also, Set::from(std::array::from_fn(|at| if at == 0 { standard } else { 0 }))))
+        Some((beacon, also, standard))
     }
 
     pub(crate) fn seal_drawer(&self, from: &Key, number: u64, body: &[u8]) -> Result<Vec<u8>, String> {
@@ -373,6 +384,8 @@ impl Default for FriendKey {
 mod tests {
     use super::*;
     use crate::model::Status;
+
+    const SHIP: Choice = Choice { callsign: false, handle: true, ship: true, condition: true, place: false, flight: false, money: true, friends: false };
     use crate::wire::tests::longest;
 
     fn message(callsign: &str, ship: Option<String>) -> Message {
@@ -420,7 +433,7 @@ mod tests {
             let handle = Beacon { handle: longest().handle, ..Beacon::default() };
             let (all, private) = match net { Net::Tacnet => (longest(), Some(handle)), Net::Iff => (Beacon::default(), Some(plain)), Net::Stations => (Beacon { ship: None, ..plain }, None) };
             let state = |beacon: &Beacon, private: &Option<Beacon>| {
-                let for_friends = private.as_ref().map_or_else(|| nothing_for_friends(net), |private| key.seal(net, &ada.id(), 1, private, Some(&also).filter(|_| net == Net::Iff), Set::standard(true, false)).unwrap());
+                let for_friends = private.as_ref().map_or_else(|| nothing_for_friends(net), |private| key.seal(net, &ada.id(), 1, private, Some(&also).filter(|_| net == Net::Iff), SHIP).unwrap());
                 Message::State(State { number: 1, time_ms: 2, mark: random(), for_friends, beacon: beacon.clone(), also: Some(also.clone()).filter(|_| net == Net::Tacnet) })
             };
             let sealed = group.seal(&ada, &state(&all, &private)).unwrap();
@@ -428,7 +441,7 @@ mod tests {
             let Some(Message::State(back)) = group.open(&ada.id(), &sealed) else { panic!() };
             assert_eq!((&back.beacon, back.for_friends.len()), (&all, nothing_for_friends(net).len()));
             assert_eq!(private.is_some().then(|| key.open(&ada.id(), 1, &back.for_friends).unwrap().0), private);
-            if net == Net::Iff { assert_eq!(key.open(&ada.id(), 1, &back.for_friends).unwrap().2, Set::standard(true, false)) }
+            if net == Net::Iff { assert_eq!(key.open(&ada.id(), 1, &back.for_friends).unwrap().2, SHIP) }
         }
         let marks = Message::Marks(Box::new(Marks { number: 1, time_ms: 2, salt: random(), slots: random() }));
         assert_eq!(group.seal(&ada, &marks).unwrap().len(), SEALED_MARKS);
@@ -443,8 +456,8 @@ mod tests {
     fn what_is_for_friends_opens_only_with_their_key_and_for_its_sender() {
         let (ada, eve, key) = (Session::new(), Session::new(), FriendKey::new());
         let beacon = Beacon { handle: Some("Ada_Lovelace".into()), ..Beacon::default() };
-        let sealed = key.seal(Net::Tacnet, &ada.id(), 7, &beacon, None, Set::standard(false, false)).unwrap();
-        assert_eq!(key.open(&ada.id(), 7, &sealed), Some((beacon, None, Set::standard(false, false))));
+        let sealed = key.seal(Net::Tacnet, &ada.id(), 7, &beacon, None, Choice::default()).unwrap();
+        assert_eq!(key.open(&ada.id(), 7, &sealed), Some((beacon, None, Choice::default())));
         assert_eq!(FriendKey::new().open(&ada.id(), 7, &sealed), None);
         assert_eq!(key.open(&ada.id(), 8, &sealed), None, "it belongs to one message");
         assert_eq!(key.open(&eve.id(), 7, &sealed), None, "Eve cannot pass it off as her own");

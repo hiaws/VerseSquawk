@@ -32,9 +32,8 @@ jobs:
               cargo check --locked --no-default-features --features remote-servers
           - part: client
             run: powershell -ExecutionPolicy Bypass -File build.ps1 -Quick -What Client
-          - part: board-and-server
+          - part: server
             run: |
-              cargo test --locked --manifest-path board/Cargo.toml
               cargo test --locked --manifest-path server/Cargo.toml
               cargo check --locked --no-default-features --manifest-path server/Cargo.toml
               powershell -ExecutionPolicy Bypass -File build.ps1 -Quick -What Server
@@ -48,9 +47,8 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             target
-            board/target
             server/target
-          key: windows-${{ matrix.part }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-${{ hashFiles('Cargo.lock', 'board/Cargo.lock', 'server/Cargo.lock') }}
+          key: windows-${{ matrix.part }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-${{ hashFiles('Cargo.lock', 'server/Cargo.lock') }}
           restore-keys: windows-${{ matrix.part }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-
       - name: Test and build
         run: |

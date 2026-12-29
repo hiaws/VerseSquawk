@@ -8,8 +8,7 @@ function Invoke-Tool { & $args[0] $args[1..($args.Length)]; if ($LASTEXITCODE) {
 function Get-Version($file) { (Select-String -Path $file -Pattern '^version = "(.+?)"').Matches[0].Groups[1].Value }
 function Test-News($title) { Select-String -Path CHANGELOG.md -Pattern "^## $([regex]::Escape($title))\s*$" -Quiet }
 
-$version, $board, $server = 'Cargo.toml', 'board/Cargo.toml', 'server/Cargo.toml' | ForEach-Object { Get-Version $_ }
-if ($version -ne $board) { throw "board/Cargo.toml has the version $board, not $version" }
+$version, $server = 'Cargo.toml', 'server/Cargo.toml' | ForEach-Object { Get-Version $_ }
 if ($What -ne 'Server' -and -not (Test-News $version)) { throw "CHANGELOG.md says nothing about $version" }
 if ($What -ne 'Client' -and -not (Test-News "Server $server") -and -not (Test-News $server)) { throw "CHANGELOG.md says nothing about the server $server" }
 Invoke-Tool python tools/licences.py --check
@@ -17,7 +16,6 @@ Invoke-Tool python tools/licences.py --check
 # The settings in .cargo count for the folder where cargo starts, so all packages get them.
 if (-not $Quick) {
     Invoke-Tool cargo test --locked
-    if ($What -ne 'Server') { Invoke-Tool cargo test --locked --manifest-path board/Cargo.toml }
     if ($What -ne 'Client') { Invoke-Tool cargo test --locked --manifest-path server/Cargo.toml }
 }
 if (Test-Path dist) { Remove-Item dist -Recurse -Force }
@@ -25,9 +23,8 @@ New-Item -ItemType Directory dist | Out-Null
 
 if ($What -ne 'Server') {
     Invoke-Tool cargo build --release --locked
-    Invoke-Tool cargo build --release --locked --manifest-path board/Cargo.toml
     $folder = New-Item -ItemType Directory dist/VerseSquawk
-    Copy-Item target/release/versesquawk.exe, target/release/versesquawk-terminal.exe, board/target/release/versesquawk-board.exe $folder
+    Copy-Item target/release/versesquawk.exe, target/release/versesquawk-terminal.exe $folder
     Copy-Item docs/MANUAL.md, CHANGELOG.md $folder
     # The client also updates from this .zip. The names in it are part of that, see CONTRIBUTING.md.
     Compress-Archive $folder dist/VerseSquawk-windows.zip

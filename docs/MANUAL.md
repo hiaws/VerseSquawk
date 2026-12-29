@@ -1,6 +1,6 @@
 # Manual
 
-What is not in the [README](../README.md): every net in detail, a server for others, the mirror and the API.
+What is not in the [README](../README.md): friends, squad and strangers in detail, a server for others, the mirror and the API.
 
 ## Try it
 
@@ -9,8 +9,7 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 dist\versesquawk-server.exe
 ```
 
-The server shows a *server code*. Start the client and paste it. On the page of the Tacnet, leave the squad code empty to
-start a squad. All this works without the game. It has to run only to transmit:
+The server shows a *server code*. Start the client and paste it. That works without the game. To start the uplink, it has to run:
 
 ```powershell
 dist\VerseSquawk\versesquawk.exe
@@ -38,57 +37,64 @@ With `--game-port` alone the client asks for the passphrase (here `test`), so th
 only. Otherwise it reads it from the game's settings. The stand-in for the game needs Python with `grpcio`, the SDK's
 generated Python files and a recording, which are not in this repository.
 
-Both take the same options, and share the id, the friends and the trusted servers. The terminal client runs one net.
+Both take the same options, and share the id, the friends and the trusted servers. The terminal client runs one
+of the three connections.
 
-## The nets
+## Friends, squad and strangers
 
-The nets run independently, and in the window several at the same time. Each has its own connection, its own terms to agree
-to, its own hold and cut, and its own temporary id. They can use different servers. Cutting one leaves the other on air.
+The uplink is three connections, one for each group of people. In the window you start and stop them together. Each has its
+own keys and its own temporary id.
 
-| Net | What the name means | Who can read you | Always sent | You choose |
+| In the window | In the terminal and the API | Who gets it | Always sent | You choose |
 |---|---|---|---|---|
-| **All stations** | The radio call to everybody who listens | Strangers: everyone on the same shard and server, up to 100 people | That somebody is there | Callsign, location |
-| **IFF** | Identification, friend or foe: how a military transponder tells friends from strangers | Only people who added you and whom you added. No invite | In-game handle | Callsign, ship, location. For each friend also anything else, see "What friends may see" |
-| **Tacnet** | Tactical network: a squad's own radio net | Everyone who was let in with the squad code or the invite, up to 32 people | Callsign, ship, status, condition | Location, in-game handle |
+| **Friends** | IFF, `iff` | Only people who added you and whom you added | Callsign | Name, ship, condition, place, flight and weapons, money and record. For each friend also something else, see "What friends may see" |
+| **Squad** | Tacnet, `tacnet` | Everyone who was let in with the squad code or the invite, up to 32 people | Callsign | Name, ship, condition, place |
+| **Strangers** | All stations, `stations` | Everyone on the same shard and server, up to 100 people | Callsign | Place |
 
-- On the Tacnet the handle is off for the squad. It always goes along sealed for your friends, and
-  nobody else can open it or see who your friends are. The terms say so before you agree.
-- **Condition** is health, seat, hull, shields, fuel, mode, countermeasures, warning lights, and alerts for missiles,
-  incoming fire and damage. The game has no value for "in combat", so the alerts are what it does show.
-- Somebody whom you hear on several nets is one contact. Between Tacnet and IFF this works for friends only. If you use
-  All stations as well, your squad and friends also learn which contact there is you. The terms say so.
-- The handle is what the other player's program says. Nobody checks it. A friend is one because of the code, not the name.
+- **Name** is your in-game handle. If it is off for the squad, it still goes along sealed for the friends in it. Nobody else
+  can open it or see who your friends are. It is what the other player's program says, and nobody checks it. A friend is one because
+  of the code, not the name.
+- **Ship** is its name, and what you do with it, such as flying or landed.
+- **Condition** is your health, downed or dead, and alerts for missiles, incoming fire and damage. With the ship also your
+  seat, hull, shields, fuel, mode, countermeasures and warning lights. If it is off, nobody there sees that you need help. The
+  game has no value for "in combat", so the alerts are what it does show.
+- **Place** is where you are, as the star map names it, and with ship and condition also where a quantum jump goes.
+- **Flight and weapons** and **Money and record** are for friends only. The first is all values of these two groups, the
+  second your balance and your CrimeStat.
+- Somebody whom you hear in several ways is one contact. Between squad and friends this works for friends only. Your squad and
+  your friends also learn which of the callsigns among the strangers is you. The terms say so.
 
-## All stations
+## Strangers
 
 - **Which shard.** The game writes it into its log, `Game.log`, whenever you enter the game world. Your program looks only
   for that in there. If it cannot find the log, *Game Telemetry Debug Info* helps, under *Options > Comms, FOIP, VR & Head
   Tracking*: then the telemetry says it too.
-- **Comm array disconnected** means that you are on no shard, such as in the menu. You can stay connected. When you enter
-  the game world, it connects by itself. It transmits by itself only if you held *Hold to restore* less than 2 minutes ago.
+- **On no shard,** such as in the menu, there are no strangers. The uplink runs for friends and squad, and strangers follow
+  by themselves once you enter the game world.
 - **Who hears you.** Your program works out a room from the shard's ID and the server's certificate (Argon2id, on purpose
   slowly). Only who has the same ID finds the same room. The ID opens no message.
-- **Your messages are sealed for those who listen now.** Everybody on All stations has a key of their own, new for every
+- **Your messages are sealed for those who listen now.** Everybody who listens has a key of their own, new for every
   transmission. You make a key for what you say and seal it for each listener. It changes with every message, and is
   replaced when somebody has left and every three minutes. So who comes later can open your last message and what follows,
   but nothing before. A recording opens nothing, even with the shard's ID.
-- **Strangers can write what they want** into their callsign and location. *Mute* at a contact hides one of them until they
-  start a new transmission, *Show again* brings all back. *Hide callsigns* shows everybody as *Stranger*, and is kept for the
+- **Strangers can write what they want** into their callsign and location. *Mute* under *Advanced* hides one of them until they
+  start again, *Show muted* brings all back. *Hide callsigns* shows everybody as *Stranger*, and is kept for the
   next start (in the terminal: `--hide-callsigns`). Your friends and your squad always stay visible. It happens only on your
   computer: nobody is told, and who is muted can still read what you say.
-- **You see how many listen.** Who gets your key has to say that they are there. The window counts those who say nothing
-  more as *silent*.
+- **You see how many listen.** Who gets your key has to say that they are there. The window says how many of them
+  say nothing.
 - **The server never gets the ID,** and neither the window nor the API shows it. Whoever learns it can listen like everybody
   on the shard, also the server's owner, but only from then on and as one of the listeners that you see.
-- **Treat it as public.** That is why only the callsign and the location can be sent there, and only if you want.
-- **Another shard, or the menu, ends the transmission.** You have to hold the button again to be seen there. Only if the
+- **Treat it as public.** That is why only the callsign and, if you want, the place can be sent there.
+- **On another shard there are other strangers.** They see your callsign only after a click on *Refresh uplink*, also
+  if you were in the menu in between. Only if the
   game itself was gone and is back on the same shard within 2 minutes, it goes on.
 
 ## Squads
 
-- **Joining and leaving** happens on the page of the Tacnet. Type or paste a code or an invite there, or leave the field
-  empty for a new squad, and hold the switch. *Leave squad* gives up your place, and the field is there again for the
-  next one. An invite also works where the first page asks for the server.
+- **Joining and leaving** happens in the column *Squad*. Type or paste a code or an invite there and click *Join*, or click *New
+  squad*. It counts with the next start, or while the uplink is on, with *Refresh uplink*. *Leave squad* is behind the key *Squad
+  code*. An invite also works where the first page asks for the server.
 - **The code.** The first five characters are the squad's name, given by the server. The last four are a secret that
   the server never gets. Your program proves that it knows them without showing them (SPAKE2).
 - **Guessing.** After 5 wrong tries the short code is closed, and everybody in the squad is told about each. The invite
@@ -98,19 +104,18 @@ to, its own hold and cut, and its own temporary id. They can use different serve
   cannot read what was sent before, and who is out cannot read what is sent later.
 - **A new code whenever somebody goes.** Who left knows the old code, so it dies with their place, and so does the old
   invite. All members see the new one. Nobody has to do anything.
-- **Taking somebody out.** Only who leads can: whoever has been in the squad the longest, at first the one who started it. A
-  contact who leads is marked *Lead*. Use the × at a contact, or *Take out* for those who are silent. The others read who did
-  it. Whoever is out needs the new code.
+- **Taking somebody out.** Only who leads can: whoever has been in the squad the longest, at first the one who started it. *Squad
+  code* shows who that is. *Take out* is there, also for those who say nothing. The others are told who did it. Whoever is out needs the new code.
 - **When the one who leads goes,** the role passes to the next, and they are told. It passes on at once when they disconnect,
   and after 5 minutes when they have lost the connection.
 - **Lost signal.** A contact turns grey as soon as the server says that the connection is gone, or after 35 seconds
-  without a word. After 5 minutes it is gone. Cutting the transmission removes it at once. With nothing new to say, a
+  without a word. After 5 minutes it is gone. Stopping removes it at once. With nothing new to say, a
   program is silent for 15 seconds, so up to that is normal: see [MESSAGES.md](MESSAGES.md).
 - **Lost connection.** Your place is kept for 5 minutes (`--seat SECONDS` at the server), and your program comes back by
-  itself. Disconnecting gives the place up at once.
-- **Another choice** of what you share needs a new agreement, but you keep your place meanwhile.
+  itself. Your place is also kept when you stop the uplink, so you can start again without the code.
+  *Leave squad* gives it up at once.
 - **The end.** A squad with nobody in it is deleted.
-- **If the server is restarted,** your squad goes on by itself, with the same code, and the log says so. The server has
+- **If the server is restarted,** your squad goes on by itself, with the same code, and the window says so. The server has
   forgotten it, but every member's program has a note from the server that says who is in it, and shows it. That works within
   15 minutes after the start. In the first minute, nobody new can join. Somebody who was taken out has only an old note, and is
   out again as soon as one of you is back. There is no key in the note: your programs go on with the one they have. New notes
@@ -118,7 +123,7 @@ to, its own hold and cut, and its own temporary id. They can use different serve
 
 ## Friends
 
-**In the squad:** press *Add friend* at a contact. The other person accepts, and both windows show a six-digit number.
+**In the squad:** click *Add friend*, and then *Ask* at somebody in the squad. The other person accepts, and both windows show a six-digit number.
 Read it out to each other, for example over voice chat. Only if both of you say that it is the same, the two programs
 exchange the permanent ids.
 
@@ -126,8 +131,8 @@ If the server or somebody else swapped the keys on the way, the numbers differ. 
 million to go unnoticed. The number protects you only if you really compare it, and over a channel where you know the
 other's voice.
 
-**By code:** exchange the friend codes on the page of IFF, with *Add a friend*. Both must add each other. Send them over a channel that you
-trust, because here nothing is compared.
+**By code:** *Add friend* has your code to copy, and a field for theirs. Both must add each other. Send them over a channel
+that you trust, because here nothing is compared.
 
 Your contact book is only on your computer, encrypted for your Windows user. For another computer or a new Windows, make a
 backup in the window's settings or with `versesquawk-terminal friends backup FILE`. It is encrypted with a password of at least
@@ -137,24 +142,21 @@ Once both of you have added each other while on air, you see each other as frien
 
 ### What friends may see
 
-By default, all friends get the same on IFF: your handle, and callsign, ship and location if you switched them on. For each
-friend you can choose differently. On the page of IFF, press *What friends may see*, or *Values* at a friend.
+All friends get what the table says for *Friends*. For each one you can choose differently: *Advanced*, then *More* at a friend.
 
-- There are 158 values in eight groups: everything the game says about you. Open a group and switch each one, or use *None*
-  and *All*. The handle always goes along.
-- **More needs your agreement:** hold *Hold to agree* until it is full. Until then nothing of it is sent. **Less counts at
-  once,** also while you are on air.
-- Point at a value to see what it says now: yours first, and below it your friend's, if they give it to you.
-- *Match* sets your side to what your friend gives you. *Back to standard* gives them again what all friends get.
-- Friends with a choice of their own are marked *Custom*. For them, the ship and location switches of IFF do not count, only
-  what you chose here. The callsign switch still does.
-- **Money, CrimeStat and contracts can be given too.** They are off until you switch them on, and the terms name them for
-  each friend who gets them. Think of the shard and the location as well: they say where to find you.
-- It works on IFF only. On the Tacnet, a friend gets what the squad gets, and your handle.
-- Your friend sees the values on this page. They are not in the API, and nobody else gets them.
+- There are 158 values in eight groups: everything the game says about you. *All* and *None* switch a group, and *Pick* opens it.
+- **More needs your agreement.** While the uplink is on, it waits until you click *Give it*. **Less counts at once.** While
+  the uplink is off, you agree with the next start.
+- Point at a value to see what it says now. What your friend gives you stands above.
+- *Same as all friends* gives them again what the table says. For friends with a choice of their own, the table does not count.
+- **Money, CrimeStat and contracts can be given too.** The terms name them for each friend who gets them. Think of the shard
+  and the location as well: they say where to find you.
+- **What the program makes of the values,** such as flying, the seat or an alert, goes along only with all of the ship's
+  condition and health, and only with the value that it is about. The callsign always goes along.
+- In the squad, a friend gets what the squad gets, and your handle.
+- Your friend sees the values under *Advanced*. They are not in the API, and nobody else gets them.
 - One friend at a time gets a message, every 2 seconds. So with five friends of their own choice, each one gets new values
   about every 10 seconds, and those who are not heard more rarely. Who has just come is first.
-- Your permission for other programs on IFF ends when you change what a friend gets. Allow them again next to the terms.
 - The choice is kept with your friends, encrypted for your Windows user, and is in their backup. In the terminal,
   `versesquawk-terminal friends` shows how many values somebody gets. To change it, use the window.
 
@@ -217,7 +219,7 @@ many knocks at a squad or too much data are refused as well.
 
 - 256 more connections are kept free for squad members who have lost theirs. They get back in even if the server is full.
 - If all places are taken, a connection makes way that is on no net: connected, but not transmitting on IFF or All stations.
-  Its program tries again by itself, after 16 seconds and then every 32, or at once if you transmit, and is back when there is room. It sends
+  Its program tries again by itself, after 16 seconds and then every 32, or at once if you start the uplink, and is back when there is room. It sends
   nothing about the player by that.
 - An address can open 40 connections at once, and then one each second. So a household gets back in after a restart, but
   nobody can open them again and again.
@@ -231,67 +233,54 @@ for updates among the clients' releases, where 0.7.0 is the last server.
 ## The window
 
 1. **Type your callsign and the server's code** on the first page. The game does not have to run.
-2. **Choose a net and what the others may see.** The optional parts are off. The Tacnet has a field for the squad's code.
-3. **Read the terms and hold the net's switch to agree.** The dark window comes to life with it, and goes dark again if you
-   let go. Then it connects to the server, checks its certificate and goes into the squad. The squad sees that somebody is
-   there, but not who.
-4. **Hold the big button to transmit.** Let go early, and nothing was sent. "Transmitting" comes when the first message
-   is really out. This needs the game.
-5. **Press it to cut.** You can transmit again with another full hold, until you disconnect. Another choice of what you
-   share needs a new agreement.
-6. **Hold the switch for one second** to disconnect. In the dock, there is a button for it. Let go early, and nothing
-   happens. Cutting the transmission never needs a hold.
+2. **Choose what they get** in the table: *Ready* goes out with the next start, *Off* does not. *Never* cannot be sent there.
+3. **Hold *Hold to start uplink*.** That is your agreement to all that says *Ready*, and that strangers on your shard see
+   your callsign. *Read all* says it in full, with the exact list of values. Let go early, and nothing happens. This
+   needs the game.
+4. **Click *Stop uplink*** to end everything. One click is enough, also in the settings and under *Advanced*. While
+   something else is open in front, the key is at the top.
 
-- **The net buttons** show how each net is, also when another one is in front: connected, on air, paused or link lost. The
-  switch, the big button, the terms and the choices belong to the net in front. The contacts and the monitor are for all nets.
-- **The monitor** stands beside the console and shows what others get of you: *Squad* (Tacnet), *Friends* (IFF) or *Strangers*
-  (All stations). It follows the net in front, and you can look at the others too. Green goes out now. Without green nobody
-  gets it, and you see what would go out. The ring has the four sides of your shields: front is up, back is down. *Not sent*
-  is what you do not share there. If you chose for a friend what they see, a button says how much that is and leads there.
-- **A message goes out** when something changes, and every 15 seconds otherwise. The monitor counts down to the next one.
-- ***Advanced*** turns the window into a wall with all instruments. Each says who gets it: a filled label gets it now, an
-  outlined one would when you transmit there, a dashed one is sealed for your friends. A dark instrument stays on your computer.
-  Money, CrimeStat and contract are covered. The nets and the big button are at the bottom. *Simple* leads back.
-- ***All values*** on that wall lists everything that the game says about you, by name and value, and who gets it. Your money
-  is in that list, so close it when you stream. These values are only read while the wall is open, and for friends to whom you
-  give more than the standard.
-- ***Hide*** in the monitor takes it away, and *Monitor* above the log brings it back. The window remembers that.
-- **The log** has every message as it is sent. It is only in the window's memory, at most 200 lines, and gone when you
-  close it. The other *Hide* closes the terms and the log.
-- **IFF** has your friends on its page. Add one by code there, or take one off the list with *Remove*. *Values*
-  opens the page on which you choose what this friend gets.
+- **Green means that somebody can see you.** *Goes out* is said only when a message with it has really gone out.
+- **Change your choice while the uplink is on:** *Change* opens the table. What you switch off stops at once. What you switch
+  on *waits* and turns the big button into *Refresh uplink*. One click sends it, without a break. *Undo* takes it back. A
+  squad that you join later, your first friend and another shard wait for the same click. If you have friends already, a new one
+  gets what you give to friends as soon as both of you have added each other.
+- **Who is there** has everybody in three columns. Who needs help is red and comes first, and is named on the left too. Grey
+  has lost the connection. A friend in your squad stands in both columns.
+- ***Less detail*** leaves only names and bars. ***Advanced*** shows everything about everybody: shields on each side, fuel,
+  warning lights. There you also mute strangers, take somebody out of the squad, or choose what one friend gets.
+- **The bottom** always says how it is and what is missing: no game, no shard, no server, a wrong squad code.
+- **If the squad code is wrong,** the uplink runs for the others. *Type it again* leads to the field.
 - **The squad code is covered** until you click it, so that it does not show in a stream. *Copy code* works without showing it.
-- **On air** the button breathes, and a wave leaves the scope with every message.
+- **The sound** starts at a quarter of its volume. Its key at the top changes that, or mutes it. Alarms can be made quieter, but
+  not muted.
+- **The window can be any size.** The smallest leaves only the title and the big button.
 
 ### If the game goes away
 
-The transmission pauses, and the others see that your signal is lost. If the telemetry is back within 2 minutes, it goes
-on by itself, and you hear it. After that you have to hold the button again. All stations goes on only on the same shard.
-A press on the big button ends the waiting. The terms say this before you agree.
+The uplink pauses, and the others see that your signal is lost. If the telemetry is back within 2 minutes, it goes on by
+itself, and you hear it. After that you have to hold again. Strangers get you again by themselves only on the same shard. *Stop
+uplink* ends the waiting. *Read all* says this before you agree. If the game is still there and only says nothing for a moment, such as in
+a loading screen, friends and squad see your callsign and nothing else. For strangers it pauses after a minute.
 
 ### The last state at the next start
 
-When you go on air, the program remembers which nets you were connected to, which of them were on air, and what you shared
-on each. At the next start the window offers this once:
+The program remembers who got what when you were last on air. At the next start the window offers this once:
 
-- It lists every net with what it would send and to whom, and the terms of each. Nothing is connected or sent yet.
-- Switch off what you do not want back. For the Tacnet, type the code of a squad to join it. Otherwise it starts a new
-  one, because the code from last time opens nothing any more.
-- **Hold to restore** counts as your agreement for the nets that are switched on. It connects them, and puts those on air
-  that were on air. If the game is not there yet, it waits for it for up to 2 minutes. Let go early, and nothing happened.
+- It lists what each group would get. Nothing is connected or sent yet. Friends can be left out. For the squad, type its
+  code to join it. Otherwise it is a new one, because the code from last time opens nothing any more.
+- **Hold to go on air like this** counts as your agreement. If the game is not there yet, it waits for it for up to 2 minutes.
 - **No, start normally** forgets it. It is not offered again until you have been on air again.
-
-Windows' setting for fewer animations makes the start a short fade.
 
 ### Good to know
 
 - **The colours follow your ship.** The game names the vehicle by class, such as `DRAK_Cutlass_Black`, and the part
   before the first `_` is the maker. On foot it is neutral. The class stays on your computer. The colours are guesses,
-  not official ones. Green always means that somebody can see you.
+  not official ones.
 - **It runs once.** If you start VerseSquawk again, the window that is already open comes to the front. Only a start with
   another folder for its settings (`--home`) opens a second one. Builds for development are not limited.
-- **The scope shows who is there, not where.** No directions are sent. Nearer to the middle means heard more recently.
-- **Dock** makes the window a strip, **Wide** puts the contacts and the log beside the controls, the needle keeps it above the game.
+- **A message goes out** when something changes, and every 15 seconds otherwise.
+- *Keep above other windows* in the settings keeps it above the game.
 
 The window uses Windows' WebView2. Its page is part of the program: it opens no port, may load nothing from the network,
 and gets VerseSquawk's own passphrase only when you make a new one, to show it once. The program decides what is sent, with the same code as the terminal client.
@@ -314,9 +303,9 @@ and gets VerseSquawk's own passphrase only when you make a new one, to show it o
 | The passphrase goes to the game only | Before it is sent, the program checks that it is StarCitizen.exe in the game's folder that listens there. Not if you type the passphrase or the port yourself. |
 | Strangers cannot follow you | The temporary id is new for every connection on the Tacnet, and for every transmission on IFF and All stations. The permanent id goes only to people whom you add as friends, sealed for them. |
 | Friends recognise you | Both must have added each other. Everybody else sees random bytes. |
-| You notice silent readers | The window and the page count who is connected to the squad without saying who they are, as far as the server is honest. |
-| You decide every time | No autostart. You agree to the terms once per connection, and every transmission needs its own full hold. The terminal needs a keyboard. There are three exceptions, and you agree to each: telemetry that is back within 2 minutes, one hold at the start that restores what the window lists, and one hold that lets your other programs connect and transmit until VerseSquawk closes. |
-| Nothing is stored about the squad | The server has no log and no files but its certificate and, if it is private, its secret. Squads are in its memory only. The client keeps your id, friends and what each of them gets, trusted servers and the choices of your last transmission, encrypted for your Windows user. No values from the game are among them. |
+| You notice silent readers | The window counts who is connected to the squad without saying who they are, as far as the server is honest. |
+| You decide every time | No autostart. Every start needs a full hold, and giving more while it runs needs a click. The terminal needs a keyboard. There are two exceptions, and you agree to each: telemetry that is back within 2 minutes, and, only if you have switched it on, your other programs, which can start again what you have started, until you stop it or close VerseSquawk. |
+| Nothing is stored about the squad | The server has no log and no files but its certificate and, if it is private, its secret. Squads are in its memory only. The client keeps your id, friends and what each of them gets, trusted servers your callsign and what you chose to send, encrypted for your Windows user. No values from the game are among them. |
 
 ## The two ids
 
@@ -356,20 +345,20 @@ game's telemetry only needs another port:
 One passphrase for all of your programs on this computer. It opens the API, the control and the mirror. The game's own
 passphrase opens the mirror only.
 
-- Make it in the window, under *Settings > For developers*, or with `versesquawk-terminal passphrase` while the window is
+- Make it in the window, under *Settings > Other programs*, or with `versesquawk-terminal passphrase` while the window is
   closed. The first click on something that needs one, such as the switch of the API, makes it as well.
 - **It is shown once.** VerseSquawk keeps only its hash, encrypted for your Windows user. If you have lost it, make a new one.
 - **A new one ends the old one at once**, everywhere: all programs that use it need the new one, and what they may do on your
-  nets ends. Programs with the game's passphrase stay on the mirror. What runs in a terminal keeps the old one until you
+  uplink ends. Programs with the game's passphrase stay on the mirror. What runs in a terminal keeps the old one until you
   start it again.
-- **Whoever has it** can read who is there, cut your nets while the control is on, and read all of your telemetry while the
-  mirror is on, also your money. To connect and transmit, they still need your yes in the window.
-- Without a passphrase, the API and the control stay closed. The nets do not need one.
+- **Whoever has it** can read who is there, stop your uplink while the control is on, and read all of your telemetry while the
+  mirror is on, also your money. To start it, they still need your yes in the window.
+- Without a passphrase, the API and the control stay closed. The uplink does not need one.
 - A backup of your friends does not contain it.
 
 ## The API on this computer
 
-It is open while a net is connected or the demo is on, if there is [a passphrase](#versesquawks-own-passphrase). Then
+It is open while the uplink is on or the demo runs, if there is [a passphrase](#versesquawks-own-passphrase). Then
 `%LOCALAPPDATA%\VerseSquawk\api.json` holds the address as `url`, and no secret. Read only, and every request needs
 `Authorization: Bearer <passphrase>`. Without a transmission there is nobody in it, not even you.
 
@@ -379,18 +368,16 @@ on that port. A `401` means that there is a new passphrase.
 The address without a path is a simple page for your browser. It asks for the passphrase, and forgets it when you close or
 reload it. If the browser offers to save it, decline.
 
-In the window, *Settings > For developers* has a switch for the API, its port, an example to copy, and the demo. The port
-and the switch are kept. `--api-port` and `--no-api` count more, for that start.
+In the window, *Settings > Other programs* has a switch for the API and its port, and *For developers* an example to copy and
+the demo. The port and the switch are kept. `--api-port` and `--no-api` count more, for that start.
 
 **The demo** fills the API with made-up players, so that you can test your program without a squad, a server or the game:
 in the window under *For developers*, or without a window with `versesquawk-terminal demo`. It never starts by itself.
 
 - In the window you choose how many friends, squad members and strangers there are, up to 30 each. *Calm* means that
   everybody is well, *Battle* that everybody fights, and *Everything* is a bit of all.
-- *Demo in the Board* starts the demo and opens the [Board](../board/README.md) with it.
-
-- Nothing is sent or received. While it is on, only made-up players are in the API, and your real ones are not. The window
-  goes on showing the real ones.
+- Nothing of it is sent. While it is on, the API and the window have only made-up players, and your real ones are hidden. A yellow
+  line in the window says so. Your own uplink goes on as it is.
 - `demo` is `true` in `/v1/contacts`, and in every `transponder` in `/v1/telemetry`. All callsigns begin with *Demo*.
 - With *Everything* and the numbers that are set at first, they show every case within three and a half minutes:
 
@@ -481,29 +468,24 @@ in the window under *For developers*, or without a window with `versesquawk-term
 
 ## Control from other programs
 
-For a Stream Deck and the like: other programs on this computer can switch the nets. It is off by default, and never presses
+For a Stream Deck and the like: other programs on this computer can start and stop the uplink, or parts of it. It is off by default, and never presses
 anything in the game. Not tested yet with the Stream Deck software itself.
 
-1. *Settings > For developers > Control from other programs*: switch it on. If there is no
+1. *Settings > Other programs > They can use Start and Stop*: switch it on. If there is no
    [passphrase](#versesquawks-own-passphrase) yet, the window makes one and shows it once. Paste it into the settings of the
    other program.
-2. At the end of the terms of a net, hold **Hold to allow other programs** with the mouse. That is for this net and these
-   terms, until you close VerseSquawk. *Hold to restore* can do it for all nets that it lists.
-3. From then on, the other program can connect and transmit there as often as you press its keys.
+2. Start the uplink once with the mouse. *Read all* then also says that other programs may start it again. That is for what you
+   started, with these terms, until you close VerseSquawk. A start with the keyboard allows nothing.
+3. From then on, the other program can stop it and start it again as often as you press its keys.
 
 - **After every start you allow it again.** The switch, the port and the passphrase are kept, but never what other programs
-  may do. It also ends with another choice of what you share, another callsign, server or certificate, a restored backup, a
+  may do. It also ends when you give more than you agreed to then, and with another callsign, server or certificate, a restored backup, a
   new passphrase, and when you switch the control off.
-- **If you cut or disconnect in the window,** other programs are paused on that net until you click *Allow again*. A cut by
-  them does not do that.
-- **You hear it whenever another program puts you on air**, also with VerseSquawk's sound off. The log says what other
-  programs did.
+- **If you stop in the window,** other programs have to wait until you have started again there. A stop by them does not do that.
+- **You hear it whenever another program puts you on air**, also if VerseSquawk is muted, and the window says what they
+  did.
 - **The player at the window comes first.** Their hold ends one from outside, and a cut from anywhere ends every hold.
-- A corner on the button of a net shows that other programs may switch it. While you are on air and in the settings, there
-  is a *Cut* button at the top.
 - Only one VerseSquawk at a time has the control. A second one says so.
-- The [Board](../board/README.md) can be such a program. It asks for the passphrase once, and its view *Everything* has
-  buttons for your nets while the control is on. It keeps the passphrase encrypted for your Windows user.
 
 | They can | It needs |
 |---|---|
@@ -587,7 +569,7 @@ These builds have no window. Add it with `--features window`.
 - **A copied callsign is only marked.** Nobody can check who somebody is, except for your friends.
 - **IFF has room for 100 people per server.** The server cannot tell friends from strangers, so all are in one room.
 - **A dishonest server** can hide that somebody has gone, or ignore that you take them out, so that they go on reading. Who
-  shows no sign of life for about 8 minutes is named in the log. Then start a new squad. It can also hide wrong tries at the code from the
+  shows no sign of life for about 8 minutes is named in the window. Then start a new squad. It can also hide wrong tries at the code from the
   squad. With the help of all others in a full squad, that makes about 1 in 6,800 instead of 1 in 210,000.
 - If VerseSquawk crashes or is killed, `api.json` and `control.json` stay until its next start. A program that then sends the
   passphrase to that address could give it to whatever listens there now, such as a program of another user of this computer.
@@ -613,7 +595,7 @@ server in `tests/clients.rs`. `src/http2.rs`, `src/hpack.rs` and part of
 `src/game.rs` come from The Star Parable (MIT, `../LICENSE-star-parable`).
 
 `src/telemetry.json`, the empty frame of the local API, comes from the SDK with `tools/shape.py`, and `src/fields.json`, the
-names in the monitor's list of all values, with `tools/fields.py`. The icon is drawn by `tools/icon.py`.
+names of all values, with `tools/fields.py`. The icon is drawn by `tools/icon.py`.
 
 The window's sounds were made with ElevenLabs sound effects and mixed with synthesized tones. Its font is Oxanium
 (SIL Open Font License, `src/window/oxanium-licence.txt`).

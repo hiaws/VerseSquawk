@@ -3,258 +3,94 @@
 <head>
 <meta charset="utf-8">
 <title>VerseSquawk</title><!-- The only place for the name: the header takes it from here. -->
-<link rel="stylesheet" href="/console.css">
+<link rel="stylesheet" href="/window.css">
 <script src="/themes.js"></script>
 <script src="/sound.js" defer></script>
-<script src="/console.js" defer></script>
-<script src="/drawers.js" defer></script>
+<script src="/window.js" defer></script>
 <script src="/hands.js" defer></script>
-<script src="/repeater.js" defer></script>
+<script src="/people.js" defer></script>
+<script src="/settings.js" defer></script>
 </head>
-<body data-phase="safe" data-size="console" data-screen="setup" data-module="off">
-<header id="bar" data-wake=".8" data-dim=".6">
-  <span id="lamp"></span><h1 id="name"></h1><span id="who"></span>
-  <button type="button" id="stop" class="small" title="Off the air on all nets" hidden>Cut</button>
-  <button type="button" id="sound" class="small icon" aria-pressed="true" aria-label="Sound" title="Sound"><svg viewBox="0 0 12 12"><path d="M1 4.2V7.8H3L6 10.3V1.7L3 4.2Z"/><path class="on" d="M8 4Q9.4 6 8 8M9.8 2.4Q12 6 9.8 9.6"/><path class="off" d="M8 4.2L11.4 7.8M11.4 4.2L8 7.8"/></svg></button>
-  <button type="button" id="pin" class="small icon" aria-pressed="false" aria-label="Keep above other windows" title="Keep above other windows"><svg viewBox="0 0 12 12"><path d="M3.5 1H8.5M4.5 1V5L2.5 7.2H9.5L7.5 5V1M6 7.2V11.5"/></svg></button>
-  <button type="button" id="gear" class="small icon" aria-label="Settings" title="Settings"><svg viewBox="0 0 12 12"><path d="M1 3H4M7 3H11M1 9H6M9 9H11M5.5 1.5V4.5M7.5 7.5V10.5"/></svg></button>
-  <button type="button" id="wide" class="small">Wide</button>
-  <button type="button" id="dock" class="small">Dock</button>
-  <button type="button" id="minimize" class="small icon" aria-label="Minimize"><svg viewBox="0 0 12 12"><path d="M1 9.5H11"/></svg></button>
-  <button type="button" id="close" class="small icon" aria-label="Stop and close"><svg viewBox="0 0 12 12"><path d="M1.5 1.5L10.5 10.5M10.5 1.5L1.5 10.5"/></svg></button>
+<body data-screen="wait">
+<header id="top">
+  <div id="bar">
+    <i id="lamp" aria-hidden="true"></i><h1 id="name" class="cap"></h1><span id="who"></span>
+    <button type="button" id="halt" class="key" hidden>Stop uplink</button>
+    <button type="button" id="back" class="key" hidden>Back</button>
+    <button type="button" id="sound" class="key" aria-expanded="false"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 12 12"><path d="M1 4.2V7.8H3L6 10.3V1.7L3 4.2Z" fill="currentColor"/></svg><span id="levels" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span id="level"></span></button>
+    <button type="button" id="gear" class="key">Settings</button>
+    <button type="button" id="minimize" class="bare" aria-label="Minimize"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12"><path d="M1 9.5H11"/></svg></button>
+    <button type="button" id="close" class="bare" aria-label="Stop and close"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12"><path d="M1.5 1.5L10.5 10.5M10.5 1.5L1.5 10.5"/></svg></button>
+  </div>
+  <div id="trim" aria-hidden="true"></div>
+  <div id="loud" class="loud" hidden><label for="volume" class="cap">Volume</label><div class="row"><input id="volume" type="range" min="0" max="100" step="5"><button type="button" class="key mute"></button></div></div>
 </header>
-<div id="trim" aria-hidden="true"><i></i></div>
-<div id="vessel" data-wake=".62" data-dim=".55"><b id="maker">On foot</b><span id="craft" aria-live="polite">No ship detected</span><span id="signal"></span><button type="button" id="pass" class="small" hidden>Passphrase</button></div>
+<div id="news" class="line" hidden role="status"><span id="news-text"></span><button type="button" id="news-yes" class="key"></button><button type="button" id="news-no" class="key"></button></div>
+<div id="demo-line" class="line" hidden role="status"><span>Made-up players. The real ones are hidden, and nothing of this is sent.</span><button type="button" id="demo-off" class="key">Hide them</button></div>
+<section id="over" hidden></section>
 
-<div id="news" hidden role="status"><span id="news-text"></span><button type="button" id="news-yes" class="small"></button><button type="button" id="news-no" class="small"></button></div>
+<main id="wait" class="screen"></main>
 
-<div id="settings" class="screen page">
-  <div class="row"><h2>Settings</h2><button type="button" id="from-settings" class="small">Go back</button></div>
-  <div class="part">
-    <h3>Mirror of your own telemetry</h3>
-    <p>For overlays and tools on this computer that are made for the game's telemetry. They connect here instead, with the same passphrase, and get everything exactly as the game sends it. That includes your money and CrimeStat, which VerseSquawk sends to nobody, unless you choose it for a friend.</p>
-    <div class="switches"><button type="button" id="mirror"></button><button type="button" id="mirror-actions"></button></div>
-    <p id="mirror-state" role="status"></p>
-    <div class="row own"><p id="mirror-note" class="quiet"></p><button type="button" class="small to-key"></button></div>
-    <p class="quiet">Off at every start. The second switch lets these programs press actions in the game, such as the landing gear.<span id="never"> VerseSquawk itself never does.</span></p>
-  </div>
-  <div class="part">
-    <h3>Updates</h3>
-    <p>VerseSquawk <span id="mine-version"></span>. While this is on, it asks GitHub every 15 minutes for a newer version. GitHub sees your internet address, and nothing else about you. A new version is only installed if you click.</p>
-    <div class="switches"><button type="button" id="watch"></button><button type="button" id="look">Check now</button></div>
-    <p id="update-note" role="status"></p>
-  </div>
-  <details id="safe"><summary>Back up or restore your friends</summary>
-    <p id="backup-note" role="status"></p>
-    <form id="backup" class="part">
-      <h3>Back up</h3>
-      <p>Saves your id and your friends in a file that only opens with this password. Nobody can recover the password.</p>
-      <div class="row"><input id="backup-password" type="password" minlength="10" autocomplete="off" required placeholder="Password, 10 or more" aria-label="Password, at least 10 characters"><input id="backup-again" type="password" autocomplete="off" required placeholder="The same again" aria-label="The same password again"></div>
-      <button type="submit" class="second">Save backup file</button>
-    </form>
-    <form id="restore" class="part">
-      <h3>Restore</h3>
-      <div class="row"><input id="restore-file" type="file" required aria-label="Backup file"><input id="restore-password" type="password" autocomplete="off" required placeholder="Its password" aria-label="Password of the backup"></div>
-      <p class="warn">This replaces the id and all friends on this computer.</p>
-      <button type="submit" class="second" id="restore-go">Restore</button>
-    </form>
-  </details>
-  <details id="licences"><summary>Licences</summary><pre tabindex="0"></pre></details>
-  <details id="dev"><summary>For developers<span id="dev-state"></span></summary>
-    <div class="part" id="key">
-      <h3>Passphrase for your programs</h3>
-      <p>VerseSquawk's own, one for everything: programs on this computer need it for the API and the control here, and it opens the mirror too.</p>
-      <div class="row pass"><input id="key-secret" readonly aria-label="VerseSquawk's own passphrase"><button type="button" id="key-copy" class="small">Copy</button><span id="key-state" role="status"></span><button type="button" id="key-new" class="small"></button></div>
-      <p id="key-note" class="quiet"></p>
-      <p class="quiet">Whoever has it can also cut your nets while the control is on, and read all of your telemetry while the mirror is on, also your money. Give it only to programs that you trust.</p>
-    </div>
-    <div class="part">
-      <h3>API on this computer</h3>
-      <p>Your own programs can read who is there, on all nets. It is read only, answers this computer only, and is open while a net is connected or the demo is on.</p>
-      <div class="switches"><button type="button" id="api"></button><label for="api-port">Port</label><input id="api-port" inputmode="numeric" maxlength="5" autocomplete="off" spellcheck="false"><button type="button" id="api-set">Use port</button></div>
-      <p id="api-state" role="status"></p>
-    </div>
-    <div class="part">
-      <h3>Control from other programs</h3>
-      <p>For a Stream Deck and the like, on this computer only. They can always cut, disconnect and bring up the window. To connect and transmit, they need your yes at the end of the terms of a net, after each start of VerseSquawk. They never press anything in the game.</p>
-      <div class="switches"><button type="button" id="control"></button><label for="control-port">Port</label><input id="control-port" inputmode="numeric" maxlength="5" autocomplete="off" spellcheck="false"><button type="button" id="control-set">Use port</button></div>
-      <p id="control-state" role="status"></p>
-      <div class="row own"><p class="quiet">They need VerseSquawk's own passphrase.</p><button type="button" class="small to-key"></button></div>
-      <div id="control-more" hidden>
-        <div id="lent"></div>
-        <p class="quiet">The address is in <code id="control-file"></code> while this is open. All requests are in MANUAL.md, under "Control from other programs".</p>
-      </div>
-    </div>
-    <div class="part">
-      <h3>Demo</h3>
-      <p>Fills the API with made-up friends, squad members and strangers, to try an overlay without a squad, a server or the game. They fight, jump, go down and lose the connection. All have Demo in their name. Nothing is sent, and your real contacts are not in the API meanwhile.</p>
-      <div class="switches counts"><label for="demo-friends">Friends</label><input id="demo-friends" type="number" min="0" max="30" value="3"><label for="demo-squad">Squad</label><input id="demo-squad" type="number" min="0" max="30" value="5"><label for="demo-strangers">Strangers</label><input id="demo-strangers" type="number" min="0" max="30" value="2"></div>
-      <div class="switches" id="variety" role="group" aria-label="What happens to them"><button type="button" data-variety="calm" title="They stand, fly and land. Everybody is well">Calm</button><button type="button" data-variety="mixed" title="Every case: fights, jumps, going down, a lost connection">Everything</button><button type="button" data-variety="battle" title="Everybody fights, and many go down">Battle</button></div>
-      <div class="switches"><button type="button" id="demo"></button><button type="button" id="board">Demo in the Board</button></div>
-      <p class="quiet">The Board is the example that comes with VerseSquawk: a big list of everybody in the API.</p>
-    </div>
-    <div class="part" id="docs">
-      <h3>How to read it</h3>
-      <p>The address is in this file while the API is open. Send the passphrase only while the file is there, and only to <code>127.0.0.1</code>. A <code>401</code> means that there is a new passphrase.</p>
-      <div class="row"><input id="api-file" readonly aria-label="File with the address"><button type="button" id="copy-file" class="small">Copy path</button></div>
-      <p>An example for PowerShell:</p>
-      <div class="row"><pre id="example" tabindex="0"></pre><button type="button" id="copy-example" class="small">Copy</button></div>
-      <dl>
-        <dt>GET /v1/contacts</dt><dd>Everybody in short: <code>me</code>, <code>contacts</code>, and in <code>nets</code> how each net is. What was not sent is <code>null</code> or left out.</dd>
-        <dt>GET /v1/telemetry</dt><dd>The same people by their temporary id, in the shape of the game's own telemetry, such as <code>vehicle.state.name</code>. What only VerseSquawk knows is in <code>transponder</code>.</dd>
-        <dt>friend, group, nets</dt><dd>Added each other, in your squad, and where they are heard. They do not depend on each other.</dd>
-        <dt>lost, age_s</dt><dd>The connection is gone or nothing came for 35 seconds, and for how long. Up to 15 is normal.</dd>
-        <dt>demo</dt><dd><code>true</code> while everybody is made up.</dd>
-        <dt>id</dt><dd>Changes with every squad or transmission. To know a friend again, use <code>friend_name</code>.</dd>
-      </dl>
-      <p>Twice a second is often enough. All fields are in MANUAL.md, under "The API on this computer". For your own telemetry as the game sends it, switch on the mirror above.</p>
-    </div>
-  </details>
-</div>
-
-<form id="setup" class="screen page">
-  <div class="row"><h2 id="for">Server and callsign</h2><button type="button" id="to-console" class="small" hidden>Go back</button></div>
-  <div id="for-server" class="field"><label for="servers" id="servers-label">Server</label>
-  <select id="servers"></select>
-  <label for="code" id="code-label">Server code, from the owner of the server</label>
-  <textarea id="code" rows="3" spellcheck="false" autocomplete="off"></textarea></div>
-  <label for="callsign">Callsign. It does not have to be your account name</label>
-  <input id="callsign" maxlength="24" spellcheck="false" autocomplete="off" required>
-  <p id="problem" role="alert"></p>
-  <button type="submit" class="go">Continue</button>
-  <p class="quiet">Nothing is sent yet. On the next page, every net has a switch of its own. The game does not have to run for it.</p>
-</form>
-
-<div id="recall" class="screen page">
-  <div class="top"><svg id="core" viewBox="0 0 120 120" aria-hidden="true"></svg><div><h2>Restore the last state?</h2><p>This is how you were last on air. Nothing is connected or sent yet.</p></div></div>
-  <ol id="recall-nets"></ol>
-  <div id="recall-squad"><input id="recall-group" spellcheck="false" autocomplete="off" placeholder="Squad code or invite" aria-label="Squad code or invite. Leave it empty to start a new squad" aria-describedby="recall-note"><p id="recall-note" class="quiet" role="status"></p></div>
-  <button type="button" id="recall-lend" role="switch" aria-checked="false" hidden><i></i><span><b>Also allow other programs</b><small id="recall-lends"></small></span></button>
-  <button type="button" id="recall-go"><i></i><span><b>Hold to restore</b><small id="recall-says"></small></span></button>
-  <button type="button" id="recall-no">No, start normally</button>
-  <p class="quiet">By holding, you agree to these terms for the nets that are switched on. This is asked once: with No, it is forgotten.</p>
-  <div id="recall-terms"></div>
-</div>
-
-<div id="drawers" class="screen">
-  <div class="head"><h2>What friends may see</h2><span>Each of you decides alone what to give. It goes only to that friend, sealed, and only on IFF.</span><button type="button" id="from-drawers" class="small">Close</button></div>
-  <div id="sides">
-    <section aria-label="Friends"><h3>Friends</h3><div id="people"></div><button type="button" id="drawers-add" class="small">Add a friend</button></section>
-    <section><div class="row"><h3 id="giving"></h3><span id="given"></span><button type="button" id="to-standard" class="small" title="What all friends get: your handle, and ship and location if they are switched on for IFF"></button></div><div id="gives"></div></section>
-    <section><div class="box"><h3 id="getting"></h3><ul id="gets"></ul><p id="gets-none"></p></div><div class="box"><b>Give the same back</b><p id="match-text"></p><button type="button" id="match"></button></div></section>
-  </div>
-  <div id="agreeing"><div><b id="give-title" role="status"></b><p id="give-text"></p><p id="give-problem" role="alert"></p></div><button type="button" id="undo">Undo</button><button type="button" id="give-go"><i></i><span>Hold to agree</span></button></div>
-  <div id="reading" hidden><div><b id="reading-mine"></b><span>You now</span></div><p id="reading-theirs"></p></div>
-</div>
-
-<form id="trust" class="screen page">
-  <h2>New server</h2>
-  <p>You have not used this server before.</p>
-  <dl><dt>Address</dt><dd id="address"></dd><dt>Certificate</dt><dd id="fingerprint"></dd></dl>
-  <p>Its owner sees the same certificate in the server's window. Compare them.</p>
-  <p>The server cannot read what you share. It sees your internet address, when you are connected, and who is in a squad together. If a service such as Cloudflare is in front of it, that one sees your address and the times too.</p>
-  <button type="submit" class="go">Trust this server from now on</button>
-  <button type="button" class="back">Go back</button>
-</form>
-
-<form id="passphrase" class="screen page">
-  <h2>Telemetry passphrase</h2>
-  <p id="why"></p>
-  <label for="secret">The passphrase from the game's telemetry settings</label>
-  <input id="secret" type="password" autocomplete="off" required>
-  <p class="quiet">It goes to the game on this computer only, and is not saved. It is tried as soon as the game runs.</p>
-  <button type="submit" class="go">Use this passphrase</button>
-  <button type="button" id="later">Without the game for now</button>
-</form>
-
-<div id="busy" class="screen"><h2 id="doing">Reading telemetry</h2><div class="sweep"></div></div>
-
-<main id="console" class="screen">
-  <section id="left">
-    <div class="head" data-wake=".14"><span id="net-label">Net</span><span id="server"></span></div>
-    <div class="nets" data-wake=".08" data-dim=".72"></div>
-    <button type="button" id="breaker" role="switch" aria-checked="false" data-wake="0" data-dim="1"><span id="slot"><i></i></span><span id="breaker-says"><b id="breaker-name"></b><small id="breaker-note"></small></span><b id="breaker-state">Off</b></button>
-    <p class="meaning" data-wake=".05" data-dim=".9"></p>
-    <div id="lend-pause" hidden role="status"><span>You cut or disconnected, so other programs are paused here.</span><button type="button" id="lend-again" class="small">Allow again</button></div>
-    <div id="state">
-      <svg id="scope" data-wake=".12" data-dim=".45" viewBox="0 0 184 184" role="img" aria-label="Signal is off"></svg>
-      <div id="checks"></div>
-    </div>
-    <div id="power">
-      <button type="button" id="fire" data-wake=".4" data-dim=".6">
-        <span class="core"></span><span class="jaw a"><i></i></span><span class="jaw b"><i></i></span>
-        <span class="says"><b id="plate">Module is off</b><span id="note"></span></span>
-      </button>
-    </div>
-    <div id="send" data-wake=".5" data-dim=".78" role="group" aria-label="What you send"><p class="always"></p><div class="choices"></div></div>
-  </section>
-  <section id="right">
-    <div id="crew" data-wake=".44" data-dim=".8">
-      <div class="head"><span id="count">Squad</span><button type="button" id="quit" class="small" hidden>Leave squad</button><button type="button" id="callsigns" class="small" title="Do not show what strangers call themselves" hidden>Hide callsigns</button></div>
-      <div id="entry" hidden>
-        <div class="row"><input id="group" spellcheck="false" autocomplete="off" placeholder="Squad code or invite" aria-label="Squad code or invite. Leave it empty to start a new squad" aria-describedby="entry-note"><button type="button" id="fresh" class="small" hidden>New squad</button></div>
-        <p id="entry-note" role="status"></p>
-      </div>
-      <div id="door" hidden><button type="button" id="group-code" title="Click to show or hide it. Whoever knows it can join, so keep it out of streams"></button><span id="shut" hidden>Closed after too many wrong codes. Nobody can join</span>
-        <button type="button" id="copy-code" class="small" title="Tell it to your squad. They also need the server">Copy code</button><button type="button" id="invite" class="small" title="Longer than the code, but it names the server as well">Copy invite</button><button type="button" id="new-code" class="small" title="The old code stops working. Who is in the squad stays">New code</button></div>
-      <div id="members"></div>
-      <div id="circle" hidden>
-        <ul id="names"></ul>
-        <p id="friend-problem" role="alert"></p>
-        <form id="by-code" hidden>
-          <div class="row"><input id="friend-name" maxlength="24" spellcheck="false" autocomplete="off" required placeholder="Name, only for you" aria-label="Name for the new friend, only for you"><input id="friend-code" spellcheck="false" autocomplete="off" required placeholder="Their friend code" aria-label="Their friend code"></div>
-          <div class="row"><label for="mine">Your code</label><input id="mine" readonly title="Both of you have to add the other one"><button type="button" id="copy-mine" class="small">Copy</button></div>
-          <p>Both of you have to add the other one. Or meet on a Tacnet and press Add friend there.</p>
-        </form>
-        <div class="row"><button type="button" id="see" class="small">What friends may see</button><button type="button" id="add" class="small">Add a friend</button><button type="button" id="add-off" class="small" hidden>Close</button></div>
-      </div></div>
-    <div id="tabs" data-wake=".28" data-dim=".8" role="tablist">
-      <button type="button" role="tab" id="tab-terms" aria-controls="terms">Terms</button>
-      <button type="button" role="tab" id="tab-log" aria-controls="log" title="What happened, and what was sent">Log</button>
-      <button type="button" role="tab" id="tab-ally" aria-controls="ally" hidden>Friend</button>
-      <button type="button" id="leave" class="small" title="Another server or callsign">Set up</button><button type="button" id="bay-on" class="small" title="Shows what you send, and to whom">Monitor</button><button type="button" id="fold" class="small" title="Hides the terms and the log, or shows them again">Hide</button>
-    </div>
-    <div id="terms" data-wake=".3" data-dim="1" role="tabpanel" aria-labelledby="tab-terms">
-      <div id="text" tabindex="0"><div id="lend" hidden><h3>Other programs</h3><p id="lend-text"></p><button type="button" id="lend-go" title="With the mouse only"><i></i><span>Hold to allow other programs</span></button><button type="button" id="lend-back" class="small">Take back</button></div></div>
-      <p id="agree"></p>
-    </div>
-    <div id="log" data-wake=".3" data-dim=".85" role="tabpanel" aria-labelledby="tab-log">
-      <ol id="rows" tabindex="0"></ol>
-    </div>
-    <div id="ally" role="tabpanel" aria-labelledby="tab-ally" aria-live="assertive">
-      <div class="top"><b id="ally-title"></b><strong id="ally-number"></strong></div><p id="ally-text"></p>
-      <div class="row"><button type="button" id="ally-yes"></button><button type="button" id="ally-no"></button></div>
-    </div>
-  </section>
-  <section id="wall" aria-label="Monitor">
-    <div class="head"><b>Monitor</b><button type="button" id="every" class="small" aria-pressed="false" title="Everything the game says about you, and where each value goes">All values</button><button type="button" id="simple" class="small">Simple</button></div>
-    <div id="legend"><span id="goes"></span><span id="goes-many"></span></div>
-    <div id="panels"></div>
-    <div id="all">
-      <p class="key"><span class="chip now">Squad</span> goes out now <span class="chip">Squad</span> goes out when you transmit there <span class="chip seal">Squad</span> only your friends can open it</p>
-      <div class="row"><input id="find" type="search" placeholder="Find a value" aria-label="Find a value" spellcheck="false" autocomplete="off"><button type="button" id="only" class="small" aria-pressed="false">Shared only</button></div>
-      <div id="list" tabindex="0"></div>
-      <p class="key">The rest stays on this computer. It is shown to you only, and only while this is open. Close it when you stream: your money is in it.</p>
-    </div>
-    <div id="deck"><div class="nets"></div><div id="deck-says"><span id="deck-sent"></span><span id="deck-next"></span></div><button type="button" id="fire-wall"><b></b><small></small></button></div>
-  </section>
+<main id="first" class="screen">
+  <form id="setup">
+    <div><h2 id="first-title">See your people, and let them see you</h2>
+    <p id="first-text">VerseSquawk passes on a few things from your game: to your friends, your squad, and strangers on your shard. You choose what each of them gets. Nothing goes out before you start it yourself, every time.</p></div>
+    <label for="callsign"><b>Your callsign</b><input id="callsign" maxlength="24" spellcheck="false" autocomplete="off" required><small>Everybody you reach sees it, strangers too. It does not have to be your account name.</small></label>
+    <label for="known" id="known-label" hidden><b>Server</b><select id="known"></select></label>
+    <label for="code" id="code-label"><b>Server code</b><input id="code" spellcheck="false" autocomplete="off"><small>You get it from whoever runs the server. The server passes everything on and cannot read it.</small></label>
+    <div id="new-server" class="notice" hidden><b></b><p>The code has its key in it, so nobody can pretend to be this server. Go on only if you got the code from somebody you trust.</p></div>
+    <p id="problem" class="bad" role="alert"></p>
+    <div class="row"><button type="submit" id="go-on" class="key main large">Go on</button><button type="button" id="first-back" class="key large" hidden>Leave it as it is</button><small>Unofficial. Not made or endorsed by Cloud Imperium.</small></div>
+  </form>
 </main>
 
-<div id="strip"><div data-wake=".2" data-dim=".75"><div class="top"><b id="strip-net"></b><span id="strip-note"></span></div><span id="strip-more"></span><button type="button" id="strip-ally" hidden></button><div id="strip-checks"></div></div><button type="button" id="fire-small">Hold to send</button><button type="button" id="off-small" class="off" hidden aria-label="Disconnect. Hold it for one second" title="Disconnect: hold it for one second"><i></i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5V11M7 5.6A8 8 0 1 0 17 5.6"/></svg></button></div>
-<footer data-wake=".86" data-dim=".7"><span id="foot" aria-live="polite">Ready</span><span id="timer">T+00:00</span></footer>
-<aside id="bay" aria-label="Monitor" data-wake=".3" data-dim=".8">
-  <div class="head"><b>Monitor</b><button type="button" id="full" class="small" title="Everything the game says about you, and where each value goes">Advanced</button><button type="button" id="bay-off" class="small">Hide</button></div>
-  <div id="views" role="group" aria-label="What they get"></div>
-  <p id="seen" role="status"></p>
-  <div id="badge"></div>
-  <p id="also" hidden></p>
-  <div id="dials"></div>
-  <div id="own" hidden></div>
-  <p id="rest"><b id="rest-many"></b><span id="rest-more"></span></p>
-  <p id="with">The server passes it on sealed. It cannot read it, but it sees your internet address and when you send.</p>
-  <div id="sent" title="After 15 seconds at the latest, and sooner when something changes"><span id="sent-at"></span><i id="sent-bar"></i><span id="sent-next"></span></div>
-</aside>
-<div id="glow" aria-hidden="true"></div><div id="surge" aria-hidden="true"></div>
-<div id="boot" aria-hidden="true"><i></i><i></i><b></b></div><div id="wipe" aria-hidden="true"></div><div id="flash" aria-hidden="true"></div>
+<main id="home" class="screen">
+  <div class="grid head"><div class="fold"><h2 class="cap">They get</h2><button type="button" id="fold" class="key"></button></div><h3 class="cap">Friends</h3><h3 class="cap">Squad</h3><h3 class="cap">Strangers</h3></div>
+  <div id="sums" class="grid" hidden></div>
+  <div id="rows"></div>
+  <div class="grid head" id="there"><h2 class="cap">Who is there</h2><b></b><b></b><b></b></div>
+  <div id="lists" class="grid">
+    <div id="aside"><p id="nobody"></p><div id="help" role="status"></div><div class="two"><button type="button" id="less" class="key"></button><button type="button" id="advanced" class="key">Advanced</button></div></div>
+    <section aria-label="Friends"><div class="list" tabindex="0"></div><div class="empty" id="no-friends"><p>Friends find you on every shard, without a code each time.</p></div><p class="extra"></p><button type="button" id="add" class="key wide">Add friend</button></section>
+    <section aria-label="Squad"><div class="list" tabindex="0"></div>
+      <div class="empty" id="no-squad"><p id="squad-says"></p><form id="join"><input id="squad-code" spellcheck="false" autocomplete="off" placeholder="K7M2Q-83TF" aria-label="Squad code or invite"><div class="two"><button type="submit" class="key">Join</button><button type="button" id="new-squad" class="key">New squad</button></div></form></div>
+      <p class="extra"></p><button type="button" id="squad" class="key wide"></button></section>
+    <section aria-label="Strangers"><div class="list" tabindex="0"></div><div class="empty" id="no-strangers"><p></p></div><p class="extra"></p><button type="button" id="callsigns" class="key wide"></button></section>
+  </div>
+</main>
+
+<main id="people" class="screen"></main>
+
+<main id="settings" class="screen">
+  <nav aria-label="Settings"><button type="button" class="key" data-page="you">You</button><button type="button" class="key" data-page="programs">Other programs</button><button type="button" class="key" data-page="dev">For developers</button><p>Version <span id="mine-version"></span><br>Unofficial. Not made or endorsed by Cloud Imperium.</p></nav>
+  <div id="pages"></div>
+</main>
+
+<footer id="foot">
+  <div id="status" role="status"><b id="title" class="cap"></b><p id="detail"></p></div>
+  <button type="button" id="read" class="key tall">Read all</button><button type="button" id="other" class="key tall" hidden></button><button type="button" id="undo" class="key tall" hidden>Undo</button>
+  <div id="power"><div class="seg" id="charge" aria-hidden="true"><i></i></div><button type="button" id="fire" class="key big"></button></div>
+</footer>
+
+<div id="veil" hidden>
+  <section class="sheet" id="agree" role="dialog" aria-modal="true" aria-labelledby="agree-title"><div class="head"><h2 id="agree-title" class="cap">What you agree to</h2><button type="button" class="key shut">Close</button></div>
+    <div class="inside"><div id="agree-lines"></div><div class="row"><p class="grow">The exact list of every value, as text</p><button type="button" id="show-list" class="key"></button></div><div id="agree-list" tabindex="0" hidden></div></div></section>
+  <section class="sheet" id="code-sheet" role="dialog" aria-modal="true" aria-labelledby="code-title"><div class="head"><h2 id="code-title" class="cap">Your squad</h2><button type="button" class="key shut">Close</button></div>
+    <div class="inside"><button type="button" id="big-code" title="Click to show or hide it. Whoever knows it can join, so keep it out of streams"></button><div class="two"><button type="button" id="copy-code" class="key main tall">Copy code</button><button type="button" id="copy-invite" class="key tall">Copy invite</button></div>
+    <p id="code-says"></p><div id="members"></div><div class="row"><p class="grow" id="lead"></p><button type="button" id="new-code" class="key">New code</button><button type="button" id="leave" class="key">Leave squad</button></div></div></section>
+  <section class="sheet" id="friend-sheet" role="dialog" aria-modal="true" aria-labelledby="friend-title"><div class="head"><h2 id="friend-title" class="cap">Add friend</h2><button type="button" class="key shut">Close</button></div>
+    <div class="inside"><div><h3><i>1</i>Give them your code</h3><div class="row"><p class="grow">Send it to them only. It stays the same, and says nothing about you.</p><button type="button" id="copy-mine" class="key main">Copy my code</button></div></div>
+    <form id="befriend"><h3><i>2</i>Put theirs in here</h3><div class="row"><label for="their-code"><b>Their code</b><input id="their-code" spellcheck="false" autocomplete="off" required placeholder="Paste it"></label><label for="their-name"><b>Name, only for you</b><input id="their-name" maxlength="24" spellcheck="false" autocomplete="off" required></label></div><p id="friend-problem" class="bad" role="alert"></p><div class="row"><p class="grow">It works as soon as both of you have done this. They then get what you give to friends.</p><button type="submit" class="key tall">Add</button></div></form>
+    <div id="or-squad"><h3>Or without codes: somebody in your squad</h3><div id="askable"></div></div></div></section>
+  <section class="sheet narrow" id="number-sheet" role="alertdialog" aria-modal="true" aria-labelledby="number-title"><div class="head"><h2 id="number-title" class="cap"></h2></div>
+    <div class="inside"><p id="number-text"></p><strong id="number"></strong><div class="two"><button type="button" id="number-yes" class="key main tall"></button><button type="button" id="number-no" class="key tall"></button></div><p id="number-note">If it is different, somebody is in between. Then nobody is added.</p></div></section>
+  <section class="sheet" id="last" role="dialog" aria-modal="true" aria-labelledby="last-title"><div class="head"><h2 id="last-title" class="cap">As last time?</h2></div>
+    <div class="inside"><p>This is how you were last on air. Nothing goes out yet.</p><div id="last-rows"></div><div class="row"><button type="button" id="last-go" class="key main big"><i></i><span>Hold to go on air like this</span></button><button type="button" id="last-no" class="key tall">No, start normally</button></div><div class="row"><p class="grow">By holding you agree to all of it. If the game does not run yet, it waits up to 2 minutes.</p><button type="button" id="last-read" class="key">Read all</button></div></div></section>
+  <form class="sheet narrow" id="pass-sheet" role="dialog" aria-modal="true" aria-labelledby="pass-title"><div class="head"><h2 id="pass-title" class="cap">Telemetry passphrase</h2><button type="button" class="key shut">Close</button></div>
+    <div class="inside"><p id="pass-why"></p><label for="secret"><b>The passphrase from the game's telemetry settings</b><input id="secret" type="password" autocomplete="off" required></label><p>It goes to the game on this computer only, and is not saved.</p><button type="submit" class="key main tall">Use this passphrase</button></div></form>
+  <form class="sheet narrow" id="trust-sheet" role="dialog" aria-modal="true" aria-labelledby="trust-title"><div class="head"><h2 id="trust-title" class="cap">The squad is on another server</h2></div>
+    <div class="inside"><p><b id="trust-name"></b> is new to you. The invite has its key in it, so nobody can pretend to be this server. Go on only if you got the invite from somebody you trust.</p><div class="two"><button type="submit" class="key main tall">Trust it and go on</button><button type="button" class="key tall shut">No</button></div></div></form>
+</div>
+<div id="edges" aria-hidden="true"><i data-at="n"></i><i data-at="s"></i><i data-at="w"></i><i data-at="e"></i><i data-at="nw"></i><i data-at="ne"></i><i data-at="sw"></i><i data-at="se"></i></div>
 </body>
 </html>

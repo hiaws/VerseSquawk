@@ -1,5 +1,27 @@
 # Changelog
 
+## Not released yet
+
+**One window, much less in it.** The first testers did not know where to look. So the window was built anew.
+
+- **Friends, Squad and Strangers** take the place of IFF, Tacnet and All stations. All three are in one window, and one button starts
+  and stops them.
+- **One table says what they get.** *Ready*, *Goes out*, *Waits*, *Off* or *never*. Ship and condition can now be switched off for the squad too,
+  and friends can get condition, flight and weapons, and money without a choice for each one.
+- **Change it while it runs.** Less counts at once. More waits for one click on *Refresh uplink*, without a break.
+- **Your callsign always goes along,** to strangers too. The program needs one now.
+- **Who is there** in three columns. Who needs help is red and comes first. *Less detail* makes it shorter, *Advanced* shows everything,
+  and what one friend gets is there as well. Your in-game name can now be left out for one friend, too.
+- **A start takes 1.2 seconds,** and Stop is one click.
+- **The sound starts at a quarter of its volume,** and has a slider.
+- **The window can be any size.**
+- **Other programs** may start what you have started once with the mouse, if you have switched that on. There is no second hold for it any more.
+- **Gone:** the monitor, the wall of instruments, the scope, the log and the Board. If you updated, `versesquawk-board.exe` is still in
+  your folder. You can delete it. The demo now shows its made-up players in the window.
+
+It understands 0.7.0, and 0.7.0 understands it. Friends with 0.7.0 do not see the condition, flight and money that they get without a
+choice of their own.
+
 ## 0.7.0
 
 **Everybody has to update together, the server too.** This version does not understand older ones, and says so. 0.6.0 was

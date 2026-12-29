@@ -9,13 +9,12 @@
   fails if they are out of date.
 - Nothing from a real session belongs in this repository: no recordings, no names of players, no shard ids.
 
-The server is a package of its own in `server`, with its own version. The client and the board always have the same one.
-Most of the server's code is in `src/relay.rs`, because the tests of the client need it. So a change in `src` can need a
-release of both.
+The server is a package of its own in `server`, with its own version. Most of the server's code is in
+`src/relay.rs`, because the tests of the client need it. So a change in `src` can need a release of both.
 
 ## A release of the client
 
-1. Set the new `version` in `Cargo.toml` and in `board/Cargo.toml`, and run `cargo check` in both folders.
+1. Set the new `version` in `Cargo.toml`, and run `cargo check`.
 2. Add a section for the version at the top of `CHANGELOG.md`, written for players.
 3. Run `build.ps1` and try `dist\VerseSquawk`.
 4. Commit, then push a tag with the same version, such as `v0.6.1`. The Release workflow builds everything and makes a
@@ -46,8 +45,7 @@ Versions that people already have install the new one, so some things must never
 - the files `SHA256SUMS` and `SHA256SUMS.sig` in both, and that the signature has the namespace `versesquawk-release-X.Y.Z` or
   `versesquawk-server-release-X.Y.Z`
 - the file `VerseSquawk-windows.zip` with the client. All its files are in the folder `VerseSquawk`, without folders in
-  it, and among them are `versesquawk.exe`, `versesquawk-terminal.exe`, `versesquawk-board.exe` and
-  `MANUAL.md`. A folder with the last one, or with the `THIRD-PARTY-LICENCES.txt` of 0.5.2, gets everything, others only
+  it, and among them are `versesquawk.exe`, `versesquawk-terminal.exe` and `MANUAL.md`. A folder with the last one, or with the `THIRD-PARTY-LICENCES.txt` of 0.5.2, gets everything, others only
   what they have
 - the file `versesquawk-terminal-linux-x86_64` in a release of the client
 - the files `versesquawk-server.exe` and `versesquawk-server-linux-x86_64` in a release of the server

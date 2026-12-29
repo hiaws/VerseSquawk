@@ -204,10 +204,17 @@ impl Sighting {
     }
 
     pub fn status(&self) -> Status {
+        match () {
+            _ if self.in_game && self.hp() == Some(0.0) => Status::Dead,
+            _ if self.in_game && self.downed => Status::Downed,
+            _ => self.about(),
+        }
+    }
+
+    /// The same without the player's health.
+    fn about(&self) -> Status {
         match (self.in_game, self.vehicle, self.locomotion) {
             (false, ..) => Status::NotInGame,
-            _ if self.hp() == Some(0.0) => Status::Dead,
-            _ if self.downed => Status::Downed,
             (_, true, _) if self.quantum => Status::Quantum,
             (_, true, _) if self.landed => Status::Landed,
             (_, true, _) if self.spaceship => Status::Flying,
@@ -219,7 +226,7 @@ impl Sighting {
         }
     }
 
-    fn condition(&self, place: bool) -> Condition {
+    fn condition(&self) -> Condition {
         let count = |c: Option<u64>| c.map(|c| c.min(u16::MAX.into()) as u16);
         Condition {
             hp: self.hp().and_then(percent),
@@ -234,9 +241,8 @@ impl Sighting {
                 decoys: count(self.decoys),
                 noise: count(self.noise),
                 warnings: SYSTEMS.iter().enumerate().filter(|(at, _)| self.lit(at + 1)).map(|(_, system)| *system).collect(),
-                // It says where the player is going, so it goes with the location.
-                destination: Some(self.destination.clone()).filter(|_| place),
-                eta_s: self.eta.filter(|eta| place && eta.is_finite() && *eta > 0.0).map(|eta| eta.ceil().min(MAX_ETA as f32) as u32),
+                destination: Some(self.destination.clone()),
+                eta_s: self.eta.filter(|eta| eta.is_finite() && *eta > 0.0).map(|eta| eta.ceil().min(MAX_ETA as f32) as u32),
             }),
         }
     }
@@ -254,25 +260,22 @@ pub fn words(seen: Option<&Sighting>, net: Net, callsign: &str, choice: Choice) 
     let choice = choice.on(net);
     let playing = seen.filter(|s| s.in_game);
     let handle = seen.map(|s| s.handle.clone()).filter(|handle| !handle.is_empty());
-    let beacon = Beacon {
-        callsign: if choice.callsign { callsign.into() } else { String::new() },
-        handle: handle.clone().filter(|_| choice.handle),
-        ship: playing.filter(|_| choice.ship).map(|s| s.ship.clone()),
-        place: playing.filter(|_| choice.place).map(|s| s.place.clone()),
-        status: None,
-        condition: None,
+    let whole = Beacon {
+        callsign: callsign.into(),
+        handle: handle.clone(),
+        ship: playing.map(|s| s.ship.clone()),
+        place: playing.map(|s| s.place.clone()),
+        status: Some(seen.map_or(Status::NoSignal, Sighting::status)),
+        condition: playing.map(Sighting::condition),
     };
+    let beacon = whole.only(choice, Some(seen.map_or(Status::NoSignal, Sighting::about)));
     match net {
-        Net::Iff => Words { friends: Some(beacon.tidied()), ..Words::default() },
+        // The ship's name was always there. Whether they fly it goes only with the condition.
+        Net::Iff => Words { friends: Some(Beacon { status: beacon.status.filter(|_| choice.condition), ..beacon }.tidied()), ..Words::default() },
         Net::Stations => Words { all: beacon.tidied(), ..Words::default() },
         Net::Tacnet => Words {
             friends: handle.filter(|_| choice.friends).map(|handle| Beacon { handle: Some(handle), ..Beacon::default() }.tidied()),
-            all: Beacon {
-                status: Some(seen.map_or(Status::NoSignal, Sighting::status)),
-                condition: playing.map(|s| s.condition(choice.place)),
-                ..beacon
-            }
-            .tidied(),
+            all: beacon.tidied(),
             also: None,
         },
     }
@@ -610,16 +613,23 @@ mod tests {
         (json(&words.all), words.friends.as_ref().map(json))
     }
 
-    const NOTHING: Choice = Choice { callsign: false, handle: false, ship: false, place: false, friends: false };
-    const ALL: Choice = Choice { callsign: true, handle: true, ship: true, place: true, friends: true };
+    const NOTHING: Choice = Choice { callsign: false, handle: false, ship: false, condition: false, place: false, flight: false, money: false, friends: false };
+    const ALL: Choice = Choice { callsign: true, handle: true, ship: true, condition: true, place: true, flight: true, money: true, friends: true };
 
     #[test]
     fn the_tacnet_gets_what_belongs_to_it_and_what_was_chosen() {
         let s = Sighting::from_frame(&frame()).unwrap();
         let craft = r#"{"hull":90,"shields":[100,50],"hydrogen":40,"quantum":100,"mode":"NAV","decoys":50,"noise":10,"warnings":["power"]"#;
-        let least = format!(r#"{{"callsign":"Ada","ship":"Cutlass","status":"quantum travel","condition":{{"hp":82,"role":"pilot","craft":{craft}}}}}}}"#);
         // Friends always get the handle, and nobody else does.
-        assert_eq!(json(&words(Some(&s), Net::Tacnet, "Ada", NOTHING)), (least, Some(r#"{"handle":"Ada_L"}"#.into())));
+        assert_eq!(json(&words(Some(&s), Net::Tacnet, "Ada", NOTHING)), (r#"{"callsign":"Ada"}"#.into(), Some(r#"{"handle":"Ada_L"}"#.into())));
+        let get = |s: &Sighting, choice| json(&words(Some(s), Net::Tacnet, "Ada", choice)).0;
+        assert_eq!(get(&s, Choice { ship: true, condition: true, ..NOTHING }), format!(r#"{{"callsign":"Ada","ship":"Cutlass","status":"quantum travel","condition":{{"hp":82,"role":"pilot","craft":{craft}}}}}}}"#));
+        // The one does not give away the other.
+        let (ship, condition) = (Choice { ship: true, ..NOTHING }, Choice { condition: true, ..NOTHING });
+        let hit = Sighting { downed: true, alert: Some(Alert::Fire), ..s.clone() };
+        assert_eq!((get(&s, ship), get(&hit, ship)), (r#"{"callsign":"Ada","ship":"Cutlass","status":"quantum travel"}"#.into(), r#"{"callsign":"Ada","ship":"Cutlass","status":"quantum travel"}"#.into()));
+        assert_eq!(get(&s, condition), r#"{"callsign":"Ada","condition":{"hp":82}}"#);
+        assert_eq!(get(&hit, condition), r#"{"callsign":"Ada","status":"downed","condition":{"hp":82,"alert":"incoming fire"}}"#);
         let most = format!(r#"{{"callsign":"Ada","handle":"Ada_L","ship":"Cutlass","place":"Stanton > Hurston","status":"quantum travel","condition":{{"hp":82,"role":"pilot","craft":{craft},"destination":"Crusader","eta_s":41}}}}}}"#);
         assert_eq!(json(&words(Some(&s), Net::Tacnet, "Ada", ALL)).0, most);
         assert!(!most.contains("DRAK"), "the class name is never sent");
@@ -629,7 +639,7 @@ mod tests {
     #[test]
     fn all_stations_get_the_callsign_and_the_place_and_nothing_else() {
         let s = Sighting::from_frame(&frame()).unwrap();
-        assert_eq!(json(&words(Some(&s), Net::Stations, "Ada", NOTHING)), ("{}".into(), None));
+        assert_eq!(json(&words(Some(&s), Net::Stations, "Ada", NOTHING)), (r#"{"callsign":"Ada"}"#.into(), None));
         assert_eq!(json(&words(Some(&s), Net::Stations, "Ada", ALL)), (r#"{"callsign":"Ada","place":"Stanton > Hurston"}"#.into(), None));
     }
 
@@ -647,9 +657,10 @@ mod tests {
     #[test]
     fn iff_says_nothing_to_strangers() {
         let s = Sighting::from_frame(&frame()).unwrap();
-        assert_eq!(json(&words(Some(&s), Net::Iff, "Ada", NOTHING)), ("{}".into(), Some(r#"{"handle":"Ada_L"}"#.into())));
-        let all = r#"{"callsign":"Ada","handle":"Ada_L","ship":"Cutlass","place":"Stanton > Hurston"}"#;
-        assert_eq!(json(&words(Some(&s), Net::Iff, "Ada", ALL)), ("{}".into(), Some(all.into())));
+        let get = |choice| { let (all, friends) = json(&words(Some(&s), Net::Iff, "Ada", choice)); assert_eq!(all, "{}"); friends.unwrap() };
+        assert_eq!(get(NOTHING), r#"{"callsign":"Ada"}"#);
+        assert_eq!(get(Choice { handle: true, ship: true, place: true, ..NOTHING }), r#"{"callsign":"Ada","handle":"Ada_L","ship":"Cutlass","place":"Stanton > Hurston"}"#);
+        assert!(get(ALL).contains(r#""status":"quantum travel","condition":{"hp":82,"role":"pilot","craft":{"hull":90"#));
     }
 
     #[test]
@@ -657,7 +668,7 @@ mod tests {
         let away = Sighting { in_game: false, handle: String::new(), ..Sighting::from_frame(&frame()).unwrap() };
         assert_eq!(json(&words(Some(&away), Net::Tacnet, "Ada", ALL)), (r#"{"callsign":"Ada","status":"not in game"}"#.into(), None));
         assert_eq!(json(&words(None, Net::Tacnet, "Ada", ALL)), (r#"{"callsign":"Ada","status":"no signal"}"#.into(), None));
-        assert_eq!(json(&words(None, Net::Iff, "Ada", ALL)), ("{}".into(), Some(r#"{"callsign":"Ada"}"#.into())));
+        assert_eq!(json(&words(None, Net::Iff, "Ada", ALL)), ("{}".into(), Some(r#"{"callsign":"Ada","status":"no signal"}"#.into())));
     }
 
     #[test]

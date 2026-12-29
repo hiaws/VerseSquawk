@@ -12,7 +12,7 @@ use crate::friends::{self, Circle, Friend, Identity};
 use crate::hands::{Lets, Outcome, Press, Right, Rights, Sent, Slip};
 use crate::knock::{self, Entrance, Knocking, Opening, Place, Secret, TRIES};
 use crate::link::{Failure, Link};
-use crate::model::{Beacon, Net, Words};
+use crate::model::{Beacon, Choice, Net, News, Words};
 use crate::pace::{Due, Pace, LOOK};
 use crate::relay::kind;
 use crate::roster::{Ear, Member, Pressed, Refused, Roster};
@@ -65,6 +65,9 @@ const FULL: &str = "The server is full, or too many use it from your address.";
 const PRIVATE: &str = "This server is private, and it does not take the code that you have. Ask its owner for the newest one.";
 const NOTHING_SENT: &str = "Nothing was sent.";
 
+/// What all friends get besides the state goes out with it, and when only its own values are new, this often.
+const MORE: Duration = Duration::from_secs(4);
+
 /// A click that has waited for so long, because the network was slow, is not meant any more.
 pub const STALE: Duration = Duration::from_secs(2);
 
@@ -81,6 +84,8 @@ pub enum Event {
     Wrong,
     /// `id` is the temporary one, which the others and the server see.
     Sent { id: Key, number: u64, time_ms: u64, words: Words, changed: bool, bytes: usize },
+    /// The others have this choice now: every message from here on follows it.
+    Gives(Choice),
     /// The transmission is over. The module stays connected.
     Cut,
     /// An order to transmit came while there was no connection. It will not be done later.
@@ -223,6 +228,11 @@ struct OnAir {
     slots: [u8; SLOTS],
     number: u64,
     shown: Words,
+    /// The choice of the last state. A new one does not wait for its turn.
+    choice: Option<Choice>,
+    /// A state has just gone out. And what all friends got besides the last one, and when.
+    stated: bool,
+    more: Option<(Instant, Given)>,
     pace: Pace,
     /// Whether the server has let us in.
     joined: bool,
@@ -246,7 +256,7 @@ type Inside = (Set, Lets);
 fn settle(mut friends: Vec<Friend>, plan: &Plan, hands: bool) -> Vec<Friend> {
     for friend in &mut friends {
         if !hands || plan.net != Net::Iff { friend.lets = Rights::default() }
-        if friend.lets.any() { friend.gives.get_or_insert(Set::standard(plan.choice.ship, plan.choice.place)); }
+        if friend.lets.any() { friend.gives.get_or_insert(Set::standard(plan.choice)); }
     }
     friends
 }
@@ -469,6 +479,7 @@ impl Module {
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             self.obey(link).await;
+            self.choose();
             let frame = async {
                 match link.as_mut() {
                     Some(link) => link.from.recv().await,
@@ -795,7 +806,7 @@ impl Module {
         }
         let number = self.den.as_ref().map_or(0, |den| den.number);
         let visit = (self.plan.net == Net::Stations).then(|| Visit::new(session.id(), Instant::now()));
-        self.on_air = Some(OnAir { visit, session, key: FriendKey::new(), salt: random(), slots: random(), number, shown: Words::default(), pace: Pace::default(), joined: self.den.is_some(), since: Instant::now(), drawers: Turns::default(), told: Sent::default(), answers: HashMap::new(), pressers: HashMap::new() });
+        self.on_air = Some(OnAir { visit, session, key: FriendKey::new(), salt: random(), slots: random(), number, shown: Words::default(), choice: None, stated: false, more: None, pace: Pace::default(), joined: self.den.is_some(), since: Instant::now(), drawers: Turns::default(), told: Sent::default(), answers: HashMap::new(), pressers: HashMap::new() });
         self.talk(link, Talk::Hello).await;
         if self.den.is_some() {
             let _ = self.send(link).await; // the next look would say the same trouble
@@ -857,11 +868,27 @@ impl Module {
     }
 
     fn catch_up(&mut self) {
+        self.choose();
         if self.news.has_changed().unwrap_or(false) { self.know() }
+    }
+
+    /// What the player gives now. It can change while the module runs, see `Switch::adjust`.
+    fn choice(&self) -> Choice {
+        self.orders.borrow().choice(self.terms).map_or(self.plan.choice, |choice| choice.on(self.plan.net))
+    }
+
+    fn choose(&mut self) {
+        let new = self.choice();
+        if new == self.plan.choice { return }
+        self.plan.choice = new;
+        self.know(); // the standard is in some drawers
+        if self.on_air.is_none() { (self.tell)(Event::Gives(new)) } // else it is true only after the next message
     }
 
     /// Sends what is due now. If nothing is, then at times only a sign that we are still here.
     async fn send(&mut self, link: &mut Line) -> Result<(), String> {
+        // While `on_air` is in its place: a friend who is none any more needs a new key and new marks.
+        self.catch_up();
         let wanted = self.wanted();
         let Some(mut on_air) = self.on_air.take_if(|on_air| on_air.joined && wanted) else { // if it was cut in this moment, `obey` comes next
             self.stay(link).await;
@@ -871,6 +898,13 @@ impl Module {
         self.on_air = Some(on_air);
         if let Ok(true) = done {
             // That can take a while. A cut or another choice in the meantime counts already.
+            self.catch_up();
+            if let Some(mut on_air) = self.on_air.take_if(|_| self.orders.borrow().on_air(self.terms) == Some(self.done)) {
+                done = self.give_more(link, &mut on_air).await;
+                self.on_air = Some(on_air);
+            }
+        }
+        if let Ok(true) = done {
             self.catch_up();
             if let Some(mut on_air) = self.on_air.take_if(|_| self.orders.borrow().on_air(self.terms) == Some(self.done)) {
                 done = self.give(link, &mut on_air).await;
@@ -885,17 +919,19 @@ impl Module {
     /// False if the connection is lost.
     async fn transmit(&mut self, link: &mut Line, on_air: &mut OnAir) -> Result<bool, String> {
         let Some(open) = link else { return Ok(true) };
-        let net = self.plan.net;
+        let (net, choice) = (self.plan.net, self.plan.choice);
         let words = now_words(&self.game, &self.plan);
         let mut words = words.steady(Some(&on_air.shown));
         let id = on_air.session.id();
         let also = self.here().filter(|_| net != Net::Stations).and_then(|room| self.board.vouch(&room, &id));
         words.also = also.as_ref().map(|also| also.id);
         let now = Instant::now();
-        let due = on_air.pace.due(now, words.news(&on_air.shown, on_air.pace.ago(now).as_secs() as u32));
+        let news = if on_air.choice == Some(choice) { words.news(&on_air.shown, on_air.pace.ago(now).as_secs() as u32) } else { News::Urgent };
+        let due = on_air.pace.due(now, news);
         // Who has just tuned in needs our key, and before a message there may be a new one for all.
         if let Some(keys) = on_air.visit.as_mut().and_then(|visit| visit.serve(due != Due::Nothing, now)) {
             if open.write(kind::KEYS, &[&keys]).await.is_err() { return Ok(false) }
+            if !self.wanted() || self.choice() != choice { return Ok(true) } // the words are from before
         }
         if due == Due::Nothing || self.den.as_ref().is_some_and(|den| !den.inside) {
             return Ok(true);
@@ -906,14 +942,16 @@ impl Module {
             let marks = Marks { number: on_air.number, time_ms: time_ms(), salt: on_air.salt, slots: on_air.slots };
             let sealed = self.seal(on_air, &Message::Marks(Box::new(marks)))?;
             if open.send(&sealed).await.is_err() { return Ok(false) }
-            // Cut in the meantime, or for other friends: then it is not for these marks any more.
-            if !self.wanted() || self.news.has_changed().unwrap_or(false) { return Ok(true) }
+            // Cut in the meantime, or for other friends: then it is not for these marks any more. With another
+            // choice, these words are not what the player wants to say.
+            if !self.wanted() || self.news.has_changed().unwrap_or(false) || self.choice() != choice { return Ok(true) }
         }
         on_air.number += 1;
         // On IFF the friends' part has it all, on the Tacnet only the handle.
         let (inside, outside) = if net == Net::Iff { (also, None) } else { (None, also) };
         let for_friends = match &words.friends {
-            Some(words) => on_air.key.seal(net, &id, on_air.number, words, inside.as_ref(), Set::standard(self.plan.choice.ship, self.plan.choice.place))?,
+            // How they are has no room here. It comes right after this.
+            Some(words) => on_air.key.seal(net, &id, on_air.number, &Beacon { status: None, condition: None, ..words.clone() }, inside.as_ref(), choice)?,
             None => nothing_for_friends(net),
         };
         let time_ms = time_ms();
@@ -923,12 +961,31 @@ impl Module {
         on_air.pace.sent(now, due);
         let changed = words != on_air.shown;
         on_air.shown = words.clone();
+        on_air.stated = true;
+        if on_air.choice.replace(choice) != Some(choice) { (self.tell)(Event::Gives(choice)) }
         {
             let mut state = lock(&self.state);
             (state.me, state.session) = (Some((id, mine(&words))), Some(on_air.session.clone()).filter(|_| net == Net::Stations));
         }
         (self.tell)(Event::Sent { id, number: on_air.number, time_ms, words, changed, bytes: sealed.len() });
         Ok(true)
+    }
+
+    /// What all friends get who have no choice of their own, and what has no room in the state. False if the
+    /// connection is lost.
+    async fn give_more(&mut self, link: &mut Line, on_air: &mut OnAir) -> Result<bool, String> {
+        let (Some(open), choice, stated) = (link, self.plan.choice, std::mem::take(&mut on_air.stated)) else { return Ok(true) };
+        let Some(beacon) = on_air.shown.friends.as_ref().filter(|_| self.plan.net == Net::Iff && on_air.choice == Some(choice)) else { return Ok(true) };
+        if !choice.has_more() || self.friends.iter().all(|friend| friend.gives.is_some()) { return Ok(true) }
+        let (now, given) = (Instant::now(), Given::new(Set::standard(choice), beacon, now_all(&self.game).1));
+        let due = stated || on_air.more.as_ref().is_some_and(|(at, before)| now.saturating_duration_since(*at) >= MORE && *before != given);
+        if !due { return Ok(true) }
+        let body = Zeroizing::new(drawers::write(&given, &beacon.callsign, None, &Lets::default())?);
+        on_air.number += 1;
+        let sealed = on_air.key.seal_drawer(&on_air.session.id(), on_air.number, &body)?;
+        on_air.more = Some((now, given));
+        let sealed = self.seal(on_air, &Message::Drawer(Drawer { number: on_air.number, time_ms: time_ms(), sealed }))?;
+        Ok(open.send(&sealed).await.is_ok())
     }
 
     /// One friend with a choice of their own gets what is in their drawer. False if the connection is lost.
@@ -944,9 +1001,9 @@ impl Module {
         let id = on_air.session.id();
         let Some(key) = self.ear.circle.as_ref().and_then(|circle| circle.drawer_to(&friend.id, &room, &id)) else { return Ok(true) };
         let (beacon, values) = now_all(&self.game);
+        let beacon = set.only(beacon);
         let also = self.board.vouch(&room, &id);
-        let callsign = if self.plan.choice.callsign { self.plan.callsign.as_str() } else { "" };
-        let body = Zeroizing::new(drawers::write(&Given::new(set, &beacon, values), callsign, also.as_ref(), &lets)?);
+        let body = Zeroizing::new(drawers::write(&Given::new(set, &beacon, values), &self.plan.callsign, also.as_ref(), &lets)?);
         on_air.number += 1;
         if lets.rights.any() { on_air.told.add(friend.id, on_air.number, now) }
         let sealed = key.seal_drawer(&id, on_air.number, &body)?;
@@ -1654,7 +1711,8 @@ fn mine(words: &Words) -> Beacon {
         handle: all.handle.or(friends.handle),
         ship: all.ship.or(friends.ship),
         place: all.place.or(friends.place),
-        ..all
+        status: all.status.or(friends.status),
+        condition: all.condition.or(friends.condition),
     }
 }
 

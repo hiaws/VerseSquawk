@@ -23,6 +23,6 @@ const makerOf = (cls) => MAKERS[(cls || '').split('_')[0].toUpperCase()];
 const themeFor = (cls) => makerOf(cls) || NEUTRAL;
 function paint(theme) {
   const look = document.documentElement.style;
-  const all = { ...theme, 'jaw-color': theme.jaw, 'main-ink': theme.mainInk, track: blend(theme.bg, theme.line, .6), plate: blend(theme.bg, theme.line, .22), scope: blend(theme.line, theme.dim, .35) };
-  for (const name of ['bg', 'ink', 'dim', 'frame', 'line', 'head', 'main', 'main-ink', 'btn', 'jaw-color', 'hot', 'mark', 'round', 'trim', 'track', 'plate', 'scope']) look.setProperty('--' + name, all[name]);
+  const all = { ...theme, 'jaw-color': theme.jaw, 'main-ink': theme.mainInk, btn: blend(theme.btn, theme.line, .25) };
+  for (const name of ['bg', 'ink', 'dim', 'frame', 'line', 'head', 'main', 'main-ink', 'btn', 'jaw-color', 'trim']) look.setProperty('--' + name, all[name]);
 }

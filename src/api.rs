@@ -64,7 +64,7 @@ pub fn lock(group: &Shared) -> MutexGuard<'_, Group> {
 #[derive(Clone, Default)]
 pub struct Board {
     nets: Arc<Mutex<Vec<Shared>>>,
-    /// While it is on, the API answers with its made-up players instead. The window never does.
+    /// While it is on, the API answers with its made-up players instead, and the window shows them.
     demo: Arc<Mutex<Option<Demo>>>,
     /// What the player calls their friends. Whoever copies one of these names gets a note.
     friends: Arc<Mutex<Vec<String>>>,
@@ -401,9 +401,14 @@ impl Board {
         self.called.lock().unwrap_or_else(PoisonError::into_inner).get(id).filter(|name| *name != NO_NAME).cloned()
     }
 
-    /// The same as the API answers, for the window.
+    /// Who is really there, as the API says it without the demo.
     pub fn snapshot(&self) -> serde_json::Value {
         serde_json::to_value(self.answer(Instant::now())).unwrap_or_default()
+    }
+
+    /// The same for the window while the demo is on.
+    pub fn shown(&self) -> serde_json::Value {
+        serde_json::to_value(self.public(Instant::now())).unwrap_or_default()
     }
 
     /// How many can read the player on this net now. Never made-up ones.

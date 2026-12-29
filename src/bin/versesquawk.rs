@@ -30,7 +30,7 @@ use versesquawk::mirror::Mirror;
 use versesquawk::model::{tidy, Choice, Net};
 use versesquawk::knock::Secret;
 use versesquawk::once::{self, Claim};
-use versesquawk::{readout, roster};
+use versesquawk::roster;
 use versesquawk::share::{self, Entry, Plan, Trust};
 use versesquawk::sighting::{attend, Ending, Game, Typed};
 use versesquawk::switch::{By, Said, Switch, What};
@@ -45,13 +45,13 @@ use zeroize::Zeroizing;
 /// The page, its font and its sounds.
 const FILES: &[(&str, &str, &[u8])] = &[
     ("/", "text/html; charset=utf-8", include_bytes!("../window/index.html")),
-    ("/console.css", "text/css; charset=utf-8", include_bytes!("../window/console.css")),
+    ("/window.css", "text/css; charset=utf-8", include_bytes!("../window/window.css")),
     ("/themes.js", "text/javascript; charset=utf-8", include_bytes!("../window/themes.js")),
-    ("/drawers.js", "text/javascript; charset=utf-8", include_bytes!("../window/drawers.js")),
-    ("/hands.js", "text/javascript; charset=utf-8", include_bytes!("../window/hands.js")),
-    ("/repeater.js", "text/javascript; charset=utf-8", include_bytes!("../window/repeater.js")),
     ("/sound.js", "text/javascript; charset=utf-8", include_bytes!("../window/sound.js")),
-    ("/console.js", "text/javascript; charset=utf-8", include_bytes!("../window/console.js")),
+    ("/window.js", "text/javascript; charset=utf-8", include_bytes!("../window/window.js")),
+    ("/people.js", "text/javascript; charset=utf-8", include_bytes!("../window/people.js")),
+    ("/settings.js", "text/javascript; charset=utf-8", include_bytes!("../window/settings.js")),
+    ("/hands.js", "text/javascript; charset=utf-8", include_bytes!("../window/hands.js")),
     ("/oxanium.woff2", "font/woff2", include_bytes!("../window/oxanium.woff2")),
     ("/sounds/spinup.mp3", "audio/mpeg", include_bytes!("../window/sounds/spinup.mp3")),
     ("/sounds/charge.mp3", "audio/mpeg", include_bytes!("../window/sounds/charge.mp3")),
@@ -70,12 +70,14 @@ const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; f
 /// Windows shows a page from this program under this name. It is not a real address.
 const HOME: &str = if cfg!(any(windows, target_os = "android")) { "http://transponder.localhost/" } else { "transponder://localhost/" };
 
-const CONSOLE: (f64, f64) = (440.0, 900.0);
+const SIZE: (f64, f64) = (860.0, 830.0);
+/// Down to the title and the key at the bottom.
+const LEAST: (f64, f64) = (640.0, 158.0);
 
 /// The size that the page wants, or what fits on this screen above the taskbar.
 fn fitting(screen: Option<MonitorHandle>, width: f64, height: f64) -> LogicalSize<f64> {
     let screen = screen.map_or(LogicalSize::new(1200.0, 1200.0), |screen| screen.size().to_logical(screen.scale_factor()));
-    LogicalSize::new(width.clamp(300.0, 1400.0).min(screen.width), height.clamp(100.0, 1200.0).min(screen.height - 60.0))
+    LogicalSize::new(width.clamp(LEAST.0, 1400.0).min(screen.width), height.clamp(100.0, 1200.0).min(screen.height - 60.0))
 }
 
 /// The window grows to the right and down. If it would leave the screen by that, it moves back as far as it has to.
@@ -102,22 +104,26 @@ fn resize(window: &tao::window::Window, width: f64, height: f64) {
 #[serde(tag = "do", rename_all = "lowercase", deny_unknown_fields)]
 enum Ask {
     Hello,
-    Join { net: Net, server: String, code: String, callsign: String, choice: Choice },
+    /// The server, by its code or as one that is trusted, and the callsign, both for everybody. It ends what runs.
+    Setup { server: String, callsign: String },
     Trust,
     Passphrase { text: String },
+    /// What the people of this net get. While it is connected, less counts at once, and more waits for `Refresh`.
     Choose { net: Net, choice: Choice },
+    /// The player clicked to send this as well, which the window has named to them.
+    Refresh { net: Net, terms: u64, choice: Choice },
     /// The squad for the next agreement: its code, an invite, or nothing for a new one. Whoever is in
-    /// another one leaves it.
+    /// another one leaves it. Without a squad, it is `Leave`.
     Squad { code: String },
-    /// The player agreed to these terms: the comms module may connect. Nothing about them is sent yet. With
-    /// `after`, they restored the net: it goes on air as soon as it can, but not before so many milliseconds.
-    Agree { net: Net, terms: u64, after: Option<u32> },
+    /// The player agreed to these terms, by the hold that starts everything, or by a click for one net more: the
+    /// net connects, and goes on air as soon as it can.
+    Agree { net: Net, terms: u64 },
     /// The player presses a button that has to be held, or lets it go.
     Hold { on: bool },
-    /// The player held the button down to the end. Good only while the module runs with these terms.
+    /// The player clicked to go on air again, on another shard. Good only while the module runs with these terms.
     Transmit { net: Net, terms: u64 },
-    Cut { net: Net },
-    Disconnect { net: Net },
+    /// Ends everything.
+    Stop,
     /// Forgets what was set up for this net, or for all.
     Leave { net: Option<Net> },
     Befriend { name: String, code: String },
@@ -163,20 +169,13 @@ enum Ask {
     /// Whether other programs here can switch the nets, and a new passphrase for them.
     Control { on: bool, port: u16 },
     Rekey,
-    /// They may connect and transmit with these terms until this program closes. After a cut in the window they
-    /// have to be allowed again.
+    /// The same hold also lets them do it with these terms, until this program closes or the player stops in the
+    /// window. Only if they may do such things at all.
     Lend { net: Net, terms: u64 },
-    Allow { net: Net },
-    #[serde(rename = "takeback")]
-    TakeBack { net: Net },
-    /// Opens the Board, which shows what is in the API.
-    Board,
-    /// The list of all telemetry is open. Only then is it read.
-    Data { on: bool },
-    /// The terms and the log are hidden, also at the next start.
-    Fold { on: bool },
-    /// The monitor stands beside the console, also at the next start.
-    Monitor { on: bool },
+    /// One line for each player, also at the next start.
+    Less { on: bool },
+    /// How loud the page is.
+    Sound { level: u8, muted: bool },
     /// No, do not bring back what was on air last. It is forgotten then.
     Forget,
     /// Asks GitHub for a newer version now, or switches asking on and off.
@@ -187,6 +186,8 @@ enum Ask {
     Backup { password: String },
     Restore { data: String, password: String },
     Drag,
+    /// The player pulls at an edge of the window, such as "n" or "se".
+    Edge { at: String },
     Minimize,
     Close,
     Pin { on: bool },
@@ -348,12 +349,12 @@ fn main() {
         Err(_) => {}
     }
     let events = EventLoopBuilder::<ToWindow>::with_user_event().build();
-    let size = fitting(events.primary_monitor(), CONSOLE.0, CONSOLE.1);
+    let size = fitting(events.primary_monitor(), SIZE.0, SIZE.1);
     let window = WindowBuilder::new()
         .with_title("VerseSquawk")
         .with_window_icon(Icon::from_rgba(include_bytes!("../icon/versesquawk.rgba").to_vec(), 64, 64).ok())
         .with_inner_size(size)
-        .with_resizable(false)
+        .with_min_inner_size(LogicalSize::new(LEAST.0, LEAST.1))
         .with_decorations(false)
         .with_background_color((19, 20, 22, 255))
         .build(&events)
@@ -450,16 +451,19 @@ fn main() {
             Happened::UserEvent(ToWindow::Ask(ask)) => match ask {
                 Ask::Close => close(flow),
                 Ask::Drag => drop(window.drag_window()),
+                Ask::Edge { at } => {
+                    use tao::window::ResizeDirection::*;
+                    let all = [("n", North), ("s", South), ("w", West), ("e", East), ("nw", NorthWest), ("ne", NorthEast), ("sw", SouthWest), ("se", SouthEast)];
+                    if let Some((_, to)) = all.into_iter().find(|(name, _)| *name == at) { let _ = window.drag_resize_window(to); }
+                }
                 Ask::Minimize => window.set_minimized(true),
                 Ask::Pin { on } => { raised = alarm && !on; keep_above(&window, on || alarm) }
                 Ask::Size { width, height } => resize(&window, width, height),
                 // Orders do not go through the queue: the desk is busy while the module runs.
                 Ask::Hold { on } => switch.window_holds(on),
                 Ask::Transmit { net, terms } => switch.transmit(net, terms),
-                Ask::Cut { net } => switch.cut(net, By::Window),
+                Ask::Stop => switch.halt(By::Window),
                 Ask::Lend { net, terms } => switch.grant(net, terms),
-                Ask::Allow { net } => switch.allow(net),
-                Ask::TakeBack { net } => switch.revoke(net),
                 Ask::NewCode => act(Act::NewCode),
                 Ask::Ally { id } => if let Some(id) = member(&id) { act(Act::Ally(id)) },
                 Ask::Answer { id, yes, number } => if let Some(id) = member(&id) { act(Act::Answer(id, yes, number)) },
@@ -474,7 +478,6 @@ fn main() {
                         let _ = page.send_event(ToWindow::Page(json!({ "is": "backup", "text": text, "failed": failed })));
                     });
                 }
-                Ask::Disconnect { net } => off(net),
                 Ask::Look => updates.ask(Wish::Look),
                 Ask::Watch { on } => updates.ask(Wish::Watch(on)),
                 Ask::Update { yes } => updates.ask(if yes { Wish::Yes } else { Wish::No }),
@@ -482,11 +485,13 @@ fn main() {
                     if matches!(other, Ask::Hello) { updates.ask(Wish::Show) }
                     // Whatever changes the setup of a net ends what was agreed to for it before.
                     match &other {
-                        Ask::Join { net, .. } | Ask::Leave { net: Some(net) } => off(*net),
-                        Ask::Choose { net, .. } => switch.change(*net),
-                        Ask::Agree { net, terms, after: Some(after) } => switch.restore(*net, *terms, Duration::from_millis((*after).into())),
+                        Ask::Setup { .. } => switch.halt(By::Window),
+                        Ask::Leave { net: Some(net) } => off(*net),
+                        Ask::Choose { net, choice } => drop(switch.adjust(*net, *choice)),
+                        Ask::Refresh { net, terms, choice } => drop(switch.refresh(*net, *terms, *choice)), // the desk shows what came of it
+                        Ask::Agree { net, terms } => switch.start(*net, *terms),
                         Ask::Squad { .. } => off(Net::Tacnet),
-                        Ask::Leave { net: None } | Ask::Restore { .. } => Net::ALL.into_iter().for_each(off),
+                        Ask::Leave { net: None } => Net::ALL.into_iter().for_each(off), // a backup is read first, see `restore`
                         _ => {}
                     }
                     let _ = asks.send(Job::Ask(other));
@@ -724,11 +729,8 @@ static HANDS: Mutex<Option<mpsc::UnboundedSender<Act>>> = Mutex::new(None);
 #[derive(Default)]
 struct Watched {
     game: Option<watch::Receiver<Game>>,
-    plans: [Option<Plan>; 3],
     mirror: Option<Mirror>,
-    /// Whether the player looks at the list of all telemetry.
-    data: bool,
-    /// And at what friends may see.
+    /// Whether the player looks at one of their friends.
     drawers: bool,
     /// Whether it is about presses as well.
     hands: bool,
@@ -746,8 +748,16 @@ struct Seat {
     fresh: bool,
     /// The place in the squad, between two modules.
     den: Option<(Server, Den)>,
-    /// Offered at the start, as it was on air last. One hold agrees to all of these.
-    recall: bool,
+    /// More than what goes out now, until the player confirms it.
+    asked: Option<Choice>,
+}
+
+/// What the player has typed. With a callsign it is for everybody, else only the squad is on that server.
+struct Next {
+    server: Server,
+    callsign: Option<String>,
+    /// The squad's code or invite, if there was one.
+    squad: String,
 }
 
 /// Does what the page asks for, one thing after the other.
@@ -762,8 +772,8 @@ struct Desk {
     jobs: Sender<Job>,
     watched: Arc<Mutex<Watched>>,
     seats: [Seat; 3],
-    /// The net that is being set up.
-    joining: Net,
+    /// A new server, until the player trusts it.
+    next: Option<Next>,
     /// The passphrase, if the player had to type it.
     typed: Typed,
     /// Who is there, from all nets, and the page and API for this computer while one runs.
@@ -795,7 +805,7 @@ impl Desk {
         let dev = FRIENDS && broken.is_none() && hands::is_allowed(&home);
         lock(&watched).hands = dev;
         let friends = watch::channel(known(&profile, dev)).0;
-        Desk { options, broken, home, profile, page, switch, jobs, watched, seats: Default::default(), joining: Net::default(), typed: Arc::default(), board: Board::default(), local: None, control: None, friends, dev, hands: Hands::default() }
+        Desk { options, broken, home, profile, page, switch, jobs, watched, seats: Default::default(), next: None, typed: Arc::default(), board: Board::default(), local: None, control: None, friends, dev, hands: Hands::default() }
     }
 
     fn say(&self, message: Value) {
@@ -822,31 +832,30 @@ impl Desk {
                 Job::Silent => { self.nobody_asks(|_| true, Outcome::No); continue }
                 Job::Control => { let problem = self.start_control().err(); self.show_control(problem); continue }
             };
-            let mut net = self.joining;
+            let mut net = None;
             let result = match (&self.broken, ask) {
                 (_, Ask::Hello) => { self.hello(); Ok(()) }
                 (Some(why), _) => Err(why.clone()),
-                (_, Ask::Join { net: to, server, code, callsign, choice }) => { net = to; self.join(net, &server, &code, &callsign, choice) }
+                (_, Ask::Setup { server, callsign }) => self.set_up(&server, &callsign),
                 (_, Ask::Trust) => self.trusted(),
                 (_, Ask::Passphrase { text }) => { self.passphrase(Zeroizing::new(text)); Ok(()) }
-                (_, Ask::Data { on }) => { lock(&self.watched).data = on; Ok(()) }
                 (_, Ask::Drawers { on }) => { self.look_again(); lock(&self.watched).drawers = on; Ok(()) }
                 (_, Ask::Forget) => { self.forget(); Ok(()) }
                 (_, Ask::Mute { id }) => { if let Some(id) = member(&id) { self.board.mute(id) } Ok(()) }
                 (_, Ask::Unmute) => { self.board.unmute(); Ok(()) }
                 (_, Ask::Callsigns { on }) => { self.callsigns(on); Ok(()) }
-                (_, Ask::Fold { on }) => { self.fold(on); Ok(()) }
-                (_, Ask::Monitor { on }) => { self.monitor(on); Ok(()) }
-                (_, Ask::Choose { net: of, choice }) => { net = of; self.choose(net, choice) }
-                (_, Ask::Squad { code }) => { net = Net::Tacnet; self.squad(&code) }
-                (_, Ask::Agree { net, terms, .. }) => { self.agree(net, terms, By::Window); Ok(()) }
+                (_, Ask::Less { on }) => { self.profile.less = on; self.keep(); Ok(()) }
+                (_, Ask::Sound { level, muted }) => { (self.profile.sound, self.profile.muted) = (level.min(100), muted); self.keep(); Ok(()) }
+                (_, Ask::Choose { net: of, choice }) => { net = Some(of); self.choose(of, choice) }
+                (_, Ask::Refresh { net, .. }) => { self.follow(net); Ok(()) }
+                (_, Ask::Squad { code }) => { net = Some(Net::Tacnet); self.squad(&code) }
+                (_, Ask::Agree { net, terms }) => { self.agree(net, terms, By::Window); Ok(()) }
                 (_, Ask::Leave { net }) => { self.leave(net); Ok(()) }
                 (_, Ask::Mirror { on, actions }) => { self.mirror(on, actions); Ok(()) }
                 (_, Ask::Api { on, port }) => { self.set_api(on, port); Ok(()) }
                 (_, Ask::Demo { on, cast }) => { self.demo(on.then(|| cast.unwrap_or_default())); Ok(()) }
                 (_, Ask::Control { on, port }) => { self.set_control(on, port); Ok(()) }
                 (_, Ask::Rekey) => { self.rekey(); Ok(()) }
-                (_, Ask::Board) => { self.open_board(); Ok(()) }
                 (_, Ask::Befriend { name, code }) => { self.befriend(&name, &code); Ok(()) }
                 (_, Ask::Unfriend { name }) => { self.unfriend(&name); Ok(()) }
                 (_, Ask::Give { name, values, lets, agreed }) => { self.give(&name, values.map(Set::of), lets, agreed); Ok(()) }
@@ -861,19 +870,29 @@ impl Desk {
                 _ => Ok(()),
             };
             if let Err(why) = result {
-                self.leave(Some(net));
+                if net.is_some() { self.leave(net) }
                 self.say(json!({ "is": "error", "net": net, "text": why }));
             }
         }
     }
 
+    /// For what is no harm if it is forgotten.
+    fn keep(&self) {
+        let _ = vault::save(&self.home.join("profile"), &self.profile);
+    }
+
     fn hello(&mut self) {
         self.board.hide_callsigns(self.profile.no_callsigns);
-        let nets: Vec<Value> = Net::ALL.iter().map(|net| json!({ "id": net, "name": net.name(), "meaning": net.meaning().join(" ") })).collect();
-        let recall = self.recall();
         let servers: Vec<&String> = self.profile.servers.keys().collect();
-        let groups: Vec<Value> = GROUPS.iter().map(|(key, name)| json!({ "key": key, "name": name, "values": ITEMS.iter().enumerate().filter(|(_, item)| item.group == *key).map(|(at, item)| json!([at, item.label, item.path, readout::sent_as(item.path)])).collect::<Vec<_>>() })).collect();
-        self.say(json!({ "is": "start", "nets": nets, "groups": groups, "servers": servers, "last": self.profile.last, "folded": self.profile.folded, "monitor": !self.profile.no_monitor, "nocallsigns": self.profile.no_callsigns, "problem": self.broken, "recall": recall }));
+        let groups: Vec<Value> = GROUPS.iter().map(|(key, name)| json!({ "key": key, "name": name, "values": ITEMS.iter().enumerate().filter(|(_, item)| item.group == *key).map(|(at, item)| json!([at, item.label, item.path])).collect::<Vec<_>>() })).collect();
+        // What each row of the table stands for among the values that friends can get.
+        let one = |ship, condition, flight, money| Set::standard(Choice { ship, condition, flight, money, ..Choice::default() }).all().collect::<Vec<_>>();
+        let rows = json!({ "handle": [drawers::HANDLE], "place": [drawers::PLACE], "ship": one(true, false, false, false), "condition": one(false, true, false, false), "both": one(true, true, false, false), "flight": one(false, false, true, false), "money": one(false, false, false, true) });
+        let callsign = self.profile.callsign.clone().or_else(|| self.profile.recall.first().map(|part| part.callsign.clone())).filter(|callsign| !callsign.is_empty());
+        let recall: Vec<Net> = self.profile.recall.iter().filter(|part| part.live).map(|part| part.net).collect();
+        let wants: Vec<Value> = Net::ALL.iter().map(|net| json!([net, self.profile.wants(*net)])).collect();
+        let last = self.profile.last.clone().filter(|last| self.profile.servers.contains_key(last));
+        self.say(json!({ "is": "start", "groups": groups, "rows": rows, "wants": wants, "servers": servers, "server": last, "callsign": callsign, "less": self.profile.less, "sound": self.profile.sound, "muted": self.profile.muted, "nocallsigns": self.profile.no_callsigns, "problem": self.broken, "recall": recall }));
         self.show_friends(None);
         self.show_mirror(None);
         self.show_api(None);
@@ -885,20 +904,9 @@ impl Desk {
             std::thread::spawn(move || { std::thread::sleep(Duration::from_secs(2)); jobs.send(Job::Control) });
         }
         self.show_control(problem);
-        for net in Net::ALL { if self.seats[net as usize].recall { let _ = self.offer(net); } }
-    }
-
-    /// Sets up what was on air last, for the player to agree to. Nothing connects by that.
-    fn recall(&mut self) -> Vec<Value> {
-        let parts = self.profile.recall.clone();
-        parts.into_iter().filter_map(|part| {
-            let seat = &mut self.seats[part.net as usize];
-            if seat.plan.is_some() || seat.running.is_some() { return None }
-            let plan = Plan::new(part.net, self.profile.server(&part.server)?, Entry::New, part.callsign, part.choice, &self.profile).ok()?;
-            (seat.plan, seat.recall) = (Some(plan), true);
-            self.joining = part.net;
-            Some(json!({ "net": part.net, "live": part.live, "choice": part.choice }))
-        }).collect()
+        if let (None, Some(last), Some(callsign)) = (&self.broken, last, callsign) {
+            if let Err(why) = self.set_up(&last, &callsign) { self.say(json!({ "is": "error", "net": null, "text": why })) }
+        }
     }
 
     /// Keeps which nets are up and on air now, and with what.
@@ -917,7 +925,6 @@ impl Desk {
     }
 
     fn forget(&mut self) {
-        self.leave(None);
         self.recalled(Vec::new());
     }
 
@@ -1001,19 +1008,7 @@ impl Desk {
         if problem.is_some() { self.board.demo(None, Instant::now()) }
         self.rest_local();
         self.show_api(problem);
-    }
-
-    /// It is a program of its own beside this one, and reads the API like any other.
-    fn open_board(&self) {
-        let own = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join("versesquawk-board.exe")));
-        let built = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/board/target/debug/versesquawk-board.exe"));
-        let program = own.filter(|exe| exe.is_file()).or_else(|| Some(built).filter(|exe| cfg!(debug_assertions) && exe.is_file()));
-        let problem = match program.map(|exe| std::process::Command::new(exe).arg("--home").arg(&self.home).spawn()) {
-            Some(Ok(_)) => return,
-            Some(Err(why)) => format!("The Board could not be started: {why}"),
-            None => "versesquawk-board.exe is not in the folder of VerseSquawk. It is in the same download.".into(),
-        };
-        self.show_api(Some(problem));
+        self.say(everybody(&self.board.shown()));
     }
 
     /// The API closes with the last net, unless the demo needs it.
@@ -1108,17 +1103,7 @@ impl Desk {
     fn callsigns(&mut self, on: bool) {
         self.board.hide_callsigns(!on);
         self.profile.no_callsigns = !on;
-        let _ = vault::save(&self.home.join("profile"), &self.profile);
-    }
-
-    fn fold(&mut self, on: bool) {
-        self.profile.folded = on;
-        let _ = vault::save(&self.home.join("profile"), &self.profile); // it is no harm if this is forgotten
-    }
-
-    fn monitor(&mut self, on: bool) {
-        self.profile.no_monitor = !on;
-        let _ = vault::save(&self.home.join("profile"), &self.profile);
+        self.keep();
     }
 
     fn me(&self) -> Option<Identity> {
@@ -1349,12 +1334,13 @@ impl Desk {
         }
         self.tell_friends();
         self.show_friends(problem);
+        self.ready(Net::Iff);
         if !self.hands.done.is_empty() { self.show_hands() }
         let may = known(&self.profile, self.dev);
         self.nobody_asks(|asking| !may.iter().any(|friend| friend.id == asking.friend && friend.lets.of(asking.press) != Right::Off), Outcome::No);
         // It needs at least one. Terms that the player reads already stay as they are, unless somebody gets
         // something else now.
-        let (own, api, game) = ((share::drawers(&self.profile), self.lets(), self.dev), self.api_port(), lock(&self.watched).game.clone());
+        let (own, api, game) = ((share::drawers(&self.profile), self.lets(), self.dev), self.api_door(), lock(&self.watched).game.clone());
         let seat = &mut self.seats[Net::Iff as usize];
         let new = seat.plan.as_mut().is_some_and(|plan| {
             let new = (&plan.drawers, &plan.hands, plan.presses) != (&own.0, &own.1, own.2);
@@ -1366,7 +1352,7 @@ impl Desk {
             self.switch.withdraw(Net::Iff)
         } else if let (Some(plan), Some(_), true, Some(game)) = (&seat.plan, seat.running, new, game) {
             // The module goes on with it. What is more was agreed to by the hold, and here it can be read.
-            let told = terms(plan, api, &game, false);
+            let told = terms(plan, api, &game);
             self.switch.renew(plan);
             self.say(json!({ "is": "told", "net": Net::Iff, "terms": told }));
         } else if new || seat.open.is_none() {
@@ -1376,7 +1362,7 @@ impl Desk {
 
     /// What all friends get, if IFF is set up.
     fn standard(&self) -> Option<Set> {
-        self.seats[Net::Iff as usize].plan.as_ref().map(|plan| Set::standard(plan.choice.ship, plan.choice.place))
+        self.seats[Net::Iff as usize].plan.as_ref().map(|plan| Set::standard(plan.choice))
     }
 
     /// Another choice for one friend. Less counts at once, more needs the player's hold.
@@ -1423,8 +1409,13 @@ impl Desk {
             let mut new = self.profile.clone();
             (new.secret, new.friends) = (Some(backup.secret).filter(|_| FRIENDS), backup.friends.iter().map(|friend| Friend { lets: Rights::default(), ..friend.clone() }).collect());
             vault::save(&self.home.join("profile"), &new)?;
+            Net::ALL.into_iter().for_each(|net| self.switch.disconnect(net, By::Window));
             self.leave(None);
             self.profile = new;
+            for net in Net::ALL {
+                self.ready(net);
+                let _ = self.offer(net); // the backup is in place, whatever comes of this
+            }
             Ok(())
         });
         let (text, failed) = match result {
@@ -1439,16 +1430,17 @@ impl Desk {
     /// Forgets what was set up. Without any net, this also ends the connection to the game.
     fn leave(&mut self, net: Option<Net>) {
         let mut gone = Vec::new();
-        let mut watched = lock(&self.watched);
         for net in Net::ALL.into_iter().filter(|of| net.is_none_or(|net| net == *of)) {
             let seat = &mut self.seats[net as usize];
-            (seat.plan, seat.open, seat.fresh, seat.recall) = (None, None, true, false);
-            watched.plans[net as usize] = None;
+            (seat.plan, seat.open, seat.fresh) = (None, None, true);
             gone.push(net);
             if let Some((server, den)) = seat.den.take() { give_up(server, den, &self.jobs) }
         }
-        drop(watched); // first, because the switch asks for the game
-        for net in gone { self.switch.withdraw(net); self.switch.revoke(net) }
+        for net in gone {
+            self.switch.withdraw(net);
+            self.switch.revoke(net);
+            self.say(json!({ "is": "left", "net": net }));
+        }
         self.rest();
     }
 
@@ -1459,75 +1451,85 @@ impl Desk {
         }
     }
 
-    /// `at` is the address of a server that the player trusts, a server code, or an invite, which has its own.
-    fn join(&mut self, net: Net, at: &str, code: &str, callsign: &str, choice: Choice) -> Result<(), String> {
-        self.leave(Some(net));
-        self.joining = net;
-        // An invite can stand where the server is asked for.
-        let (at, code) = match (net, code.trim(), Code::read(at.trim())) {
-            (Net::Tacnet, "", Ok(Code::Invite(..))) => ("", at.trim()),
-            (_, code, _) => (at.trim(), code),
+    /// `at` is the address of a server that the player trusts, a server code, or an invite, which names one too.
+    fn set_up(&mut self, at: &str, callsign: &str) -> Result<(), String> {
+        let at = at.trim();
+        let (server, squad) = match self.profile.server(at) {
+            Some(server) => (server, ""),
+            None if at.is_empty() => return Err("Paste the code of the server.".into()),
+            None => match Code::read(at)? { Code::Server(server) => (server, ""), Code::Invite(server, ..) => (server, at), _ => return Err("This is not a server code. One starts with tps.".into()) },
         };
-        let server = |profile: &Profile| match profile.server(at) {
-            Some(server) => Ok(server),
-            None if at.is_empty() => Err("Choose a server, or paste the code of one.".to_string()),
-            None => match Code::read(at)? { Code::Server(server) | Code::Invite(server, ..) => Ok(server), _ => Err("This is not a server code. One starts with tps.".into()) },
-        };
-        let (server, entry) = match (net, code) {
-            (Net::Iff | Net::Stations, _) | (_, "") => (server(&self.profile)?, Entry::New),
-            (_, code) => match read_short(code) {
-                Some((squad, secret)) => (server(&self.profile)?, Entry::Code { squad, secret: Secret::Short(secret) }),
-                None => match Code::read(code).map_err(|why| if code.contains('.') { why } else { "A squad's code has nine letters and digits, such as K7M2Q-83TF.".into() })? {
-                    Code::Invite(server, squad, secret) => (server, Entry::Code { squad, secret: Secret::Long(secret) }),
-                    Code::Server(server) => (server, Entry::New),
-                    Code::Friend(_) => return Err("This is a friend code. Add it under Friends.".into()),
-                },
-            },
-        };
-        let known = share::trust(&self.profile, &server)?;
+        // Only to see whether the callsign is good.
+        let plan = Plan::new(Net::Stations, server.clone(), Entry::New, callsign.into(), Choice::default(), &self.profile)?;
+        self.meet(Next { server, callsign: Some(plan.callsign), squad: squad.into() })
+    }
+
+    /// Goes on with a server that the player trusts, and asks about any other.
+    fn meet(&mut self, next: Next) -> Result<(), String> {
+        let known = share::trust(&self.profile, &next.server)?;
         // An old code of a server that has become private since then does not make us lose the pass.
-        let server = Server { pass: server.pass.or_else(|| self.profile.server(&server.address)?.pass), ..server };
-        self.seats[net as usize].plan = Some(Plan::new(net, server.clone(), entry, callsign.to_string(), choice, &self.profile)?);
-        match known {
-            Trust::Known => self.trusted(),
-            Trust::New => {
-                self.say(json!({ "is": "trust", "address": server.address, "fingerprint": fingerprint_text(&server.fingerprint) }));
-                Ok(())
+        let pass = next.server.pass.or_else(|| self.profile.server(&next.server.address)?.pass);
+        let next = Next { server: Server { pass, ..next.server }, ..next };
+        if let Trust::New = known {
+            self.say(json!({ "is": "trust", "address": next.server.address, "fingerprint": fingerprint_text(&next.server.fingerprint), "squad": next.callsign.is_none() }));
+        }
+        self.next = Some(next);
+        if let Trust::Known = known { self.trusted() } else { Ok(()) }
+    }
+
+    /// The player trusts the server, or did so before.
+    fn trusted(&mut self) -> Result<(), String> {
+        let Some(Next { server, callsign, squad }) = self.next.take() else { return Ok(()) };
+        let last = self.profile.last.clone();
+        self.profile.trust(&server);
+        if callsign.is_none() { self.profile.last = last } else { self.profile.callsign = callsign.clone() }
+        vault::save(&self.home.join("profile"), &self.profile)?;
+        let Some(callsign) = callsign else { return self.enter(server, &squad) };
+        self.say(json!({ "is": "ready_to_start", "server": server.address, "callsign": callsign }));
+        for net in Net::ALL {
+            let seat = &mut self.seats[net as usize];
+            match &mut seat.plan {
+                // The place in the squad stays.
+                Some(plan) if net == Net::Tacnet && squad.is_empty() && plan.server == server => plan.callsign = callsign.clone(),
+                _ => { self.leave(Some(net)); if net != Net::Tacnet { self.ready(net) } }
             }
+            self.offer(net)?;
+        }
+        if squad.is_empty() { Ok(()) } else { self.enter(server, &squad) }
+    }
+
+    /// Sets this net up with the server and the callsign that are for everybody. Friends need somebody to be there.
+    fn ready(&mut self, net: Net) {
+        if self.seats[net as usize].plan.is_some() || net == Net::Iff && self.profile.friends.is_empty() { return }
+        let (Some(server), Some(callsign)) = (self.profile.last.as_ref().and_then(|last| self.profile.server(last)), self.profile.callsign.clone()) else { return };
+        self.seats[net as usize].plan = Plan::new(net, server, Entry::New, callsign, self.profile.wants(net), &self.profile).ok();
+    }
+
+    /// Another squad: by its code, by an invite, or a new one. The player has to agree to it like to every other one.
+    fn squad(&mut self, code: &str) -> Result<(), String> {
+        let Some(server) = self.profile.last.as_ref().and_then(|last| self.profile.server(last)) else { return Ok(()) };
+        match Code::read(code.trim()) {
+            Ok(Code::Invite(other, ..)) if other != server => self.meet(Next { server: other, callsign: None, squad: code.into() }),
+            _ => self.enter(server, code),
         }
     }
 
-    /// Another squad, on the page of the Tacnet. The player has to agree to it like to every other one.
-    fn squad(&mut self, code: &str) -> Result<(), String> {
-        let Some(plan) = self.seats[Net::Tacnet as usize].plan.clone() else { return Ok(()) };
+    fn enter(&mut self, server: Server, code: &str) -> Result<(), String> {
         let code = code.trim();
         let entry = match (read_short(code), code) {
             (_, "") => Ok(Entry::New),
             (Some((squad, secret)), _) => Ok(Entry::Code { squad, secret: Secret::Short(secret) }),
             _ if !code.contains('.') => Err("A squad code has nine letters and digits, such as K7M2Q-83TF.".to_string()),
             _ => match Code::read(code) {
-                Ok(Code::Invite(server, ..)) if server != plan.server => return self.join(Net::Tacnet, "", code, &plan.callsign, plan.choice),
                 Ok(Code::Invite(_, squad, secret)) => Ok(Entry::Code { squad, secret: Secret::Long(secret) }),
                 Ok(_) => Err("This is no invite to a squad.".into()),
                 Err(why) => Err(why),
             },
         };
-        let entry = entry.unwrap_or_else(|why| { self.say(json!({ "is": "squad", "net": Net::Tacnet, "problem": why })); Entry::New });
-        let seat = &mut self.seats[Net::Tacnet as usize];
-        if let Some(plan) = &mut seat.plan { plan.entry = entry }
-        seat.fresh = true;
-        if let Some((server, den)) = seat.den.take() { give_up(server, den, &self.jobs) }
+        self.leave(Some(Net::Tacnet));
+        let Some(callsign) = self.profile.callsign.clone() else { return Ok(()) };
+        self.seats[Net::Tacnet as usize].plan = Some(Plan::new(Net::Tacnet, server, entry?, callsign, self.profile.wants(Net::Tacnet), &self.profile)?);
         self.offer(Net::Tacnet)
-    }
-
-    /// The player looked at the certificate and trusts the server.
-    fn trusted(&mut self) -> Result<(), String> {
-        let Some(Plan { server, .. }) = &self.seats[self.joining as usize].plan else { return Ok(()) };
-        if self.profile.server(&server.address).as_ref() != Some(server) || self.profile.last.as_ref() != Some(&server.address) {
-            self.profile.trust(server);
-            vault::save(&self.home.join("profile"), &self.profile)?;
-        }
-        self.offer(self.joining)
     }
 
     /// Whoever waits for the game tries it at the next opportunity.
@@ -1536,19 +1538,37 @@ impl Desk {
         *lock(&self.typed) = Some(source);
     }
 
-    /// Another choice for a net. If it was not set up yet, it takes server and callsign of another.
-    fn choose(&mut self, net: Net, choice: Choice) -> Result<(), String> {
-        let other = self.seats[self.joining as usize].plan.clone().or_else(|| self.seats.iter().find_map(|seat| seat.plan.clone()));
+    /// Takes over what a connected net sends now, and shows it with the terms for all of it. False if none runs.
+    fn follow(&mut self, net: Net) -> bool {
+        let (api, game) = (self.api_door(), lock(&self.watched).game.clone());
         let seat = &mut self.seats[net as usize];
-        seat.recall = false;
-        let result = match (&mut seat.plan, other) {
-            (Some(plan), _) => plan.choose(net, choice, &self.profile),
-            (None, Some(other)) => Plan::new(net, other.server, Entry::New, other.callsign, choice, &self.profile).map(|plan| seat.plan = Some(plan)),
-            _ => return Ok(()),
-        };
-        if let Err(why) = result {
-            self.say(json!({ "is": "refused", "net": net, "text": why })); // the plan is as it was
-        }
+        let (Some(plan), Some(id), Some(game), Some((now, asked))) = (&mut seat.plan, seat.running, game, self.switch.gives(net)) else { return false };
+        (plan.choice, seat.asked) = (now, asked);
+        let told = terms(plan, api, &game);
+        self.say(json!({ "is": "gives", "net": net, "id": id, "choice": now, "asked": asked, "terms": told }));
+        self.want(net, asked.unwrap_or(now));
+        self.remember_choice(net);
+        true
+    }
+
+    fn want(&mut self, net: Net, choice: Choice) {
+        if self.profile.want(net, choice) { self.keep() }
+    }
+
+    /// The next start offers what went out last, and nothing that was switched off since.
+    fn remember_choice(&mut self, net: Net) {
+        let mut parts = self.profile.recall.clone();
+        let Some(plan) = &self.seats[net as usize].plan else { return };
+        parts.iter_mut().filter(|part| part.net == net).for_each(|part| part.choice = plan.choice);
+        if parts != self.profile.recall { self.recalled(parts) }
+    }
+
+    /// Another choice for the people of a net.
+    fn choose(&mut self, net: Net, choice: Choice) -> Result<(), String> {
+        // Once more, as the module may have begun since the click. The same choice twice changes nothing.
+        if self.switch.adjust(net, choice).is_some() && self.follow(net) { return Ok(()) }
+        self.want(net, choice.on(net));
+        if let Some(plan) = &mut self.seats[net as usize].plan { let _ = plan.choose(net, choice, &self.profile); }
         self.offer(net)
     }
 
@@ -1565,12 +1585,11 @@ impl Desk {
         if net == Net::Iff && self.profile.friends.is_empty() { return Ok(()) }
         // One connection to the game is enough for all nets.
         let game = lock(&self.watched).game.get_or_insert_with(|| attend(self.options.game_port, self.options.game.clone(), self.typed.clone())).clone();
-        let terms = terms(plan, api, &game, seat.recall);
+        let terms = terms(plan, api, &game);
         let squad = match &plan.entry { Entry::Code { squad, .. } | Entry::Back(squad) if net == Net::Tacnet => Some(String::from_utf8_lossy(squad).into_owned()), _ => None };
-        lock(&self.watched).plans[net as usize] = Some(plan.clone());
         let id = self.switch.offer(plan);
         seat.open = Some(id);
-        let message = json!({ "is": "terms", "id": id, "terms": terms, "net": net, "server": plan.server.address, "callsign": plan.callsign, "starts": net == Net::Tacnet && matches!(plan.entry, Entry::New), "back": matches!(plan.entry, Entry::Back(_)), "squad": squad });
+        let message = json!({ "is": "terms", "id": id, "terms": terms, "net": net, "choice": plan.choice, "server": plan.server.address, "callsign": plan.callsign, "starts": net == Net::Tacnet && matches!(plan.entry, Entry::New), "back": matches!(plan.entry, Entry::Back(_)), "squad": squad });
         self.say(message);
         Ok(())
     }
@@ -1580,7 +1599,7 @@ impl Desk {
         let seat = &mut self.seats[net as usize];
         if seat.running.is_some() { return }
         let agreed = seat.open.take() == Some(terms) && self.switch.agree(net, terms, by);
-        (seat.running, seat.fresh, seat.recall) = (Some(terms), false, false);
+        (seat.running, seat.fresh) = (Some(terms), false);
         let plan = seat.plan.clone();
         let den = seat.den.take();
         RUNS.fetch_add(1, Ordering::SeqCst); // first, so that closing the window waits for what comes now
@@ -1621,9 +1640,13 @@ impl Desk {
         let been = Arc::new(AtomicBool::new(false));
         let came_in = been.clone();
         let silent = AtomicBool::new(true);
-        let switch = self.switch.clone();
+        let (switch, crowd) = (self.switch.clone(), self.board.clone());
         let tell = Box::new(move |event| {
             switch.hear(net, terms, &event);
+            // The others do not go on either: nobody is left who could tell them anything new. Only the strangers
+            // go alone, if the game is still there and says nothing.
+            let alone = matches!(event, Event::GameOver) && net == Net::Stations && switch.is_on_air();
+            if let (Event::GameOver, false) = (&event, alone) { switch.halt(By::Itself) }
             match &event {
                 // Only the start of a transmission counts: who ends one net after the other gets all of them back.
                 Event::Sent { .. } => if silent.swap(false, Ordering::SeqCst) { drop(jobs.send(Job::OnAir)) },
@@ -1634,8 +1657,10 @@ impl Desk {
                 Event::Friend(friend) => drop(jobs.send(Job::Friend { net, terms, friend: friend.clone() })),
                 _ => {}
             }
-            if let Some(mut message) = message(event, net) {
+            if let (Event::Group(_), true) = (&event, crowd.has_demo()) { return } // `watch_game` shows those
+            if let Some(mut message) = message(event) {
                 (message["net"], message["terms"]) = (json!(net), json!(terms));
+                if alone { message["alone"] = json!(true) }
                 if message["is"] == "sent" { message["other"] = json!(switch.is_by_other(net)) }
                 drop(page.send_event(ToWindow::Page(message)));
             }
@@ -1660,6 +1685,8 @@ impl Desk {
         if net == Net::Iff { self.nobody_asks(|_| true, Outcome::No) }
         let seat = &mut self.seats[net as usize];
         seat.running = None;
+        // Whoever connects again agrees to what they wanted last.
+        if let (Some(asked), Some(plan)) = (seat.asked.take(), &mut seat.plan) { plan.choice = asked }
         // With another choice, the player agrees again, and should not lose the squad by that.
         match (&mut seat.plan, den) {
             (Some(plan), Some(den)) if !seat.fresh => {
@@ -1681,7 +1708,7 @@ impl Desk {
         self.rest();
         let (text, failed) = match end { Ok(text) => (text, false), Err(text) => (text, true) };
         self.say(json!({ "is": "ended", "net": net, "text": text, "failed": failed }));
-        self.say(everybody(&self.board.snapshot()));
+        self.say(everybody(&self.board.shown()));
         self.rested();
         if CLOSING.load(Ordering::SeqCst) { return self.leave(None) }
         if let Err(why) = self.offer(net) {
@@ -1698,12 +1725,17 @@ impl Desk {
     }
 }
 
-/// The terms for the page. After a start they can be about bringing back what was on air last.
-fn terms(plan: &Plan, api: Option<u16>, game: &watch::Receiver<Game>, recall: bool) -> Vec<Value> {
-    let more = [("In this window", vec!["The log shows every message as it is sent. It is not saved.".to_string()])];
-    let start = if recall { "One hold on this page connects everything that is switched on here and puts it on air as listed. If the game does not run yet, that waits for it, for up to 2 minutes. After that: hold the big button to the end, every time." } else { "Hold the big button to the end, every time." };
-    let terms = share::terms(plan, api, &share::now_words(game, plan), &more, start, "Press the big button again to end a transmission. Hold the module switch for a second, or close this window, to end the connection.");
-    terms.iter().map(|(head, lines)| json!({ "head": head, "lines": lines })).collect()
+/// The terms for the page. It speaks of friends, the squad and strangers, and not of nets.
+fn terms(plan: &Plan, api: Option<u16>, game: &watch::Receiver<Game>) -> Vec<Value> {
+    let start = "One hold starts everything that is ready: friends, squad and strangers. If the game does not run yet, that waits for it, for up to 2 minutes. Strangers wait until you are on a shard. Something new after that needs one more click.";
+    let terms = share::terms(plan, api, &share::now_words(game, plan), &[], start, "Click \"Stop uplink\", or close this window. That ends it for everybody.");
+    terms.iter().skip(1).map(|(head, lines)| json!({ "head": head, "lines": lines.iter().map(|line| plainly(line)).collect::<Vec<_>>() })).collect()
+}
+
+/// The names of the nets are for the terminal client and the API.
+fn plainly(text: &str) -> String {
+    const WORDS: [(&str, &str); 8] = [("you also use All stations: which contact there is you,", "strangers see you too: which of the callsigns there is yours,"), ("and that you use IFF, but", "and that you have friends here, but"), ("If you use two nets", "It can tell that"), ("there, it can tell that both are you.", "all of your connections are yours."), ("the shard, the transmission ends.", "the shard, this ends, until you click \"Refresh uplink\"."), ("for this net only", "for these people only"), ("Only while you transmit on this net.", "Only while your uplink runs."), ("until you disconnect", "until you stop")];
+    WORDS.iter().fold(text.to_string(), |text, (net, plain)| text.replace(net, plain))
 }
 
 /// Not on the desk's own thread, as the server may be slow. The place counts as a run until then.
@@ -1744,7 +1776,7 @@ fn hand_over(act: Act) {
 
 /// Who is there, from all nets.
 fn everybody(all: &Value) -> Value {
-    json!({ "is": "contacts", "contacts": all["contacts"], "nets": all["nets"] })
+    json!({ "is": "contacts", "demo": all["demo"], "contacts": all["contacts"], "nets": all["nets"] })
 }
 
 /// The list, and the player's own code for their friends.
@@ -1756,16 +1788,15 @@ fn friends(profile: &Profile, problem: Option<String>) -> Value {
 }
 
 /// What the page gets to know of it. The passphrase for the API is not among it.
-fn message(event: Event, net: Net) -> Option<Value> {
+fn message(event: Event) -> Option<Value> {
     Some(match event {
         Event::Ready => json!({ "is": "ready" }),
         Event::Door { code, invite, closed } => json!({ "is": "door", "code": code, "invite": invite, "closed": closed }),
         Event::Crew(others) => json!({ "is": "crew", "others": others }),
         Event::Entered => json!({ "is": "entered" }),
         Event::Wrong => json!({ "is": "wrong" }),
-        Event::Sent { id, number, time_ms, words, changed, bytes } => {
-            json!({ "is": "sent", "id": data_encoding::BASE64URL_NOPAD.encode(&id), "number": number, "time": time_ms, "text": words.text(net), "all": words.all, "friends": words.friends, "changed": changed, "bytes": bytes })
-        }
+        Event::Sent { .. } => json!({ "is": "sent" }),
+        Event::Gives(choice) => json!({ "is": "heard", "choice": choice }),
         Event::Cut => json!({ "is": "cut" }),
         Event::NotSent => json!({ "is": "notsent" }),
         Event::Group(all) => everybody(&all),
@@ -1781,7 +1812,7 @@ fn message(event: Event, net: Net) -> Option<Value> {
                 Sight::Wants => ("wants", None, None),
                 Sight::Compare(number) => ("compare", Some(number), None),
                 Sight::Waiting => ("waiting", None, None),
-                Sight::Done(_) => ("done", None, Some(format!("{name} is your friend now. IFF works between you from now on."))),
+                Sight::Done(_) => ("done", None, Some(format!("{name} is your friend now. From now on you see each other on every shard."))),
                 Sight::Over(why) => ("over", None, Some(why.to_string())),
             };
             json!({ "is": "befriend", "id": data_encoding::BASE64URL_NOPAD.encode(&id), "name": name, "step": step, "number": number, "text": text })
@@ -1803,15 +1834,15 @@ fn message(event: Event, net: Net) -> Option<Value> {
 fn watch_game(watched: &Mutex<Watched>, page: &EventLoopProxy<ToWindow>, board: &Board) {
     let (mut shown, mut clients) = (Value::Null, None);
     let (mut readings, mut looks) = (Value::Null, 0u32);
-    let (mut listed, mut listed_at): (Option<Vec<readout::Row>>, _) = (None, Instant::now());
     loop {
         std::thread::sleep(Duration::from_millis(250));
-        let (game, plans, listen, data, open, hands) = { let now = lock(watched); (now.game.clone(), now.plans.clone(), now.mirror.as_ref().map(Mirror::clients), now.data, now.drawers, now.hands) };
+        let (game, listen, open, hands) = { let now = lock(watched); (now.game.clone(), now.mirror.as_ref().map(Mirror::clients), now.drawers, now.hands) };
         if listen != clients {
             clients = listen;
             if page.send_event(ToWindow::Page(json!({ "is": "listeners", "count": clients }))).is_err() { return }
         }
         looks += 1;
+        if looks % 4 == 0 && board.has_demo() && page.send_event(ToWindow::Page(everybody(&board.shown()))).is_err() { return }
         if !open {
             readings = Value::Null;
         } else if readings.is_null() || looks % 2 == 0 {
@@ -1821,26 +1852,10 @@ fn watch_game(watched: &Mutex<Watched>, page: &EventLoopProxy<ToWindow>, board: 
                 if page.send_event(ToWindow::Page(new)).is_err() { return }
             }
         }
-        if !data {
-            listed = None;
-        } else if listed.is_none() || listed_at.elapsed() >= Duration::from_millis(500) {
-            listed_at = Instant::now();
-            let frame = game.as_ref().and_then(|game| match &*game.borrow() { Game::Playing(seen, at) if at.elapsed() < share::GAME_SILENT => Some(seen.frame()), _ => None });
-            let rows = readout::rows(frame.as_deref());
-            if let Some(message) = list(&rows, listed.as_deref()) {
-                if page.send_event(ToWindow::Page(message)).is_err() { return }
-            }
-            listed = Some(rows);
-        }
-        let Some(game) = game.filter(|_| plans.iter().any(Option::is_some)) else {
+        let Some(game) = game else {
             shown = Value::Null;
             continue;
         };
-        let mut nets = json!({});
-        for plan in plans.iter().flatten() {
-            let words = share::now_words(&game, plan);
-            nets[plan.net.key()] = json!({ "all": words.all, "friends": words.friends });
-        }
         // Why there is no game, if there is none.
         let ended = match &*game.borrow() { Game::Ended(ending) => Some(*ending), _ => None };
         let own = share::own_vehicle(&game);
@@ -1850,7 +1865,7 @@ fn watch_game(watched: &Mutex<Watched>, page: &EventLoopProxy<ToWindow>, board: 
             "ship": own.as_ref().map(|(_, name)| name),
             "signal": matches!(&*game.borrow(), Game::Playing(_, at) if at.elapsed() < share::GAME_SILENT),
             "shard": share::shard(&game).is_some(), // which one it is does not leave the program
-            "nets": nets,
+            "mine": mine(&game),
             "game": share::has_game(&game),
             "ended": ended.map(Ending::text),
             "brief": ended.map(Ending::brief),
@@ -1865,22 +1880,19 @@ fn watch_game(watched: &Mutex<Watched>, page: &EventLoopProxy<ToWindow>, board: 
     }
 }
 
+/// What the page writes beside each row: the player's own values, also those that nobody gets. No money: somebody may
+/// be watching a stream.
+fn mine(game: &watch::Receiver<Game>) -> Value {
+    let (beacon, values) = share::now_all(game);
+    let value = |path: &str| drawers::item(path).and_then(|at| values.get(at)?.clone());
+    let speed = value("vehicle.state.flight.instruments.speed").and_then(|speed| speed.split(' ').next()?.parse::<f64>().ok()).map(f64::round);
+    json!({ "handle": beacon.handle, "ship": beacon.ship, "status": beacon.status, "place": beacon.place, "condition": beacon.condition, "speed": speed })
+}
+
 /// Every value as it is for the player now, whether they give it or not, and what their friends give them.
 fn both(game: Option<&watch::Receiver<Game>>, board: &Board, hands: bool) -> Value {
     let lets = |gift: &roster::Gift| hands.then(|| json!({ "rights": gift.lets.rights, "answer": gift.lets.answer.map(|(number, outcome)| (number, outcome.text(), outcome == Outcome::Asked)) }));
     let mine = game.map(share::now_all).map(|(beacon, values)| Given::new(Set::of(0..ITEMS.len()), &beacon, values).values).unwrap_or_default();
     let theirs: Vec<(String, Value)> = board.gifts().into_iter().map(|(name, gift)| (name, json!({ "set": gift.given.set.all().filter(|at| *at < ITEMS.len()).collect::<Vec<_>>(), "values": gift.given.values, "age": gift.at.elapsed().as_secs(), "lets": lets(&gift) }))).collect();
     json!({ "is": "readings", "mine": mine, "theirs": theirs })
-}
-
-/// The list of all telemetry for the page: all of it, or if its lines are the same as before, only the values
-/// that are new. None if nothing is.
-fn list(rows: &[readout::Row], before: Option<&[readout::Row]>) -> Option<Value> {
-    match before.filter(|before| before.len() == rows.len() && before.iter().zip(rows).all(|(old, new)| old.path == new.path)) {
-        None => Some(json!({ "is": "data", "rows": rows.iter().map(|row| json!([row.path, row.value, readout::sent_as(&row.path), drawers::item(&row.path)])).collect::<Vec<_>>() })),
-        Some(before) => {
-            let new: Vec<Value> = before.iter().zip(rows).enumerate().filter(|(_, (old, new))| old.value != new.value).map(|(at, (_, new))| json!([at, new.value])).collect();
-            (!new.is_empty()).then(|| json!({ "is": "values", "values": new }))
-        }
-    }
 }

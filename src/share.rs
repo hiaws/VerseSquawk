@@ -70,11 +70,10 @@ impl Plan {
         if net == Net::Iff && !friends {
             return Err("IFF reaches only your friends, and you have none here yet. Add one first.".into());
         }
-        if net == Net::Tacnet && self.callsign.is_empty() {
-            return Err("On the Tacnet you need a callsign. It does not have to be your account name.".into());
+        if self.callsign.is_empty() {
+            return Err("You need a callsign. It does not have to be your account name.".into());
         }
-        let on = choice.on(net);
-        self.choice = Choice { callsign: on.callsign && !self.callsign.is_empty(), ..on };
+        self.choice = choice.on(net);
         self.net = net;
         self.drawers = if net == Net::Iff { drawers(profile) } else { Vec::new() };
         Ok(())
@@ -151,7 +150,7 @@ pub fn now_words(game: &watch::Receiver<Game>, plan: &Plan) -> Words {
 /// All values as they are now, and the beacon with everything that a friend can be given. What of it goes to
 /// whom is `Given::new`.
 pub fn now_all(game: &watch::Receiver<Game>) -> (Beacon, Vec<Option<String>>) {
-    let all = Choice { callsign: false, handle: true, ship: true, place: true, friends: true };
+    let all = Choice { handle: true, ship: true, condition: true, place: true, ..Choice::default() };
     let (beacon, frame) = match &*game.borrow() {
         Game::Playing(seen, at) if at.elapsed() < GAME_SILENT => (words(Some(seen), Net::Iff, "", all).friends, Some(seen.frame())),
         _ => (None, None),
@@ -196,6 +195,19 @@ pub fn own_vehicle(game: &watch::Receiver<Game>) -> Option<(String, String)> {
 /// One heading of the terms, and its lines.
 pub type Term = (&'static str, Vec<String>);
 
+/// What goes out with the ship and the condition, on the Tacnet and to friends.
+fn how(choice: &Choice) -> Vec<String> {
+    let mark = |on: bool, what: &str| format!("{:<8}{what}", if on { "yes" } else { "no" });
+    let mut lines = vec![mark(choice.ship, "the name of the ship or vehicle you control")];
+    lines.push(mark(choice.condition, "your condition: health, downed or dead, and alerts for missiles,"));
+    lines.push("        fire and damage. An alert can show that you are in a ship".into());
+    lines.push(mark(choice.ship && choice.condition, "of your ship: hull, shields, fuel, mode, decoys, noise, warning"));
+    lines.push("        lights, and your seat".into());
+    lines.push(mark(choice.place, "your location, as the star map names it"));
+    lines.push(mark(choice.place && choice.ship && choice.condition, "where a quantum jump goes, and when it arrives"));
+    lines
+}
+
 const BRIDGE: &str = "        while you also use All stations: which contact there is you,";
 const BRIDGE_MORE: &str = "        so that you are not shown twice";
 
@@ -219,7 +231,7 @@ fn drawer(name: &str, set: &Set) -> Vec<String> {
             n => Some(format!("{group}: {n} of {all}")),
         }
     }).collect();
-    let mut lines = vec![format!("{:<8}to {name}, instead of your handle, ship and location: {} of {} values.", "own", set.count(), ITEMS.len())];
+    let mut lines = vec![format!("{:<8}to {name}, instead of what is above: {} of {} values.", "own", set.count(), ITEMS.len())];
     lines.extend(groups.into_iter().map(|line| format!("        {line}.")));
     lines
 }
@@ -244,18 +256,11 @@ pub fn terms(plan: &Plan, api: Option<u16>, now: &Words, more: &[Term], send: &s
     let lines = |lines: &[&str]| lines.iter().map(|l| l.to_string()).collect::<Vec<_>>();
     let (sees, sent, never) = match net {
         Net::Tacnet => {
-            let mut sent = vec![
-                always(&format!("your callsign: {}", plan.callsign)),
-                always("the name of the ship or vehicle you control"),
-                always("your status: on foot, EVA, seated, driving, landed, flying,"),
-                "        quantum travel, downed, dead, not in game, or no signal".into(),
-                always("your condition: health, seat, and alerts for missiles, fire"),
-                "        and damage. Of your ship: hull, shields, fuel, mode, decoys,".into(),
-                "        noise and warning lights".into(),
-                mark(choice.place, "your location, as the star map names it, and where a"),
-                "        quantum jump goes".into(),
-                mark(choice.handle, "your in-game handle, for everybody"),
-            ];
+            let mut sent = vec![always(&format!("your callsign: {}", plan.callsign))];
+            sent.extend(how(choice));
+            sent.push(mark(choice.ship, "whether you are on foot, in EVA, seated, driving, landed, flying"));
+            sent.push("        or in quantum travel".into());
+            sent.push(mark(choice.handle, "your in-game handle, for everybody"));
             sent.push(BRIDGE.into());
             sent.push(BRIDGE_MORE.into());
             if FRIENDS {
@@ -269,24 +274,28 @@ pub fn terms(plan: &Plan, api: Option<u16>, now: &Words, more: &[Term], send: &s
         Net::Iff => (
             lines(&["Only friends that you added and who added you, wherever they are", "on this server. No code is needed."]),
             [vec![
-                always("your in-game handle, as soon as the game names it"),
+                always(&format!("your callsign: {}", plan.callsign)),
                 always("a sign by which only your friends recognise you, also those"),
                 "        that you add while you are connected".into(),
-                mark(choice.callsign, "your callsign"),
-                mark(choice.ship, "the name of the ship or vehicle you control"),
-                mark(choice.place, "your location, as the star map names it"),
+                mark(choice.handle, "your in-game handle, as soon as the game names it"),
+            ], how(choice), vec![
+                mark(choice.ship && choice.condition, "whether you are on foot, in EVA, seated, driving, landed, flying"),
+                "        or in quantum travel".into(),
+                mark(choice.flight, "everything in the groups Flight and Weapons, such as your speed,"),
+                "        heading, guns and decoys".into(),
+                mark(choice.money, "your money and your CrimeStat"),
                 BRIDGE.into(),
                 BRIDGE_MORE.into(),
             ], plan.drawers.iter().flat_map(|(name, set)| drawer(name, set)).collect(), match plan.drawers.is_empty() {
                 true => vec![],
                 false => vec!["        The callsign and which contact there is you: as above, for all friends.".into()],
             }].concat(),
-            "Your health and your ship's condition. ",
+            "",
         ),
         Net::Stations => (
             lines(&["Every player on your shard who listens on this server, so strangers.", "Treat it as public. Which shard you are on comes from the game's", "log or its telemetry. Who wants to can claim another one, and listen", "there. You see how many listen, also those who say nothing."]),
             vec![
-                mark(choice.callsign, "your callsign"),
+                always(&format!("your callsign: {}", plan.callsign)),
                 mark(choice.place, "your location, as the star map names it. Strangers can"),
                 "        use it to find and hunt you".into(),
                 always("a key that is good for this transmission only, so that others"),
@@ -324,10 +333,14 @@ pub fn terms(plan: &Plan, api: Option<u16>, now: &Words, more: &[Term], send: &s
         kept.extend(lines(&["While you transmit, the server keeps your last message, sealed and in", "memory only, for those who come later."]));
     }
     let own = !plan.drawers.is_empty();
+    let (iff, second) = (*net == Net::Iff, *net == Net::Iff && choice.has_more());
     let turns = own || !plan.hands.is_empty();
     let mut often = vec!["While you transmit: when something changes, at most twice a second,".to_string(), "and every 15 seconds as a sign of life. Right now it would be:".into(), now.text(*net)];
     if turns { often.push("Friends with a choice of their own take turns: one of them every 2 seconds.".into()) }
-    let nothing = if own {
+    if second { often.push("What your friends get besides callsign, handle, ship and location is in a second message. The server can tell that there is one. If only its values change, it comes every 4 seconds.".into()) }
+    let nothing = if iff && choice.money {
+        vec!["Your contracts, cargo, hunger or heart rate, unless a friend above has".to_string(), "a choice of their own, or your telemetry passphrase. Your permanent id".into(), "goes only to a friend you add, after both of you have compared the number.".into()]
+    } else if own {
         vec![format!("Your telemetry passphrase. To all friends but {}:", plan.drawers.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>().join(", ")), format!("{}your money, CrimeStat, contracts, hunger or", never.replace("Your", "your").replace(". ", ", ")), "heart rate. Your permanent id goes only to a friend you add, after both of".into(), "you have compared the number.".into()]
     } else {
         vec![format!("{never}Your money, CrimeStat, contracts, cargo, hunger"), "or heart rate, or your telemetry passphrase. Your permanent id goes only".into(), "to a friend you add, after both of you have compared the number.".into()]
@@ -336,7 +349,7 @@ pub fn terms(plan: &Plan, api: Option<u16>, now: &Words, more: &[Term], send: &s
     let mut all = vec![
         (net.name(), lines(&net.meaning())),
         ("What it does", connects),
-        ("Reads here", lines(&["The game's telemetry. Its passphrase comes from the game's settings,", "or from you, and goes back to the game only. It is not saved. In the", "game's log, Game.log, it only looks up which shard you are on.", "The advanced monitor shows you the rest of the telemetry as well,", "while it is open. Nobody else gets it, unless you gave it to a friend."])),
+        ("Reads here", lines(&["The game's telemetry. Its passphrase comes from the game's settings,", "or from you, and goes back to the game only. It is not saved. In the", "game's log, Game.log, it only looks up which shard you are on.", "The rest of it is for nobody but you, unless you gave it to a friend."])),
         ("Sent through", vec![plan.server.address.clone()]),
         ("Who sees it", sees),
         ("The server", server),
@@ -352,7 +365,7 @@ pub fn terms(plan: &Plan, api: Option<u16>, now: &Words, more: &[Term], send: &s
     all.extend(more.iter().cloned());
     all.push(("To transmit", vec![send.into()]));
     all.push(("To stop", vec![stop.into()]));
-    all.push(("You agree", lines(&["To this, for this net only, until you disconnect. Another net or", "another choice needs an agreement of its own."])));
+    all.push(("You agree", lines(&["To this, for this net only, until you disconnect. If you take something", "away meanwhile, that counts at once. More goes out only after you have", "confirmed it."])));
     let limit = if plan.hands.is_empty() { "Cloud Imperium. It never presses anything in the game by itself." } else { "Cloud Imperium. In the game it presses only what is under \"High risk\"." };
     all.push(("Limits", lines(&["Unofficial prototype for a demonstration. Not made or endorsed by", limit])));
     all
@@ -370,6 +383,8 @@ pub struct Orders {
     /// For which terms to transmit, and the number of the transmission.
     send: Option<(u64, u64)>,
     count: u64,
+    /// What the modules for these terms send now, if it is something else than at their start.
+    gives: Option<(u64, Choice)>,
 }
 
 impl Orders {
@@ -380,6 +395,15 @@ impl Orders {
 
     pub fn cut(&mut self) {
         self.send = None;
+    }
+
+    /// Whether the player has agreed to it is up to who calls this, see `Switch`.
+    pub fn give(&mut self, terms: u64, choice: Choice) {
+        self.gives = Some((terms, choice));
+    }
+
+    pub(crate) fn choice(&self, terms: u64) -> Option<Choice> {
+        self.gives.filter(|(of, _)| *of == terms).map(|(_, choice)| choice)
     }
 
     pub fn is_sending(&self) -> bool {
@@ -443,18 +467,38 @@ mod tests {
     fn a_net_that_cannot_work_is_refused() {
         let server = Server { address: "http://127.0.0.1:1".into(), fingerprint: [1; 32], pass: None };
         let mut profile = Profile::default();
-        let plan = |net, callsign: &str, profile: &Profile| Plan::new(net, server.clone(), Entry::New, callsign.into(), Choice { callsign: true, friends: true, ..Choice::default() }, profile);
-        assert!(plan(Net::Tacnet, "", &profile).is_err());
+        let plan = |net, callsign: &str, profile: &Profile| Plan::new(net, server.clone(), Entry::New, callsign.into(), Choice { friends: true, ..Choice::default() }, profile);
+        assert!(plan(Net::Tacnet, "", &profile).is_err() && plan(Net::Stations, "", &profile).is_err());
         assert!(plan(Net::Iff, "Ada", &profile).is_err());
         let alone = plan(Net::Tacnet, "Ada", &profile).ok().unwrap();
-        assert!(alone.choice.friends == FRIENDS && alone.choice.ship && !alone.choice.handle);
-        let stations = Plan::new(Net::Stations, server.clone(), Entry::New, String::new(), Choice { callsign: true, handle: true, ship: true, place: true, friends: true }, &profile).ok().unwrap();
-        assert_eq!(stations.choice, Choice { place: true, ..Choice::default() });
+        assert!(alone.choice.friends == FRIENDS && alone.choice.callsign && !alone.choice.ship && !alone.choice.handle);
+        let stations = Plan::new(Net::Stations, server.clone(), Entry::New, "Ada".into(), Choice { handle: true, ship: true, condition: true, place: true, flight: true, money: true, ..Choice::default() }, &profile).ok().unwrap();
+        assert_eq!(stations.choice, Choice { callsign: true, place: true, ..Choice::default() });
         if FRIENDS {
             profile.friends.push(crate::friends::Friend { name: "Bob".into(), id: [9; 32], gives: None, lets: Default::default() });
-            let iff = plan(Net::Iff, "", &profile).ok().unwrap();
-            assert!(iff.choice.friends && iff.choice.handle && !iff.choice.ship && !iff.choice.callsign);
+            let iff = plan(Net::Iff, "Ada", &profile).ok().unwrap();
+            assert!(iff.choice.friends && iff.choice.callsign && !iff.choice.ship && !iff.choice.handle);
         }
+    }
+
+    #[test]
+    fn the_terms_name_what_goes_out_and_never_deny_it() {
+        let server = Server { address: "http://127.0.0.1:1".into(), fingerprint: [1; 32], pass: None };
+        let mut profile = Profile::default();
+        profile.friends.push(crate::friends::Friend { name: "Bob".into(), id: [9; 32], gives: None, lets: Default::default() });
+        let text = |net, choice| {
+            let plan = Plan::new(net, server.clone(), Entry::New, "Ada".into(), choice, &profile).ok().unwrap();
+            terms(&plan, None, &Words::default(), &[], "send", "stop").into_iter().map(|(head, lines)| format!("{head}: {}", lines.join("\n"))).collect::<Vec<_>>().join("\n")
+        };
+        let (none, all) = (Choice::default(), Choice { handle: true, ship: true, condition: true, place: true, flight: true, money: true, ..Choice::default() });
+        for net in Net::ALL { assert!(text(net, none).contains("always  your callsign: Ada") && text(net, none).contains("no      your location")) }
+        for part in ["your condition", "of your ship: hull", "everything in the groups Flight and Weapons", "your money and your CrimeStat", "your in-game handle"] {
+            assert!(text(Net::Iff, none).contains(&format!("no      {part}")) && text(Net::Iff, all).contains(&format!("yes     {part}")), "{part}");
+        }
+        let never = |text: &str| text.split_once("Never sent: ").unwrap().1.split_once("Kept: ").unwrap().0.to_lowercase();
+        assert!(never(&text(Net::Iff, none)).contains("money") && !never(&text(Net::Iff, all)).contains("money"));
+        assert!(!never(&text(Net::Iff, all)).contains("health") && never(&text(Net::Tacnet, all)).contains("money"));
+        assert!(text(Net::Tacnet, Choice { condition: true, ..none }).contains("no      of your ship: hull"));
     }
 
     #[test]
@@ -462,7 +506,7 @@ mod tests {
         let server = Server { address: "http://127.0.0.1:1".into(), fingerprint: [1; 32], pass: None };
         let mut profile = Profile::default();
         profile.friends.push(crate::friends::Friend { name: "Bob".into(), id: [9; 32], gives: None, lets: Default::default() });
-        let mut plan = Plan::new(Net::Iff, server, Entry::New, String::new(), Choice::default(), &profile).ok().unwrap();
+        let mut plan = Plan::new(Net::Iff, server, Entry::New, "Ada".into(), Choice::default(), &profile).ok().unwrap();
         let text = |plan: &Plan| format!("{:?}", terms(plan, None, &Words::default(), &[], "send", "stop"));
         let plain = text(&plan);
         assert!(plain.contains("never presses anything in the game by itself") && !plain.contains("High risk") && !plain.contains("press something for a friend"));

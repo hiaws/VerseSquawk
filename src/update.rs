@@ -47,7 +47,7 @@ const INSIDE: &str = "VerseSquawk/";
 #[cfg(windows)]
 const PAPERS: [&str; 2] = ["MANUAL.md", "THIRD-PARTY-LICENCES.txt"];
 /// The programs of a player. Those that are there are updated together, as they have to fit.
-const CLIENTS: [&str; 3] = ["versesquawk", "versesquawk-terminal", "versesquawk-board"];
+const CLIENTS: [&str; 2] = ["versesquawk", "versesquawk-terminal"];
 const WORKPLACE: &str = "update-in-progress";
 const OLD: &str = "old-version";
 const PATIENCE: Duration = Duration::from_secs(20);

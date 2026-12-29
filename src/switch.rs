@@ -17,12 +17,12 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
 
-/// How long a hold takes, as in the window.
+/// How long another program has to hold. In the window it is less, because there the player sees what they do.
 pub const HOLD: Duration = Duration::from_millis(2600);
 pub const HOLD_OFF: Duration = Duration::from_secs(1);
 /// A hold that is not finished by then never happened.
 pub const TOO_LATE: Duration = Duration::from_secs(10);
-/// How long *Hold to restore* waits for the game. The terms say so.
+/// How long a net that the player has started waits for the game. The terms say so.
 pub const PATIENCE: Duration = Duration::from_secs(120);
 /// The window says when its hold is over. If that ever gets lost, this ends it.
 const WINDOW_HOLD: Duration = Duration::from_secs(20);
@@ -56,9 +56,9 @@ pub enum Said {
     Agree { net: Net, terms: u64 },
     /// Another program has cut the net while the player holds the button in the window.
     Drop { net: Net },
-    /// An order to transmit came too late, or a restored net waits no longer.
+    /// An order to transmit came too late, or a net that was started waits no longer.
     CalledOff { net: Net },
-    /// A restored net goes on air now.
+    /// A net that was started goes on air now.
     Going { net: Net },
     /// It could not within the time that the player agreed to.
     Expired { net: Net },
@@ -83,9 +83,9 @@ pub enum Grant {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Refusal(pub &'static str, pub &'static str);
 
-const NOT_GRANTED: Refusal = Refusal("not_granted", "The player has not allowed this in the window of VerseSquawk since it was started, next to the terms of this net.");
+const NOT_GRANTED: Refusal = Refusal("not_granted", "The player has not started this in the window of VerseSquawk since it was opened, with a hold of the mouse and with \"They can use Start and Stop\" switched on.");
 const BY_CODE: Refusal = Refusal("not_granted", "A squad whose code was typed in has to be joined in the window first.");
-const SUSPENDED: Refusal = Refusal("suspended", "The player has cut or disconnected this net in the window. They have to allow it again there.");
+const SUSPENDED: Refusal = Refusal("suspended", "The player has stopped the uplink in the window. They have to start it again there.");
 const TERMS_CHANGED: Refusal = Refusal("terms_changed", "The terms have changed in the meantime.");
 const NOT_CONNECTED: Refusal = Refusal("not_connected", "This net is not connected.");
 const ALREADY: Refusal = Refusal("already", "This net is already in that state, or on its way there.");
@@ -116,11 +116,11 @@ struct Offer {
     by_code: bool,
 }
 
-/// *Hold to restore* puts the net on air as soon as the game is there.
+/// One hold in the window starts all nets. Each goes on air as soon as it can.
 struct Wait {
     terms: u64,
-    from: Instant,
-    until: Instant,
+    /// For the game. Once it is there, All stations waits for a shard for as long as it takes.
+    until: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -129,6 +129,8 @@ struct Line {
     offer: Option<Offer>,
     /// Those with which its module starts or runs.
     agreed: Option<(u64, Deal)>,
+    /// What the player wants to send, if that is more than they have agreed to. It waits for a click.
+    asked: Option<Choice>,
     up: bool,
     lost: bool,
     live: bool,
@@ -278,9 +280,56 @@ impl Switch {
         let mut state = self.lock();
         let line = &mut state.lines[plan.net as usize];
         if let Some((_, deal)) = &mut line.agreed { (deal.drawers, deal.hands) = (plan.drawers.clone(), plan.hands.clone()) }
-        (line.grant, line.suspended, line.coming) = (None, false, None);
-        if state.hold.as_ref().is_some_and(|hold| hold.net == Some(plan.net) && hold.what != What::Disconnect) { self.let_go(&mut state) }
+        self.end_grant(&mut state, plan.net);
         self.done(&mut state);
+    }
+
+    /// Other programs may do nothing more on this net, and what they have begun is void.
+    fn end_grant(&self, state: &mut State, net: Net) {
+        let line = &mut state.lines[net as usize];
+        (line.grant, line.suspended, line.coming) = (None, false, None);
+        if state.hold.as_ref().is_some_and(|hold| hold.net == Some(net) && hold.what != What::Disconnect) { self.let_go(state) }
+    }
+
+    /// Another choice while the module starts or runs. What is less counts at once. What is more is only
+    /// remembered, until the player confirms it, see `refresh`. The answer is what goes out now, and None if
+    /// nothing runs.
+    pub fn adjust(&self, net: Net, choice: Choice) -> Option<Choice> {
+        let mut state = self.lock();
+        let line = &mut state.lines[net as usize];
+        let (terms, deal) = line.agreed.as_mut()?;
+        let (terms, choice, before) = (*terms, choice.on(net), deal.choice);
+        let now = before.and(choice);
+        if now != before {
+            // Who may put the net on air with more may do it with less.
+            if let Some(grant) = line.grant.as_mut().filter(|grant| **grant == *deal) { grant.choice = now }
+            deal.choice = now;
+            self.order(net, |orders| orders.give(terms, now));
+        }
+        line.asked = Some(choice).filter(|choice| *choice != now);
+        self.done(&mut state);
+        Some(now)
+    }
+
+    /// The player has confirmed in the window that this goes out as well. False if it is not exactly what they
+    /// asked for last: then the window showed something old. What other programs may do was for less.
+    pub fn refresh(&self, net: Net, terms: u64, choice: Choice) -> bool {
+        let mut state = self.lock();
+        let line = &mut state.lines[net as usize];
+        let Some((_, deal)) = line.agreed.as_mut().filter(|(agreed, _)| *agreed == terms && line.asked == Some(choice.on(net))) else { return false };
+        deal.choice = choice.on(net);
+        self.order(net, |orders| orders.give(terms, choice.on(net)));
+        line.asked = None;
+        self.end_grant(&mut state, net);
+        self.done(&mut state);
+        true
+    }
+
+    /// What goes out while the module starts or runs, and what waits for the player's click. None if none does.
+    pub fn gives(&self, net: Net) -> Option<(Choice, Option<Choice>)> {
+        let state = self.lock();
+        let line = &state.lines[net as usize];
+        line.agreed.as_ref().map(|(_, deal)| (deal.choice, line.asked))
     }
 
     /// Nobody can agree to it any more.
@@ -301,7 +350,7 @@ impl Switch {
         let offer = line.offer.take().filter(|offer| offer.terms == terms && !off && line.agreed.is_none())
             .filter(|offer| by != By::Other || coming && line.grant.as_ref() == Some(&offer.deal));
         let good = offer.is_some();
-        if let Some(offer) = offer { line.agreed = Some((terms, offer.deal)) }
+        if let Some(offer) = offer { (line.agreed, line.asked) = (Some((terms, offer.deal)), None) }
         self.done(&mut state);
         good
     }
@@ -328,7 +377,7 @@ impl Switch {
     pub fn ended(&self, net: Net) {
         let mut state = self.lock();
         let line = &mut state.lines[net as usize];
-        (line.agreed, line.up, line.lost, line.live, line.paused, line.tuned, line.wait, line.coming) = (None, false, false, false, false, false, None, None);
+        (line.agreed, line.up, line.lost, line.live, line.paused, line.tuned, line.wait, line.coming, line.asked) = (None, false, false, false, false, false, None, None, None);
         self.done(&mut state);
     }
 
@@ -361,12 +410,19 @@ impl Switch {
         self.order(net, |orders| orders.disconnect(issued));
     }
 
-    /// The same for another choice, but the place in the squad stays.
-    pub fn change(&self, net: Net) {
+    /// Ends all nets. Whoever starts again soon finds their place in the squad.
+    pub fn halt(&self, by: By) {
         let mut state = self.lock();
-        self.stop(&mut state, net, By::Itself, "");
-        let issued = state.issued;
-        self.order(net, |orders| orders.change(issued));
+        for net in Net::ALL {
+            let line = &state.lines[net as usize];
+            let runs = line.agreed.is_some() || line.wait.is_some() || line.coming.is_some();
+            // Another program may only begin to hold its key.
+            if !runs && state.hold.as_ref().is_none_or(|hold| hold.net != Some(net)) { continue }
+            self.stop(&mut state, net, by, "disconnected");
+            if !runs { continue } // terms that nobody has agreed to stay good
+            let issued = state.issued;
+            self.order(net, |orders| orders.change(issued));
+        }
         self.done(&mut state);
     }
 
@@ -383,7 +439,7 @@ impl Switch {
         let early = ordered && line.agreed.is_some() && !line.live && !line.paused;
         let busy = waited || early || came || line.live || line.paused || how == "disconnected" && line.agreed.is_some();
         if waited || early && by != By::Itself { self.say(Said::CalledOff { net }) }
-        if by == By::Other && busy { self.say(Said::Note(format!("Another program: {} {how}.", net.name()))) }
+        if by == By::Other && busy { self.say(Said::Note(format!("Another program: {} {how}.", match net { Net::Iff => "Friends", Net::Tacnet => "Squad", Net::Stations => "Strangers" }))) }
         if by == By::Other && state.window.is_some() { self.say(Said::Drop { net }) }
         if holds { self.let_go(state) }
     }
@@ -423,14 +479,14 @@ impl Switch {
         self.done(&mut state);
     }
 
-    /// *Hold to restore*: this net goes on air by itself as soon as it can, but not before `after`.
-    pub fn restore(&self, net: Net, terms: u64, after: Duration) {
+    /// The player held the button to the end, or clicked for one net more: this net goes on air by itself as
+    /// soon as it can.
+    pub fn start(&self, net: Net, terms: u64) {
         let mut state = self.lock();
         let held = state.window.as_ref().map(|(_, cuts)| cuts[net as usize]);
         let line = &mut state.lines[net as usize];
         if held != Some(line.cuts) { return self.say(Said::CalledOff { net }) }
-        let now = Instant::now();
-        line.wait = Some(Wait { terms, from: now + after, until: now + PATIENCE });
+        line.wait = Some(Wait { terms, until: Some(Instant::now() + PATIENCE) });
         if !std::mem::replace(&mut state.tending, true) {
             let switch = self.clone();
             std::thread::spawn(move || while switch.tend(Instant::now()) { std::thread::sleep(Duration::from_millis(50)) });
@@ -444,12 +500,14 @@ impl Switch {
         let game = (self.0.game)();
         for net in Net::ALL {
             let line = &mut state.lines[net as usize];
-            let Some(wait) = &line.wait else { continue };
+            let Some(wait) = &mut line.wait else { continue };
+            // In the menu it can take as long as it likes. Once the game is gone, the time runs again.
+            if net == Net::Stations { wait.until = if game { None } else { Some(wait.until.unwrap_or(now + PATIENCE)) } }
             let runs = line.up && !line.lost && line.agreed.as_ref().is_some_and(|(agreed, _)| *agreed == wait.terms);
-            if now >= wait.until {
+            if wait.until.is_some_and(|until| now >= until) {
                 line.wait = None;
                 self.say(Said::Expired { net });
-            } else if now >= wait.from && runs && game && (net != Net::Stations || line.tuned) {
+            } else if runs && game && (net != Net::Stations || line.tuned) {
                 let terms = wait.terms;
                 (line.wait, line.other) = (None, false);
                 self.order(net, |orders| orders.transmit(terms));
@@ -473,6 +531,10 @@ impl Switch {
     }
 
     /// Whether another program has put this net on air.
+    pub fn is_on_air(&self) -> bool {
+        self.lock().lines.iter().any(|line| line.state() == "on_air")
+    }
+
     pub fn is_by_other(&self, net: Net) -> bool {
         self.lock().lines[net as usize].other
     }
@@ -497,9 +559,7 @@ impl Switch {
 
     pub fn revoke(&self, net: Net) {
         let mut state = self.lock();
-        let line = &mut state.lines[net as usize];
-        (line.grant, line.suspended, line.coming) = (None, false, None);
-        if state.hold.as_ref().is_some_and(|hold| hold.net == Some(net) && hold.what != What::Disconnect) { self.let_go(&mut state) }
+        self.end_grant(&mut state, net);
         self.done(&mut state);
     }
 
@@ -768,6 +828,40 @@ mod tests {
     }
 
     #[test]
+    fn less_counts_at_once_and_more_waits_for_the_player() {
+        let mut b = Bench::new();
+        let gives = |b: &Bench, terms| b.switch.orders(TAC).borrow().choice(terms);
+        let (none, place, ship) = (Choice::default().on(TAC), Choice { place: true, ..Choice::default() }.on(TAC), Choice { ship: true, ..Choice::default() }.on(TAC));
+        assert_eq!(b.switch.adjust(TAC, none), None, "nothing runs");
+        let terms = b.switch.offer(&Bench::plan(TAC, "Ada", true));
+        assert_eq!((b.switch.adjust(TAC, none), b.switch.agree(TAC, terms, By::Window)), (None, true));
+        b.switch.hear(TAC, terms, &Event::Ready);
+        assert!(!b.switch.refresh(TAC, terms, place), "nobody has asked for more");
+        b.switch.grant(TAC, terms);
+        // One thing less and another one more: the first is done, and the second is not.
+        assert_eq!((b.switch.adjust(TAC, ship), gives(&b, terms)), (Some(none), Some(none)));
+        assert_eq!(b.hold(Some(TAC), What::Transmit, 2600), Ok(()), "with less, others may still do it");
+        assert!(!b.switch.refresh(TAC, terms, Choice { place: true, ..ship }) && !b.switch.refresh(TAC, terms + 1, ship) && !b.switch.refresh(Net::Iff, terms, ship));
+        assert_eq!(gives(&b, terms), Some(none));
+        assert!(b.switch.refresh(TAC, terms, ship) && !b.switch.refresh(TAC, terms, ship), "once");
+        assert_eq!(gives(&b, terms), Some(ship));
+        assert!(b.air(TAC), "it goes on");
+        assert_eq!(b.switch.lock().lines[TAC as usize].grant(), Grant::None);
+        // Taken back before the click.
+        assert_eq!((b.switch.adjust(TAC, Choice { place: true, ..ship }), b.switch.adjust(TAC, ship)), (Some(ship), Some(ship)));
+        assert!(!b.switch.refresh(TAC, terms, Choice { place: true, ..ship }));
+        b.switch.adjust(TAC, Choice { place: true, ..ship });
+        b.switch.ended(TAC);
+        assert!(!b.switch.refresh(TAC, terms, Choice { place: true, ..ship }), "it is over");
+        // Strangers never get more than belongs to them, whoever asks.
+        let terms = b.up(Net::Stations);
+        let all = Choice { handle: true, ship: true, condition: true, place: true, money: true, flight: true, ..Choice::default() };
+        b.switch.adjust(Net::Stations, all);
+        assert!(b.switch.refresh(Net::Stations, terms, all));
+        assert_eq!(b.switch.orders(Net::Stations).borrow().choice(terms), Some(Choice { callsign: true, place: true, ..Choice::default() }));
+    }
+
+    #[test]
     fn a_typed_squad_code_is_only_for_the_window() {
         let mut b = Bench::new();
         let mut plan = Bench::plan(TAC, "Ada", false);
@@ -863,7 +957,7 @@ mod tests {
             let terms = b.offer(TAC);
             b.switch.lock().tending = true; // the test does this itself
             b.switch.window_holds(true);
-            b.switch.restore(TAC, terms, Duration::ZERO);
+            b.switch.start(TAC, terms);
             b.switch.window_holds(false);
             assert!(b.switch.agree(TAC, terms, By::Window));
             b.switch.hear(TAC, terms, &Event::Ready);
@@ -878,26 +972,82 @@ mod tests {
     }
 
     #[test]
-    fn a_restored_net_goes_on_air_with_the_game_and_only_in_time() {
-        for (late, air) in [(false, true), (true, false)] {
+    fn strangers_need_a_new_hold_if_the_game_stays_away() {
+        let b = Bench::new();
+        b.switch.lock().tending = true; // the test does this itself
+        let terms = b.offer(Net::Stations);
+        b.switch.window_holds(true);
+        b.switch.start(Net::Stations, terms);
+        b.switch.window_holds(false);
+        assert!(b.switch.agree(Net::Stations, terms, By::Window));
+        b.switch.hear(Net::Stations, terms, &Event::Ready);
+        let now = Instant::now();
+        assert!(b.switch.tend(now), "in the menu, on no shard");
+        b.game.store(false, Ordering::SeqCst);
+        assert!(b.switch.tend(now) && !b.switch.tend(now + PATIENCE));
+        b.game.store(true, Ordering::SeqCst);
+        b.switch.hear(Net::Stations, terms, &Event::Shard("ready"));
+        assert!(!b.switch.tend(now + PATIENCE) && !b.air(Net::Stations));
+    }
+
+    #[test]
+    fn one_hold_starts_all_nets_and_each_waits_for_what_it_needs() {
+        for late in [false, true] {
             let b = Bench::new();
-            b.game.store(late, Ordering::SeqCst);
-            let terms = b.offer(Net::Stations);
-            b.switch.lock().tending = true;
+            b.game.store(false, Ordering::SeqCst);
+            b.switch.lock().tending = true; // the test does this itself
+            let nets = [TAC, Net::Stations].map(|net| (net, b.offer(net)));
             b.switch.window_holds(true);
-            b.switch.restore(Net::Stations, terms, Duration::from_secs(1));
-            assert!(b.switch.agree(Net::Stations, terms, By::Window));
-            b.switch.hear(Net::Stations, terms, &Event::Ready);
-            let after = Instant::now() + Duration::from_secs(2);
-            assert!(b.switch.tend(after), "no shard yet");
+            for (net, terms) in nets { b.switch.start(net, terms) }
+            b.switch.window_holds(false);
+            for (net, terms) in nets {
+                assert!(b.switch.agree(net, terms, By::Window));
+                b.switch.hear(net, terms, &Event::Ready);
+            }
+            assert!(b.switch.tend(Instant::now()) && !b.air(TAC), "no game yet");
+            if late {
+                b.said();
+                assert!(!b.switch.tend(Instant::now() + PATIENCE));
+                b.game.store(true, Ordering::SeqCst);
+                assert!(!b.switch.tend(Instant::now()) && !b.air(TAC) && !b.air(Net::Stations));
+                let said = b.said();
+                assert!([TAC, Net::Stations].into_iter().all(|net| said.contains(&Said::Expired { net })));
+                continue;
+            }
             b.game.store(true, Ordering::SeqCst);
-            assert!(b.switch.tend(after));
-            b.switch.hear(Net::Stations, terms, &Event::Shard("ready"));
-            assert!(b.switch.tend(Instant::now()), "the animation comes first");
-            assert!(!b.switch.tend(if late { after + PATIENCE } else { after }));
-            assert_eq!(b.air(Net::Stations), air);
-            assert!(b.said().contains(&if air { Said::Going { net: Net::Stations } } else { Said::Expired { net: Net::Stations } }));
+            assert!(b.switch.tend(Instant::now()) && b.air(TAC) && !b.air(Net::Stations), "no shard yet");
+            assert!(b.switch.tend(Instant::now() + PATIENCE * 10), "that can take long");
+            b.game.store(false, Ordering::SeqCst);
+            assert!(b.switch.tend(Instant::now()) && b.switch.tend(Instant::now() + PATIENCE / 2), "the game is gone, for a moment");
+            b.game.store(true, Ordering::SeqCst);
+            assert!(b.switch.tend(Instant::now() + PATIENCE * 2), "it is back");
+            b.switch.hear(Net::Stations, nets[1].1, &Event::Shard("ready"));
+            assert!(!b.switch.tend(Instant::now()) && b.air(Net::Stations));
         }
+    }
+
+    #[test]
+    fn one_click_ends_all_nets_also_those_that_only_begin() {
+        let b = Bench::new();
+        b.switch.lock().tending = true;
+        let nets = Net::ALL.map(|net| (net, b.offer(net)));
+        b.switch.window_holds(true);
+        for (net, terms) in nets { b.switch.start(net, terms) }
+        b.switch.window_holds(false);
+        assert!(b.switch.agree(nets[0].0, nets[0].1, By::Window));
+        b.switch.hear(nets[0].0, nets[0].1, &Event::Ready);
+        b.switch.tend(Instant::now());
+        assert!(b.air(nets[0].0));
+        b.switch.halt(By::Window);
+        assert!(!b.switch.tend(Instant::now()));
+        for (net, terms) in nets {
+            assert!(!b.air(net));
+            assert!(!b.switch.agree(net, terms, By::Window), "it was called off");
+        }
+        let b = Bench::new();
+        let terms = b.offer(TAC);
+        b.switch.halt(By::Window);
+        assert!(b.switch.agree(TAC, terms, By::Window), "nothing ran, so there was nothing to end");
     }
 
     #[test]
@@ -914,7 +1064,9 @@ mod tests {
             b.switch.hear(TAC, terms, &event);
             assert_eq!((state(&b).as_str(), changes.has_changed().unwrap()), (now, true));
         }
+        assert!(!b.switch.is_on_air());
         b.sent(terms);
+        assert!(b.switch.is_on_air());
         assert_eq!(state(&b), "on_air");
         changes.borrow_and_update();
         b.sent(terms);

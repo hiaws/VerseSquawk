@@ -13,7 +13,6 @@ WINDOWS, LINUX = "x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"
 # What a release has. There is no window for Linux.
 BUILDS = [
     ("Cargo.toml", WINDOWS, []),
-    ("board/Cargo.toml", WINDOWS, []),
     ("server/Cargo.toml", WINDOWS, []),
     ("Cargo.toml", LINUX, ["--no-default-features", "--features", "friends,remote-servers"]),
     ("server/Cargo.toml", LINUX, []),

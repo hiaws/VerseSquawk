@@ -151,7 +151,7 @@ impl Player {
 
     /// `hands`: whether this program may have to do with presses at all.
     fn start_with(&self, net: Net, server: &Server, entry: Entry, den: Option<Den>, hands: bool) -> Module {
-        let choice = Choice { callsign: true, place: true, ..Choice::default() };
+        let choice = Choice { handle: net == Net::Iff, ship: net == Net::Tacnet, condition: net == Net::Tacnet, place: true, ..Choice::default() };
         let plan = Plan::new(net, server.clone(), entry, self.name.into(), choice, &self.profile).unwrap();
         let (orders, hear) = watch::channel(Orders::default());
         let (acts, inbox) = mpsc::unbounded_channel();
@@ -321,6 +321,84 @@ fn another_choice_keeps_the_place_in_the_squad() {
     let den = b.end.join().unwrap().1.unwrap();
     comms::give_up(&at.server, den);
     assert_ne!(a.door().0, code);
+}
+
+/// Without another start. What is taken away is in no message after that.
+#[test]
+fn a_choice_changes_while_the_player_transmits() {
+    let at = server();
+    let (ada, bob) = (Player::new("Ada"), Player::new("Bob"));
+    let mut a = ada.start(Net::Tacnet, &at.server, Entry::New, None);
+    let (code, _) = a.door();
+    let mut b = bob.start(Net::Tacnet, &at.server, by_code(&code), None);
+    b.door();
+    (a.transmit(), b.transmit());
+    until("Ada's health", || bob.sees().first().is_some_and(|one| one.2 == Some(100)));
+    let with = Choice { ship: true, condition: true, place: true, ..Choice::default() };
+    let without = Choice { condition: false, ..with };
+    a.count(|_| true);
+    a.seen.clear();
+    a.orders.send_modify(|orders| orders.give(1, without));
+    let told = a.wait("the new choice", |event| if let Event::Gives(choice) = event { Some(*choice) } else { None });
+    assert!(told.ship && !told.condition && told.callsign);
+    let took = until("no health", || bob.sees().first().is_some_and(|one| one.2.is_none()));
+    assert!(took < Duration::from_millis(1500), "{took:?}");
+    // Ada gets hurt, and nobody hears of it.
+    a.seen.clear();
+    ada.game(40.0, "");
+    sleep(Duration::from_secs(3));
+    b.count(|_| true);
+    assert_eq!(a.count(|event| matches!(event, Event::Sent { words, .. } if words.all.condition.is_some() || words.text(Net::Tacnet).contains("downed"))), 0);
+    assert_eq!((bob.names().as_str(), bob.sees()[0].2), ("Ada", None));
+    // For other terms it means nothing.
+    a.orders.send_modify(|orders| orders.give(2, with));
+    sleep(Duration::from_secs(1));
+    assert_eq!(bob.sees()[0].2, None);
+    a.orders.send_modify(|orders| orders.give(1, with));
+    until("it again", || bob.sees()[0].2 == Some(40));
+    assert_eq!(a.count(|event| matches!(event, Event::Cut | Event::Lost | Event::Ready)), 0, "it was on air all the time");
+}
+
+/// What has no room in the state comes in a message for all friends.
+#[test]
+fn friends_get_condition_and_money_only_as_long_as_they_are_given() {
+    let at = server();
+    let (mut ada, mut bob) = (Player::new("Ada"), Player::new("Bob"));
+    let id = |player: &Player| Identity::new(player.profile.secret.unwrap()).id();
+    let (ada_id, bob_id) = (id(&ada), id(&bob));
+    ada.profile.friends.push(Friend { name: "Bert".into(), id: bob_id, gives: None, lets: Default::default() });
+    bob.profile.friends.push(Friend { name: "Adele".into(), id: ada_id, gives: None, lets: Default::default() });
+    let mut a = ada.start(Net::Iff, &at.server, Entry::New, None);
+    let mut b = bob.start(Net::Iff, &at.server, Entry::New, None);
+    for module in [&mut a, &mut b] {
+        module.wait("ready", |event| matches!(event, Event::Ready).then_some(()));
+        module.transmit();
+    }
+    until("Ada", || bob.names() == "Ada");
+    let gift = || bob.board.gifts().into_iter().find(|(name, _)| name == "Adele").map(|(_, gift)| gift.given.clone());
+    let money: Vec<usize> = drawers::ITEMS.iter().enumerate().filter(|(_, item)| item.group == "private").map(|(at, _)| at).collect();
+    let has_money = || gift().is_some_and(|given| money.iter().any(|at| given.values[*at].is_some()));
+    assert!(bob.sees()[0].2.is_none() && !has_money());
+    let choice = Choice { handle: true, ship: true, condition: true, place: true, money: true, ..Choice::default() };
+    a.orders.send_modify(|orders| orders.give(1, choice));
+    until("health and money", || bob.sees()[0].2 == Some(100) && has_money());
+    // The states in between do not take it away, and a new health comes as soon as on the Tacnet.
+    ada.game(40.0, "");
+    let took = until("the new health", || bob.sees()[0].2 == Some(40));
+    assert!(took < Duration::from_millis(2800), "{took:?}");
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(5) {
+        assert!(has_money() && bob.sees()[0].2 == Some(40));
+        sleep(Duration::from_millis(20));
+    }
+    a.orders.send_modify(|orders| orders.give(1, Choice { money: false, condition: false, ..choice }));
+    until("neither", || !has_money() && bob.sees()[0].2.is_none());
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(5) {
+        assert!(!has_money() && bob.sees()[0].2.is_none());
+        sleep(Duration::from_millis(20));
+    }
+    assert_eq!(bob.names(), "Ada");
 }
 
 /// The server also hears it if we close the connection right after.
@@ -501,7 +579,7 @@ fn each_friend_gets_what_was_chosen_for_them_and_loses_it_at_once() {
     // Eve still has the standard, which is the place here, and nothing of what Bob got.
     until("Eve has the standard", || gift(&eve).is_some());
     let got = gift(&eve).unwrap();
-    assert_eq!((got.own, got.given.set), (false, Set::of([PLACE])));
+    assert_eq!((got.own, got.given.set), (false, Set::of([drawers::HANDLE, PLACE])));
     ada.game(55.0, "made_up_1");
     until("the new value", || gift(&bob).unwrap().given.values[health].as_deref() == Some("55 / 100"));
     // Less for Bob, and something for Eve, while all of them are on air.
@@ -511,7 +589,7 @@ fn each_friend_gets_what_was_chosen_for_them_and_loses_it_at_once() {
     until("another one for Eve", || gift(&eve).is_some_and(|gift| gift.own && gift.given.set == Set::of([fps])));
     // And back to what all friends get.
     modules[0].friends.send_replace(vec![friend("Bobby", id(&bob), None), friend("Evie", id(&eve), None)]);
-    until("the standard again", || [&bob, &eve].iter().all(|player| gift(player).is_some_and(|gift| !gift.own && gift.given.set == Set::of([PLACE]))));
+    until("the standard again", || [&bob, &eve].iter().all(|player| gift(player).is_some_and(|gift| !gift.own && gift.given.set == Set::of([drawers::HANDLE, PLACE]))));
 }
 
 #[test]

@@ -259,14 +259,24 @@ fn step(now: u8, before: Option<u8>) -> u8 {
 }
 
 impl Words {
+    /// The part that says how the player is. On IFF that is the friends' one, as the other is empty there.
+    fn main(&self) -> &Beacon {
+        self.friends.as_ref().filter(|_| self.all == Beacon::default()).unwrap_or(&self.all)
+    }
+
     fn craft(&self) -> Option<&Craft> {
-        self.all.condition.as_ref()?.craft.as_ref()
+        self.main().condition.as_ref()?.craft.as_ref()
+    }
+
+    fn craft_mut(&mut self) -> Option<&mut Craft> {
+        let main = if self.all == Beacon::default() && self.friends.is_some() { self.friends.as_mut()? } else { &mut self.all };
+        main.condition.as_mut()?.craft.as_mut()
     }
 
     /// The same in the steps that are sent.
     pub fn steady(mut self, before: Option<&Words>) -> Words {
         let old = before.and_then(Words::craft).cloned().unwrap_or_default();
-        if let Some(craft) = self.all.condition.as_mut().and_then(|condition| condition.craft.as_mut()) {
+        if let Some(craft) = self.craft_mut() {
             craft.hydrogen = craft.hydrogen.map(|now| step(now, old.hydrogen));
             craft.quantum = craft.quantum.map(|now| step(now, old.quantum));
             for (at, face) in craft.shields.iter_mut().enumerate() {
@@ -278,7 +288,7 @@ impl Words {
 
     /// What is new since `before`, which was sent so many seconds ago.
     pub fn news(&self, before: &Words, ago: u32) -> News {
-        let urgent = |words: &Words| (words.all.status, words.all.condition.as_ref().map(|c| (c.role, c.alert)));
+        let urgent = |words: &Words| (words.main().status, words.main().condition.as_ref().map(|c| (c.role, c.alert)));
         if urgent(self) != urgent(before) {
             return News::Urgent;
         }
@@ -289,9 +299,7 @@ impl Words {
             if then.saturating_sub(ago).abs_diff(now) > 10 {
                 return News::Something;
             } else if now != then {
-                if let Some(craft) = same.all.condition.as_mut().and_then(|condition| condition.craft.as_mut()) {
-                    craft.eta_s = Some(then);
-                }
+                if let Some(craft) = same.craft_mut() { craft.eta_s = Some(then) }
             }
         }
         if same == *before { News::Nothing } else { News::Something }
@@ -371,10 +379,17 @@ pub fn tidy(text: &str, max: usize) -> String {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Choice {
+    /// It always goes out, on every net.
     pub callsign: bool,
     pub handle: bool,
+    /// Its name, and together with the condition also how it is.
     pub ship: bool,
+    /// Health and trouble, and that of the ship if the ship is on.
+    pub condition: bool,
     pub place: bool,
+    /// All values of the groups Flight and Weapons. Only for friends, as is the next one.
+    pub flight: bool,
+    pub money: bool,
     /// Whether friends recognise the player and get the handle. Always so, in a build with friends.
     pub friends: bool,
 }
@@ -383,10 +398,79 @@ impl Choice {
     /// With what always belongs to the net. This is the one place that says so.
     pub fn on(self, net: Net) -> Choice {
         match net {
-            Net::Tacnet => Choice { callsign: true, ship: true, friends: crate::FRIENDS, ..self },
-            Net::Iff => Choice { handle: true, friends: true, ..self },
+            Net::Tacnet => Choice { callsign: true, flight: false, money: false, friends: crate::FRIENDS, ..self },
+            Net::Iff => Choice { callsign: true, friends: true, ..self },
             // Nothing else goes to strangers, whatever was asked for.
-            Net::Stations => Choice { callsign: self.callsign, place: self.place, ..Choice::default() },
+            Net::Stations => Choice { callsign: true, place: self.place, ..Choice::default() },
+        }
+    }
+
+    /// Where somebody begins who uses the program for the first time.
+    pub fn first(net: Net) -> Choice {
+        let most = Choice { handle: true, ship: true, condition: true, place: true, flight: true, ..Choice::default() };
+        match net {
+            Net::Tacnet => Choice { handle: false, ..most },
+            Net::Iff => most,
+            Net::Stations => Choice::default(),
+        }.on(net)
+    }
+
+    /// What versions up to 0.7.0 sent with such a choice, whether it was in it or not.
+    pub fn as_before(self, net: Net) -> Choice {
+        match net {
+            Net::Tacnet => Choice { ship: true, condition: true, ..self },
+            Net::Iff => Choice { handle: true, ..self },
+            Net::Stations => self,
+        }.on(net)
+    }
+
+    fn all(self) -> [bool; 8] {
+        let Choice { callsign, handle, ship, condition, place, flight, money, friends } = self;
+        [callsign, handle, ship, condition, place, flight, money, friends]
+    }
+
+    /// Whether it sends nothing that the other one does not.
+    pub fn is_within(self, other: Choice) -> bool {
+        self.all().into_iter().zip(other.all()).all(|(this, other)| !this || other)
+    }
+
+    /// Only what both send.
+    pub fn and(self, other: Choice) -> Choice {
+        Choice {
+            callsign: self.callsign && other.callsign, handle: self.handle && other.handle, ship: self.ship && other.ship, condition: self.condition && other.condition,
+            place: self.place && other.place, flight: self.flight && other.flight, money: self.money && other.money, friends: self.friends && other.friends,
+        }
+    }
+
+    /// Whether friends get more than fits into the state, see `drawers`.
+    pub fn has_more(self) -> bool {
+        self.condition || self.flight || self.money
+    }
+}
+
+impl Beacon {
+    /// Only what the choice says. This is the one place where something is left out. `about` is without what
+    /// the player's health does to it.
+    pub fn only(self, choice: Choice, about: Option<Status>) -> Beacon {
+        let Choice { ship, condition, place, .. } = choice;
+        let trouble = |status: &Status| matches!(status, Status::Downed | Status::Dead | Status::NotInGame | Status::NoSignal);
+        Beacon {
+            callsign: if choice.callsign { self.callsign } else { String::new() },
+            handle: self.handle.filter(|_| choice.handle),
+            ship: self.ship.filter(|_| ship),
+            place: self.place.filter(|_| place),
+            status: match (ship, condition) {
+                (true, true) => self.status,
+                (true, false) => about,
+                (false, true) => self.status.filter(trouble),
+                (false, false) => None,
+            },
+            condition: self.condition.filter(|_| condition).map(|of| Condition {
+                role: of.role.filter(|_| ship),
+                // It says where the player is going, so it goes with the location.
+                craft: of.craft.filter(|_| ship).map(|craft| Craft { destination: craft.destination.filter(|_| place), eta_s: craft.eta_s.filter(|_| place), ..craft }),
+                ..of
+            }),
         }
     }
 }
@@ -398,6 +482,20 @@ mod tests {
     fn words(shield: u8, eta_s: Option<u32>, status: Status) -> Words {
         let craft = Craft { shields: vec![shield], hull: Some(80), eta_s, ..Craft::default() };
         Words { all: Beacon { status: Some(status), condition: Some(Condition { craft: Some(craft), ..Condition::default() }), ..Beacon::default() }, ..Words::default() }
+    }
+
+    #[test]
+    fn a_choice_knows_whether_it_is_less() {
+        for net in Net::ALL {
+            let (first, all) = (Choice::first(net), Choice { callsign: true, handle: true, ship: true, condition: true, place: true, flight: true, money: true, friends: true }.on(net));
+            assert!(first.callsign && first.on(net) == first && first.is_within(all) && !all.is_within(first));
+            assert_eq!((first.and(all), all.and(first), Choice::default().and(all)), (first, first, Choice::default()));
+        }
+        // What the versions before always sent is in it, and nothing of what they could not send.
+        let before = Net::ALL.map(|net| Choice::default().as_before(net));
+        assert!(before[0].ship && before[0].condition && !before[0].handle && !before[0].place);
+        assert!(before[1].handle && !before[1].has_more() && !before[1].ship);
+        assert_eq!(before[2], Choice { callsign: true, ..Choice::default() });
     }
 
     #[test]

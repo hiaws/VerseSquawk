@@ -30,26 +30,38 @@ pub struct Profile {
     /// Whether other programs here can switch the nets, see `control`. What they may do is never kept.
     #[serde(default)]
     pub control: ControlChoice,
-    /// The window hides the terms and the log.
+    /// What the player is called, for the window.
     #[serde(default)]
-    pub folded: bool,
-    /// The window hides the monitor.
+    pub callsign: Option<String>,
+    /// What everybody gets, as it was last in the window. Nothing goes out by that before the player agrees.
     #[serde(default)]
-    pub no_monitor: bool,
+    pub wants: Vec<(Net, Choice)>,
+    /// How loud the window is, from 0 to 100, and whether it is silent.
+    #[serde(default = "quiet")]
+    pub sound: u8,
+    #[serde(default)]
+    pub muted: bool,
+    /// The window shows one line for each player.
+    #[serde(default)]
+    pub less: bool,
     /// Callsigns of strangers on All stations are not shown.
     #[serde(default)]
     pub no_callsigns: bool,
     /// The nets as they were when the player last went on air, to offer them once at the next start.
-    /// Never the code of a squad: it is a new one after everybody who leaves.
-    #[serde(default)]
+    /// Never the code of a squad: it is a new one after everybody who leaves. Up to 0.7.0 it was "recall", and
+    /// those versions could not read this one.
+    #[serde(default, rename = "nets", alias = "recall")]
     pub recall: Vec<Part>,
     /// The player has read what it means that friends press in their game, and took the risk. See `hands`.
     #[serde(default)]
     pub risk: bool,
 }
 
+fn quiet() -> u8 { 25 }
+
 /// One net of the last transmission.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "OldPart")]
 pub struct Part {
     pub net: Net,
     /// The address of its server. The certificate is with the trusted ones.
@@ -58,6 +70,28 @@ pub struct Part {
     pub choice: Choice,
     /// On air, not only connected.
     pub live: bool,
+}
+
+/// As it is on the disk, perhaps from a version that sent some things whatever the choice was.
+#[derive(Deserialize)]
+struct OldPart {
+    net: Net,
+    server: String,
+    callsign: String,
+    choice: serde_json::Map<String, serde_json::Value>,
+    live: bool,
+}
+
+impl From<OldPart> for Part {
+    fn from(old: OldPart) -> Part {
+        let OldPart { net, server, mut callsign, choice, live } = old;
+        let before = !choice.contains_key("condition");
+        let mut choice: Choice = serde_json::from_value(choice.into()).unwrap_or_default();
+        // The callsign always goes out now. Who did not want that is not offered it: without one, there is no plan.
+        if before && !choice.callsign && net != Net::Tacnet { callsign.clear() }
+        if before { choice = choice.as_before(net) }
+        Part { net, server, callsign, choice, live }
+    }
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -85,7 +119,7 @@ impl Drop for Profile {
 
 impl Default for Profile {
     fn default() -> Profile {
-        Profile { secret: crate::FRIENDS.then(random), friends: Vec::new(), servers: BTreeMap::new(), passes: BTreeMap::new(), last: None, api: ApiChoice::default(), control: ControlChoice::default(), folded: false, no_monitor: false, no_callsigns: false, recall: Vec::new(), risk: false }
+        Profile { secret: crate::FRIENDS.then(random), friends: Vec::new(), servers: BTreeMap::new(), passes: BTreeMap::new(), last: None, api: ApiChoice::default(), control: ControlChoice::default(), callsign: None, wants: Vec::new(), sound: quiet(), muted: false, less: false, no_callsigns: false, recall: Vec::new(), risk: false }
     }
 }
 
@@ -104,6 +138,20 @@ impl Profile {
     pub fn forget(&mut self, address: &str) -> bool {
         self.passes.remove(address);
         self.servers.remove(address).is_some()
+    }
+
+    /// What the player wants to send on this net: as last time, or as everybody begins.
+    pub fn wants(&self, net: Net) -> Choice {
+        let last = || self.recall.iter().find(|part| part.net == net).map(|part| part.choice);
+        self.wants.iter().find(|(of, _)| *of == net).map(|(_, choice)| *choice).or_else(last).unwrap_or_else(|| Choice::first(net)).on(net)
+    }
+
+    /// False if it was so already.
+    pub fn want(&mut self, net: Net, choice: Choice) -> bool {
+        if self.wants.iter().any(|(of, known)| *of == net && *known == choice) { return false }
+        self.wants.retain(|(of, _)| *of != net);
+        self.wants.push((net, choice));
+        true
     }
 
     /// A new permanent id. The friends go, because none of them would recognise it.
@@ -261,6 +309,7 @@ mod dpapi {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn the_old_folder_is_taken_over_once() {
@@ -289,8 +338,15 @@ mod tests {
         assert!(back.secret == profile.secret && back.friends[0].name == "Somebody" && back.recall == profile.recall);
         // One from before 0.6.0 knows nothing of the last state.
         let mut old = serde_json::to_value(&profile).unwrap();
-        old.as_object_mut().unwrap().remove("recall");
-        assert!(serde_json::from_value::<Profile>(old).unwrap().recall.is_empty());
+        let nets = old.as_object_mut().unwrap().remove("nets").unwrap();
+        assert!(!nets[0]["choice"]["condition"].as_bool().unwrap() && serde_json::from_value::<Profile>(old.clone()).unwrap().recall.is_empty());
+        // One from 0.7.0: what it always sent is in the choice, and who hid their callsign is not offered to show it.
+        let before = |net: &str, callsign| json!({ "net": net, "server": "http://192.0.2.1", "callsign": "Ada", "choice": { "callsign": callsign, "handle": false, "ship": false, "place": true, "friends": true }, "live": true });
+        old["recall"] = json!([before("tacnet", true), before("iff", true), before("stations", false)]);
+        let old = serde_json::from_value::<Profile>(old).unwrap().recall.clone();
+        assert!(old[0].choice.ship && old[0].choice.condition && old[0].choice.place && !old[0].choice.handle && old[0].callsign == "Ada");
+        assert!(old[1].choice.handle && !old[1].choice.ship && !old[1].choice.condition && old[1].callsign == "Ada");
+        assert!(old[2].callsign.is_empty());
         let raw = std::fs::read(&file).unwrap();
         assert!(!cfg!(windows) || !raw.windows(8).any(|part| part == b"Somebody"));
         std::fs::write(&file, &raw[..raw.len() / 2]).unwrap();

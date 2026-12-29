@@ -1,6 +1,6 @@
 # Lean messages
 
-What the client sends, when, and how large it may be. Built in version 0.5, with keys for All stations in 0.7, and with drawers for friends after that.
+What the client sends, when, and how large it may be. Built in version 0.5, with keys for All stations in 0.7, and with drawers for friends after that. What friends get besides the state is new after 0.7.0.
 
 ## Principles
 
@@ -44,6 +44,7 @@ A message always carries the newest state. Changes that came up while waiting go
 | **State** | 576 bytes, always filled up | about 720 bytes in a squad, 689 on All stations |
 | **Friend marks** | the 64 places by which friends recognise the player, about 2 KB | about 2.2 KB |
 | **Drawer**, on IFF | what the player chose for one friend, or a press for a friend: 2572 bytes, always filled up | about 2.7 KB |
+| **More**, on IFF | what all friends get and the state has no room for. Looks like a drawer | about 2.7 KB |
 | **Hello**, on All stations | the public half of the listener's key | 136 bytes |
 | **Key**, on All stations | the sender's key, sealed for each listener who needs it | 24 bytes, and 88 for each listener. Everybody gets only their own, 80 bytes |
 
@@ -51,6 +52,16 @@ A message always carries the newest state. Changes that came up while waiting go
 - The friend marks go out when a transmission starts, when somebody else starts one, when the link is back, and when the friends change. Never with every state, and at most every 3 s.
 - On IFF and All stations the server keeps the last state and marks of everybody, still sealed, and gives them to who comes later.
 - All stations has no friend marks.
+- The last byte of the friends' part of the state on IFF says what all friends get, one bit each: 1 handle, 2 place, 4 ship, 8 condition,
+  16 flight and weapons, 32 money and record. Up to 0.7.0, programs know only the first three, and ignore the rest.
+- If that is condition, flight or money, a message with the values follows each state, in the shape of a drawer, but sealed for all friends
+  who have no choice of their own. If only its own values are new, such as the speed, it goes out every 4 s. Nobody gets it if every
+  friend has a choice of their own.
+- A drawer and that message also carry the status and the condition as the squad gets them, as far as the friend gets what they are about. The condition
+  alone gives health, downed or dead, and alerts.
+  In a drawer, each part of them needs its own value in the choice: the seat, the lights, the decoys, the destination.
+  If the texts are so long that there is no room, the condition is left out.
+- On the Tacnet, ship, status and condition can be left out of the state. It keeps its size.
 - A drawer goes out only if some friend has a choice of their own. Then it is one every 2 s, to one friend at a time, whether they
   are there or not and whether anything is new or not. So the server learns that such friends exist, but not who or how many, and
   sees no fight in it. Who is heard takes turns, and every fourth one goes to somebody who is not. Whose choice has
