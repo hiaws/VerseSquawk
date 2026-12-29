@@ -7,6 +7,9 @@
 //! see that they work. Only then do they change places. The old ones stay in the folder `old-version`.
 //!
 //! For Windows, a client is one .zip with all its programs and papers. Everything else is single programs.
+//!
+//! The server has versions and releases of its own, see `Line`. GitHub calls only a client's release the
+//! latest one, so the server looks through the list of tags for its own.
 use crate::signed;
 use sha2::{Digest, Sha256};
 use std::future::Future;
@@ -27,6 +30,9 @@ pub const MINE: &str = env!("CARGO_PKG_VERSION");
 /// For the browser.
 pub const PAGE: &str = "https://github.com/hiaws/VerseSquawk/releases/latest";
 const RELEASES: &str = "/hiaws/VerseSquawk/releases";
+/// GitHub's list of the tags that begin like this, also of those without a release.
+const SERVER_TAGS: &str = "/repos/hiaws/VerseSquawk/git/matching-refs/tags/server-v";
+const MAX_LIST: u64 = 4 << 20;
 /// Where GitHub keeps the files of releases.
 const STORE: &str = ".githubusercontent.com";
 const SUMS: &str = "SHA256SUMS";
@@ -37,15 +43,34 @@ const PROOF: &str = "SHA256SUMS.sig";
 const BUNDLE: &str = "VerseSquawk-windows.zip";
 #[cfg(windows)]
 const INSIDE: &str = "VerseSquawk/";
-/// Where this one is, somebody unpacked the whole .zip.
+/// Where one of these is, somebody unpacked the whole .zip. The second one was in it until 0.5.2.
 #[cfg(windows)]
-const PAPER: &str = "THIRD-PARTY-LICENCES.txt";
+const PAPERS: [&str; 2] = ["MANUAL.md", "THIRD-PARTY-LICENCES.txt"];
 /// The programs of a player. Those that are there are updated together, as they have to fit.
 const CLIENTS: [&str; 3] = ["versesquawk", "versesquawk-terminal", "versesquawk-board"];
 const WORKPLACE: &str = "update-in-progress";
 const OLD: &str = "old-version";
 const PATIENCE: Duration = Duration::from_secs(20);
 const MAX_FILE: u64 = 200 << 20;
+
+/// Which releases a program belongs to. The client's programs come together, and the server alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Line {
+    Client,
+    Server,
+}
+
+impl Line {
+    fn tag(self, version: &str) -> String {
+        match self { Line::Client => format!("v{version}"), Line::Server => format!("server-v{version}") }
+    }
+}
+
+/// One of the programs, for its own command line.
+pub struct Program {
+    pub name: &'static str,
+    pub version: &'static str,
+}
 
 /// Where the releases are. In a debug build, tests can put another place there.
 struct Site {
@@ -67,6 +92,10 @@ impl Site {
 
     fn page(&self) -> String {
         match self.port { Some(port) => format!("http://{}:{port}{RELEASES}", self.host), None => format!("https://{}{RELEASES}", self.host) }
+    }
+
+    fn list(&self) -> &str {
+        if self.port.is_some() { &self.host } else { "api.github.com" }
     }
 
     /// The host and the path of a file, from the address where GitHub sends us.
@@ -99,15 +128,42 @@ fn newer(page: &str, address: &str, known: &str) -> Option<String> {
     (version > numbers(known)?).then(|| in_words(version))
 }
 
-/// Asks GitHub. None if there is nothing newer than this program.
+/// Asks GitHub. None if there is no newer client than this one.
 pub fn look() -> Result<Option<String>, String> {
     let site = Site::new();
     let head = wait(async { get(&site.host, site.port, &format!("{RELEASES}/latest"), 0, |_| Ok(())).await })?;
     match head {
         Ok(Head { status: 301..=308, location: Some(address), .. }) => Ok(newer(&site.page(), &address, MINE)),
         Ok(_) => Err("GitHub names no release of VerseSquawk.".into()),
-        Err(_) => Err("GitHub could not be reached.".into()),
+        Err(_) => Err(UNREACHABLE.into()),
     }
+}
+
+/// The versions in GitHub's list of tags that are newer than `known`, the newest one first.
+fn newer_servers(list: &[u8], known: &str) -> Option<Vec<String>> {
+    let (list, known): (serde_json::Value, _) = (serde_json::from_slice(list).ok()?, numbers(known)?);
+    let tags = list.as_array()?.iter().filter_map(|tag| numbers(tag["ref"].as_str()?.strip_prefix("refs/tags/server-v")?));
+    let mut found: Vec<Version> = tags.filter(|version| *version > known).collect();
+    found.sort_unstable_by(|a, b| b.cmp(a));
+    Some(found.into_iter().map(in_words).collect())
+}
+
+/// A tag is there before its release is signed, and a draft may never be. So only one counts that has
+/// a signature. Whether that is a good one shows when somebody wants it.
+async fn look_for_server(site: &Site, known: &str) -> Result<Option<String>, String> {
+    let lost = |_| UNREACHABLE.to_string();
+    let mut list = Vec::new();
+    let head = get(site.list(), site.port, SERVER_TAGS, MAX_LIST, |piece| { list.extend_from_slice(piece); Ok(()) }).await.map_err(lost)?;
+    let versions = newer_servers(&list, known).filter(|_| head.status == 200).ok_or("GitHub does not say which servers there are.")?;
+    for version in versions {
+        let proof = format!("{RELEASES}/download/{}/{PROOF}", Line::Server.tag(&version));
+        match get(&site.host, site.port, &proof, 0, |_| Ok(())).await.map_err(lost)?.status {
+            301..=308 => return Ok(Some(version)),
+            404 => {}
+            _ => return Err(UNREACHABLE.into()),
+        }
+    }
+    Ok(None)
 }
 
 // ---- the download
@@ -116,10 +172,31 @@ fn wait<T>(work: impl Future<Output = T>) -> Result<T, String> {
     Ok(tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?.block_on(work))
 }
 
+const UNREACHABLE: &str = "GitHub could not be reached.";
+
 struct Head {
     status: u16,
     location: Option<String>,
     length: Option<u64>,
+    /// In pieces with a length each. GitHub does that with a longer list.
+    chunked: bool,
+}
+
+/// The body out of its pieces. None if the last one is not there yet.
+fn unchunk(mut data: &[u8]) -> std::io::Result<Option<Vec<u8>>> {
+    let wrong = || Error::from(ErrorKind::InvalidData);
+    let mut body = Vec::new();
+    loop {
+        let (start, size) = match httparse::parse_chunk_size(data).map_err(|_| wrong())? {
+            httparse::Status::Complete(found) => found,
+            httparse::Status::Partial => return Ok(None),
+        };
+        if size == 0 { return Ok(Some(body)) }
+        let end = usize::try_from(size).ok().and_then(|size| start.checked_add(size)).ok_or_else(wrong)?;
+        let Some(rest) = data.get(end..).filter(|rest| rest.len() >= 2) else { return Ok(None) };
+        body.extend_from_slice(&data[start..end]);
+        data = rest.strip_prefix(b"\r\n").ok_or_else(wrong)?;
+    }
 }
 
 trait Both: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin {}
@@ -169,10 +246,20 @@ async fn get(host: &str, port: Option<u16>, path: &str, most: u64, mut take: imp
         let mut answer = httparse::Response::new(&mut headers);
         if let httparse::Status::Complete(start) = answer.parse(&bytes).map_err(|_| wrong())? {
             let text = |name: &str| answer.headers.iter().find(|h| h.name.eq_ignore_ascii_case(name)).and_then(|h| std::str::from_utf8(h.value).ok());
-            break (Head { status: answer.code.unwrap_or(0), location: text("location").map(String::from), length: text("content-length").and_then(|n| n.parse().ok()) }, start);
+            break (Head { status: answer.code.unwrap_or(0), location: text("location").map(String::from), length: text("content-length").and_then(|n| n.parse().ok()), chunked: text("transfer-encoding").is_some_and(|how| how.eq_ignore_ascii_case("chunked")) }, start);
         }
     };
     if head.status != 200 || most == 0 { return Ok(head) }
+    if head.chunked {
+        let mut data = bytes.split_off(start);
+        loop {
+            if let Some(body) = unchunk(&data)? { take(&body)?; return Ok(head) }
+            if data.len() as u64 > most { return Err(wrong()) }
+            let n = timeout(PATIENCE, stream.read(&mut piece)).await??;
+            if n == 0 { return Err(ErrorKind::UnexpectedEof.into()) }
+            data.extend_from_slice(&piece[..n]);
+        }
+    }
     let length = head.length.filter(|length| *length <= most).ok_or_else(wrong)?;
     let mut left = length;
     let mut first = bytes.split_off(start);
@@ -190,9 +277,9 @@ async fn get(host: &str, port: Option<u16>, path: &str, most: u64, mut take: imp
 }
 
 /// One file of a release. GitHub sends us on to its store, and only there do we go.
-async fn fetch(site: &Site, version: &str, file: &str, most: u64, take: impl FnMut(&[u8]) -> std::io::Result<()>) -> Result<(), String> {
+async fn fetch(site: &Site, tag: &str, file: &str, most: u64, take: impl FnMut(&[u8]) -> std::io::Result<()>) -> Result<(), String> {
     let lost = |e: Error| if e.kind() == ErrorKind::Interrupted { CANCELLED.to_string() } else { format!("{file} could not be downloaded.") };
-    let head = get(&site.host, site.port, &format!("{RELEASES}/download/v{version}/{file}"), 0, |_| Ok(())).await.map_err(lost)?;
+    let head = get(&site.host, site.port, &format!("{RELEASES}/download/{tag}/{file}"), 0, |_| Ok(())).await.map_err(lost)?;
     let address = head.location.filter(|_| (301..=308).contains(&head.status)).ok_or_else(|| format!("The release has no {file}."))?;
     let (host, path) = site.store(&address).ok_or("GitHub sends us to an unknown place.")?;
     match get(&host, site.port, &path, most, take).await.map_err(lost)?.status {
@@ -225,6 +312,7 @@ pub struct Package {
     /// The names in the folder. The first is the program that runs.
     files: Vec<String>,
     pub version: String,
+    line: Line,
 }
 
 /// Downloads this version of `program`, which is the one that runs, and of those that belong to it.
@@ -232,19 +320,20 @@ pub struct Package {
 pub fn prepare(program: &str, version: &str, cancel: &AtomicBool, say: impl FnMut(u64)) -> Result<Package, String> {
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     let folder = me.parent().ok_or("The program is in no folder.")?.to_path_buf();
+    let line = if CLIENTS.contains(&program) { Line::Client } else { Line::Server };
     let mine = me.file_name().and_then(|name| name.to_str()).ok_or("The program has a strange name.")?.to_string();
     #[cfg(windows)]
-    if CLIENTS.contains(&program) {
-        let mut package = Package { folder, files: vec![mine], version: version.into() };
+    if line == Line::Client {
+        let mut package = Package { folder, files: vec![mine], version: version.into(), line };
         let done = package.fill_from_bundle(&Site::new(), &format!("{program}.exe"), cancel, say);
         if done.is_err() { package.forget() }
         return done.map(|()| package);
     }
     let mut wanted = vec![(asset(program), mine)];
-    if CLIENTS.contains(&program) {
+    if line == Line::Client {
         wanted.extend(CLIENTS.iter().filter(|other| **other != program && folder.join(local(other)).is_file()).map(|other| (asset(other), local(other))));
     }
-    let package = Package { folder, files: wanted.iter().map(|(_, name)| name.clone()).collect(), version: version.into() };
+    let package = Package { folder, files: wanted.iter().map(|(_, name)| name.clone()).collect(), version: version.into(), line };
     let done = package.fill(&Site::new(), &wanted, cancel, say);
     if done.is_err() { package.forget() }
     done.map(|()| package)
@@ -285,7 +374,7 @@ impl Package {
         use std::io::Read;
         let broken = || format!("{BUNDLE} cannot be read. Nothing has changed.");
         let mut bundle = zip::ZipArchive::new(std::fs::File::open(bundle).map_err(|e| e.to_string())?).map_err(|_| broken())?;
-        let (whole, mut found) = (self.folder.join(PAPER).is_file(), false);
+        let (whole, mut found) = (PAPERS.iter().any(|paper| self.folder.join(paper).is_file()), false);
         for n in 0..bundle.len() {
             let file = bundle.by_index(n).map_err(|_| broken())?;
             if file.is_dir() { continue }
@@ -306,12 +395,13 @@ impl Package {
     fn load(&self, site: &Site, wanted: &[(String, String)], cancel: &AtomicBool, mut say: impl FnMut(u64)) -> Result<(), String> {
         self.forget();
         std::fs::create_dir(self.workplace()).map_err(|e| format!("The program may not write to its folder: {e}"))?;
+        let tag = self.line.tag(&self.version);
         wait(async {
             let mut list = Vec::new();
-            fetch(site, &self.version, SUMS, 64 << 10, |piece| { list.extend_from_slice(piece); Ok(()) }).await?;
+            fetch(site, &tag, SUMS, 64 << 10, |piece| { list.extend_from_slice(piece); Ok(()) }).await?;
             let mut proof = Vec::new();
-            fetch(site, &self.version, PROOF, 8 << 10, |piece| { proof.extend_from_slice(piece); Ok(()) }).await?;
-            if !signed::is_from_us(&site.keys, &self.version, &list, &String::from_utf8_lossy(&proof)) {
+            fetch(site, &tag, PROOF, 8 << 10, |piece| { proof.extend_from_slice(piece); Ok(()) }).await?;
+            if !signed::is_from_us(&site.keys, self.line, &self.version, &list, &String::from_utf8_lossy(&proof)) {
                 return Err("The release is not signed by the authors of VerseSquawk. Nothing was installed.".into());
             }
             let list = String::from_utf8_lossy(&list).into_owned();
@@ -320,7 +410,7 @@ impl Package {
             for (n, ((asset, name), sum)) in wanted.iter().zip(sums).enumerate() {
                 let mut file = std::fs::File::create(self.workplace().join(name)).map_err(|e| e.to_string())?;
                 let (mut hash, mut loaded) = (Sha256::new(), 0);
-                fetch(site, &self.version, asset, MAX_FILE, |piece| {
+                fetch(site, &tag, asset, MAX_FILE, |piece| {
                     if cancel.load(Ordering::SeqCst) { return Err(ErrorKind::Interrupted.into()) }
                     hash.update(piece);
                     loaded += piece.len() as u64;
@@ -418,23 +508,47 @@ fn try_out(program: &Path, version: &str) -> Result<(), String> {
     Err(failed())
 }
 
-/// For `--version`, by which the version before checks this one. It must stay the last word.
-pub fn say_version(program: &str) {
-    let _ = writeln!(std::io::stdout(), "{program} {MINE}");
+/// `--version` of a program of the client.
+pub fn say_version(program: &'static str) {
+    Program { name: program, version: MINE }.say_version()
 }
 
-/// The command `update` of the programs in a terminal.
-pub fn in_terminal(program: &str) -> Result<(), String> {
-    let Some(version) = look()? else {
-        println!("Version {MINE} is the newest one.");
-        return Ok(());
-    };
-    println!("Version {version} is out, and this is {MINE}. Downloading it from GitHub.");
-    let mut shown = 0;
-    let package = prepare(program, &version, &AtomicBool::new(false), |percent| if percent >= shown + 20 { shown = percent; println!("{percent} %") })?;
-    package.install()?;
-    println!("Version {version} is installed. It runs from the next start on. The one before is in the folder {OLD}.");
-    Ok(())
+/// `update` of a program of the client.
+pub fn in_terminal(program: &'static str) -> Result<(), String> {
+    Program { name: program, version: MINE }.update()
+}
+
+impl Program {
+    /// None if there is nothing newer.
+    pub fn look(&self) -> Result<Option<String>, String> {
+        if CLIENTS.contains(&self.name) { look() } else { wait(look_for_server(&Site::new(), self.version))? }
+    }
+
+    /// For the browser: what is new in this version.
+    pub fn page(&self, version: &str) -> String {
+        let line = if CLIENTS.contains(&self.name) { Line::Client } else { Line::Server };
+        format!("https://github.com{RELEASES}/tag/{}", line.tag(version))
+    }
+
+    /// For `--version`, by which the version before checks this one. It must stay the last word.
+    pub fn say_version(&self) {
+        let _ = writeln!(std::io::stdout(), "{} {}", self.name, self.version);
+    }
+
+    /// The command `update` in a terminal.
+    pub fn update(&self) -> Result<(), String> {
+        let mine = self.version;
+        let Some(version) = self.look()? else {
+            println!("Version {mine} is the newest one.");
+            return Ok(());
+        };
+        println!("Version {version} is out, and this is {mine}. Downloading it from GitHub.");
+        let mut shown = 0;
+        let package = prepare(self.name, &version, &AtomicBool::new(false), |percent| if percent >= shown + 20 { shown = percent; println!("{percent} %") })?;
+        package.install()?;
+        println!("Version {version} is installed. It runs from the next start on. The one before is in the folder {OLD}.");
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -453,6 +567,36 @@ mod tests {
         }
         assert_eq!(newer(&page, "https://example.com/hiaws/VerseSquawk/releases/tag/v9.0.0", "0.5.0"), None);
         assert!(numbers(MINE).is_some());
+    }
+
+    #[test]
+    fn the_newest_server_comes_first() {
+        let list = br#"[{"ref":"refs/tags/server-v0.6.0"},{"ref":"refs/tags/server-v0.10.0"},{"ref":"refs/tags/server-v0.6.1"},{"ref":"refs/tags/server-v0.7.0-beta"},
+            {"ref":"refs/tags/server-v0.8.0/../../v9.0.0"},{"ref":"refs/tags/v9.0.0"},{"ref":7},{"other":"refs/tags/server-v9.0.0"}]"#;
+        assert_eq!(newer_servers(list, "0.6.0").unwrap(), ["0.10.0", "0.6.1"]);
+        assert_eq!(newer_servers(b"[]", "0.6.0").unwrap(), [""; 0]);
+        assert!(newer_servers(br#"{"message":"API rate limit exceeded"}"#, "0.6.0").is_none() && newer_servers(b"", "0.6.0").is_none());
+    }
+
+    #[test]
+    fn a_server_without_a_signature_is_not_announced() {
+        let tags = |versions: &[&str]| ("server-v", format!("[{}]", versions.iter().map(|v| format!(r#"{{"ref":"refs/tags/server-v{v}"}}"#)).collect::<Vec<_>>().join(",")).into_bytes());
+        let look = |files| wait(look_for_server(&site(files), "0.6.0")).unwrap();
+        let signed = |tag: &'static str| (tag, b"signature".to_vec());
+        assert_eq!(look(vec![tags(&["0.6.0", "0.6.1"])]), Ok(None), "only a draft");
+        assert_eq!(look(vec![tags(&["0.6.1", "0.6.2"]), signed("server-v0.6.1/SHA256SUMS.sig")]), Ok(Some("0.6.1".into())));
+        assert_eq!(look(vec![tags(&["0.6.1", "0.6.2"]), signed("server-v0.6.1/SHA256SUMS.sig"), signed("server-v0.6.2/SHA256SUMS.sig")]), Ok(Some("0.6.2".into())));
+        assert_eq!(look(vec![tags(&["0.6.1"]), signed("v0.6.1/SHA256SUMS.sig")]), Ok(None), "that is a client");
+        assert!(look(vec![]).is_err());
+    }
+
+    #[test]
+    fn a_body_in_pieces_is_put_together() {
+        let whole = b"4\r\nWiki\r\n6;x=y\r\npedia \r\n0\r\n\r\n";
+        assert_eq!(unchunk(whole).unwrap().unwrap(), b"Wikipedia ");
+        for end in 0..whole.len() - 4 { assert_eq!(unchunk(&whole[..end]).unwrap(), None, "{end}") }
+        assert!(unchunk(b"4\r\nWikiXX0\r\n\r\n").is_err() && unchunk(b"nonsense\r\n").is_err());
+        assert!(!matches!(unchunk(b"ffffffffffffffff\r\nx"), Ok(Some(_))));
     }
 
     #[test]
@@ -501,7 +645,8 @@ mod tests {
             let n = stream.read(&mut asked).unwrap();
             let path = String::from_utf8_lossy(&asked[..n]).split(' ').nth(1).unwrap().to_string();
             let name = path.rsplit('/').next().unwrap();
-            let answer = match files.iter().find(|(file, _)| *file == name) {
+            let answer = match files.iter().find(|(file, _)| *file == name || file.contains('/') && path.ends_with(&format!("/{file}"))) {
+                Some((_, list)) if path == SERVER_TAGS => [format!("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n", list.len()).as_bytes(), list, b"\r\n0\r\n\r\n"].concat(),
                 Some(_) if path.starts_with(RELEASES) => format!("HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{port}/store/{name}\r\nContent-Length: 0\r\n\r\n").into_bytes(),
                 Some((_, bytes)) => [format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", bytes.len()).as_bytes(), bytes].concat(),
                 None => b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_vec(),
@@ -519,7 +664,7 @@ mod tests {
         std::fs::write(folder.join("two"), "old two").unwrap();
         let files = vec!["one".to_string(), "two".to_string()];
         let wanted = files.iter().map(|file| (file.clone(), file.clone())).collect();
-        (Package { folder, files, version: "9.0.0".into() }, wanted)
+        (Package { folder, files, version: "9.0.0".into(), line: Line::Client }, wanted)
     }
 
     fn sum(bytes: &[u8]) -> String {
@@ -540,6 +685,7 @@ mod tests {
             ("no list", vec![good.clone(), one.clone()], "no SHA256SUMS"),
             ("unsigned", vec![list.clone(), one.clone(), two.clone()], "no SHA256SUMS.sig"),
             ("stranger", vec![list.clone(), sign(2, "9.0.0", &sums), one.clone(), two.clone()], "not signed by"),
+            ("a server's", vec![list.clone(), ("SHA256SUMS.sig", signed::pretend::sign_for(Line::Server, 1, Some(5), "9.0.0", &sums).into_bytes()), one.clone(), two.clone()], "not signed by"),
             ("old one", vec![list.clone(), sign(1, "8.0.0", &sums), one.clone(), two.clone()], "not signed by"),
             ("other list", vec![list.clone(), sign(1, "9.0.0", &short), one.clone(), two.clone()], "not signed by"),
             ("no program", vec![list, good, one, two], "does not start"),
@@ -552,6 +698,21 @@ mod tests {
             assert_eq!(std::fs::read_dir(&package.folder).unwrap().count(), 2, "{what}");
             std::fs::remove_dir_all(&package.folder).unwrap();
         }
+    }
+
+    #[test]
+    fn the_server_takes_only_its_own_releases() {
+        let sums = format!("{}  one\n{}  two\n", sum(b"new one"), sum(b"new two")).into_bytes();
+        for (line, problem) in [(Line::Client, "not signed by"), (Line::Server, "does not start")] {
+            let (mut package, wanted) = package("server");
+            package.line = Line::Server;
+            let proof = signed::pretend::sign_for(line, 1, Some(5), "9.0.0", &sums).into_bytes();
+            let files = vec![("server-v9.0.0/SHA256SUMS", sums.clone()), ("SHA256SUMS", sums.clone()), ("SHA256SUMS.sig", proof), ("one", b"new one".to_vec()), ("two", b"new two".to_vec())];
+            let why = package.fill(&site(files), &wanted, &AtomicBool::new(false), |_| {}).unwrap_err();
+            assert!(why.contains(problem), "{line:?}: {why}");
+            std::fs::remove_dir_all(&package.folder).unwrap();
+        }
+        assert_eq!((Line::Client.tag("1.2.3"), Line::Server.tag("1.2.3")), ("v1.2.3".into(), "server-v1.2.3".into()));
     }
 
     #[test]
@@ -602,10 +763,11 @@ mod tests {
         for (what, zip, here, expected) in [
             ("alone and renamed", good.clone(), vec!["squawk.exe"], Ok(vec!["squawk.exe"])),
             ("two of them", good.clone(), vec!["squawk.exe", "versesquawk-terminal.exe"], Ok(vec!["squawk.exe", "versesquawk-terminal.exe"])),
-            ("all", good.clone(), vec!["squawk.exe", PAPER], Ok(vec!["squawk.exe", "versesquawk-terminal.exe", "LICENSE"])),
-            ("way out", bundle(&[papers[0], ("VerseSquawk/../evil.exe", b"evil")]), vec!["squawk.exe", PAPER], Err("cannot be read")),
-            ("backslash", bundle(&[papers[0], ("VerseSquawk\\..\\evil.exe", b"evil")]), vec!["squawk.exe", PAPER], Err("cannot be read")),
-            ("elsewhere", bundle(&[papers[0], ("evil.exe", b"evil")]), vec!["squawk.exe", PAPER], Err("cannot be read")),
+            ("all", good.clone(), vec!["squawk.exe", PAPERS[0]], Ok(vec!["squawk.exe", "versesquawk-terminal.exe", "LICENSE"])),
+            ("all since 0.5.2", good.clone(), vec!["squawk.exe", PAPERS[1]], Ok(vec!["squawk.exe", "versesquawk-terminal.exe", "LICENSE"])),
+            ("way out", bundle(&[papers[0], ("VerseSquawk/../evil.exe", b"evil")]), vec!["squawk.exe", PAPERS[0]], Err("cannot be read")),
+            ("backslash", bundle(&[papers[0], ("VerseSquawk\\..\\evil.exe", b"evil")]), vec!["squawk.exe", PAPERS[0]], Err("cannot be read")),
+            ("elsewhere", bundle(&[papers[0], ("evil.exe", b"evil")]), vec!["squawk.exe", PAPERS[0]], Err("cannot be read")),
             ("no program", bundle(&papers[1..]), vec!["squawk.exe"], Err("no versesquawk.exe")),
             ("no zip", b"nonsense".to_vec(), vec!["squawk.exe"], Err("cannot be read")),
         ] {
@@ -613,7 +775,7 @@ mod tests {
             let _ = std::fs::remove_dir_all(&folder);
             std::fs::create_dir(&folder).unwrap();
             for name in &here { std::fs::write(folder.join(name), "old").unwrap() }
-            let mut package = Package { folder: folder.clone(), files: vec!["squawk.exe".into()], version: "9.0.0".into() };
+            let mut package = Package { folder: folder.clone(), files: vec!["squawk.exe".into()], version: "9.0.0".into(), line: Line::Client };
             std::fs::create_dir(package.workplace()).unwrap();
             let file = folder.join(WORKPLACE).join(BUNDLE);
             std::fs::write(&file, zip).unwrap();
@@ -623,7 +785,7 @@ mod tests {
                     package.install().unwrap();
                     assert_eq!(std::fs::read_to_string(folder.join("squawk.exe")).unwrap(), "new window");
                     assert_eq!(std::fs::read_to_string(folder.join("old-version/squawk.exe")).unwrap(), "old");
-                    assert_eq!(folder.join("LICENSE").exists(), what == "all", "{what}");
+                    assert_eq!(folder.join("LICENSE").exists(), what.starts_with("all"), "{what}");
                     assert!(!folder.join("old-version/LICENSE").exists() && !folder.join(WORKPLACE).exists() && !folder.join("versesquawk.exe").exists());
                 }
                 (Err(why), Err(expected)) => {

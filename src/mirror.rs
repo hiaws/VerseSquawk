@@ -3,13 +3,15 @@
 //! reads the game can read this without a change: only the port is another one.
 //!
 //! Every frame is passed on byte by byte, as the game made it. That is more than VerseSquawk itself
-//! reads or ever sends: money, CrimeStat and all the rest. So it is off until the player switches it
+//! ever sends, or shows outside the advanced monitor: money, CrimeStat and all the rest. So it is off until the player switches it
 //! on, answers only this computer, and only who knows the game's passphrase.
 //!
 //! However many programs listen, the game has one connection to serve. Actions press something in the
 //! game, so they are passed on only if the player has allowed it as well.
 use crate::http2::{message, Status, SERVICE, STREAM};
 use crate::sighting::{Ending, Source};
+#[cfg(test)]
+use crate::sighting::Guard;
 use axum::body::{Body, Bytes};
 use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode, Version};
@@ -337,7 +339,7 @@ mod tests {
     fn a_program_cannot_tell_it_from_the_game() {
         let (calls, over): (Arc<AtomicUsize>, Arc<AtomicBool>) = Default::default();
         let (port, _runtime) = game("made up", calls.clone(), over.clone());
-        let find = move || Some(Source { port, passphrase: Zeroizing::new("made up".into()), folder: None, log: None });
+        let find = move || Some(Source { port, passphrase: Zeroizing::new("made up".into()), guard: Guard::None, log: None });
         let mirror = Mirror::open(Some(0), false, Box::new(find)).unwrap();
         let open = |passphrase| Stream::open(mirror.port, passphrase).unwrap();
         for wrong in [None, Some("made u"), Some("made upp"), Some("")] {
@@ -377,7 +379,7 @@ mod tests {
     #[test]
     fn without_the_game_it_says_so() {
         let free = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        let mirror = Mirror::open(Some(0), false, Box::new(move || Some(Source { port: free, passphrase: Zeroizing::new("x".into()), folder: None, log: None }))).unwrap();
+        let mirror = Mirror::open(Some(0), false, Box::new(move || Some(Source { port: free, passphrase: Zeroizing::new("x".into()), guard: Guard::None, log: None }))).unwrap();
         assert_eq!(Stream::open(mirror.port, Some("x")).unwrap().next(WAIT), Err(Status::UNAVAILABLE));
         let nothing = Mirror::open(Some(0), false, Box::new(|| None)).unwrap();
         assert_eq!(Stream::open(nothing.port, Some("x")).unwrap().next(WAIT), Err(Status::UNAVAILABLE));

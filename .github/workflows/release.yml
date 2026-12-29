@@ -1,30 +1,41 @@
-# Push a tag such as v0.5.0 to get a draft release. Nobody is told about it before you sign and
-# publish it with tools/publish.ps1. GitHub cannot do that by itself, on purpose.
+# Push a tag such as v0.6.1 for the client or server-v0.6.1 for the server to get a draft release. Nobody
+# is told about it before you sign and publish it with tools/publish.ps1. GitHub cannot do that by itself,
+# on purpose.
 name: Release
 
 on:
   push:
-    tags: ['v*']
+    tags: ['v*', 'server-v*']
 
 permissions:
   contents: read
 
 jobs:
-  windows:
-    runs-on: windows-latest
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      what: ${{ steps.which.outputs.what }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Check that the tag fits the version
+        id: which
         run: |
-          if (-not (Select-String -Path Cargo.toml -SimpleMatch "version = `"$($env:GITHUB_REF_NAME.Substring(1))`"")) {
-            throw "Cargo.toml has another version than $env:GITHUB_REF_NAME"
-          }
+          what=$(sh tools/which.sh "$GITHUB_REF_NAME")
+          echo "what=$what" | tee -a "$GITHUB_OUTPUT"
       - name: Check that somebody can sign updates
-        run: |
-          if (-not (Select-String -Path release-keys.pub -Pattern '^(sk-)?ssh-ed25519' -Quiet)) { throw 'release-keys.pub has no key' }
-      - run: powershell -ExecutionPolicy Bypass -File build.ps1
+        run: grep -Eq '^(sk-)?ssh-ed25519' release-keys.pub || { echo 'release-keys.pub has no key'; exit 1; }
+  windows:
+    needs: plan
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: powershell -ExecutionPolicy Bypass -File build.ps1 -What $env:WHAT
+        env:
+          WHAT: ${{ needs.plan.outputs.what }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows
@@ -32,33 +43,52 @@ jobs:
             dist/*.exe
             dist/*.zip
   linux:
+    needs: plan
     runs-on: ubuntu-22.04 # an old one, so that the programs also run on older systems
+    env:
+      WHAT: ${{ needs.plan.outputs.what }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: cargo test --locked --no-default-features --features friends,remote-servers
-      - run: cargo build --release --locked --no-default-features --features friends,remote-servers
-      - run: |
-          mkdir dist
-          for name in versesquawk-server versesquawk-terminal; do cp "target/release/$name" "dist/$name-linux-x86_64"; done
+      - run: mkdir dist
+      - name: The client for the terminal
+        if: needs.plan.outputs.what != 'Server'
+        run: |
+          cargo build --release --locked --no-default-features --features friends,remote-servers
+          cp target/release/versesquawk-terminal dist/versesquawk-terminal-linux-x86_64
+      - name: The server
+        if: needs.plan.outputs.what != 'Client'
+        run: |
+          cargo test --locked --manifest-path server/Cargo.toml
+          cargo build --release --locked --manifest-path server/Cargo.toml
+          cp server/target/release/versesquawk-server dist/versesquawk-server-linux-x86_64
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux
           path: dist/*
   draft:
-    needs: [windows, linux]
+    needs: [plan, windows, linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      actions: read # to fetch what the other two jobs built, while the repository is private
+      actions: read # to fetch what the other jobs built, while the repository is private
     steps:
       - name: Make a draft release
         env:
           GH_TOKEN: ${{ github.token }}
+          WHAT: ${{ needs.plan.outputs.what }}
         run: |
           gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --dir files
           mkdir release && mv files/windows/* files/linux/* release/ && cd release
           sha256sum * > SHA256SUMS
-          printf '%s\n' 'Players download **VerseSquawk-windows.zip** and unpack it. Whoever has 0.5.2 or newer gets the next versions with *Update now*. The other files are for servers and for Linux.' '' 'See CHANGELOG.md for what is new.' > ../notes
-          gh release create "$GITHUB_REF_NAME" * --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "VerseSquawk $GITHUB_REF_NAME" --notes-file ../notes
+          if [ "$WHAT" = Server ]; then
+            title="VerseSquawk server ${GITHUB_REF_NAME#server-}"
+            printf '%s\n' 'Only for those who run a server. Players do not need it.' '' 'Whoever has 0.6.0 or newer gets it with `versesquawk-server update`, and then starts the server again.' '' 'See CHANGELOG.md for what is new.' > ../notes
+          else
+            title="VerseSquawk $GITHUB_REF_NAME"
+            printf '%s\n' 'Players download **VerseSquawk-windows.zip** and unpack it. Whoever has 0.5.2 or newer gets the next versions with *Update now*. For Linux there is a client for the terminal.' '' 'See CHANGELOG.md for what is new.' > ../notes
+          fi
+          # Only a client's release may ever be the latest one: the clients look there. publish.ps1 does that.
+          gh release create "$GITHUB_REF_NAME" * --repo "$GITHUB_REPOSITORY" --draft --latest=false --verify-tag --title "$title" --notes-file ../notes

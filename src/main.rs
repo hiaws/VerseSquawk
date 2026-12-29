@@ -10,8 +10,8 @@ use versesquawk::friends::{befriend, Identity};
 use versesquawk::model::{tidy, Choice, Net, MAX_CALLSIGN};
 use versesquawk::knock::Secret;
 use versesquawk::mirror::Mirror;
-use versesquawk::share::{self, Entry, Found, Orders, Plan, Trust};
-use versesquawk::sighting::{Ending, Game, Source};
+use versesquawk::share::{self, Entry, Orders, Plan, Trust};
+use versesquawk::sighting::{attend, Ending, Game, Typed};
 use versesquawk::vault::{self, Profile};
 use versesquawk::{update, FRIENDS};
 use zeroize::Zeroizing;
@@ -31,6 +31,7 @@ const USAGE: &str = "usage:
   versesquawk-terminal mirror --actions          the same, and let them press actions in the game
   versesquawk-terminal demo                      made-up players in the API, to try your own program with
   versesquawk-terminal update                    get the newest version from GitHub
+  versesquawk-terminal licences                  show the licences of all that is built in
 
 options:
   --game FOLDER      the game's folder, such as D:\\StarCitizen\\LIVE
@@ -93,6 +94,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
     match words[..] {
         ["--version"] => Ok(update::say_version("versesquawk-terminal")),
         ["update"] => update::in_terminal("versesquawk-terminal"),
+        ["licences"] => Ok(versesquawk::show_licences()),
         [] => share_with_group(&o, &home, &file),
         ["id"] => show_id(&file),
         ["id", "--reroll"] => reroll(&file),
@@ -113,10 +115,10 @@ fn run(args: Vec<String>) -> Result<(), String> {
 /// The player's own telemetry for other programs here, until Ctrl+C. No server is asked for anything.
 fn mirror(o: &Options, actions: bool) -> Result<(), String> {
     let (port, folder) = (o.game_port, o.game.clone());
-    if share::source(port, folder.as_deref()).is_none() {
+    if share::source(port, folder.as_deref()).is_err() {
         return Err("The game's telemetry passphrase cannot be read from its settings. Start the game once with telemetry switched on, or name its folder with --game.".into());
     }
-    let mirror = Mirror::open(o.mirror_port, actions, Box::new(move || share::source(port, folder.as_deref())))?;
+    let mirror = Mirror::open(o.mirror_port, actions, Box::new(move || share::source(port, folder.as_deref()).ok()))?;
     println!("Your telemetry is at 127.0.0.1:{}, for programs on this computer that have the game's passphrase.", mirror.port);
     println!("It is the game's own service, byte by byte, with everything in it, also your money and CrimeStat.");
     println!("{}", if actions { "These programs can also press actions in the game." } else { "Actions in the game are refused. To allow them: versesquawk-terminal mirror --actions" });
@@ -128,7 +130,7 @@ fn mirror(o: &Options, actions: bool) -> Result<(), String> {
 /// The API with made-up players, for whoever writes a program that reads it, until Ctrl+C.
 fn demo(o: &Options, home: &Path) -> Result<(), String> {
     let board = Board::default();
-    board.demo(true, std::time::Instant::now());
+    board.demo(Some(versesquawk::demo::Cast::default()), std::time::Instant::now());
     std::fs::create_dir_all(home).map_err(|e| format!("{}: {e}", home.display()))?;
     let file = home.join("api.json");
     let local = api::open(&file, api::open_door(o.api_port)?, board)?;
@@ -321,11 +323,17 @@ fn trust(file: &Path, profile: &mut Profile, server: &Server) -> Result<(), Stri
 
 /// Listens to the game. The passphrase comes from the game's own settings if possible, else from the player.
 fn find_game(o: &Options) -> Result<watch::Receiver<Game>, String> {
-    match share::find_game(o.game_port, o.game.as_deref(), |line| println!("{line}"))? {
-        (_, Found::Game(game, _)) => Ok(game),
-        (port, Found::Ask(why)) => {
-            why.iter().for_each(|why| println!("{why}"));
-            share::listen_with(Source { port, passphrase: ask_passphrase()?, folder: None, log: None }).map_err(|ending| ending.text().into())
+    let typed = Typed::default();
+    loop {
+        let game = attend(o.game_port, o.game.clone(), typed.clone());
+        match share::first_words(&game) {
+            Ok(()) => return Ok(game),
+            Err(why @ (Ending::NoPassphrase | Ending::WrongPassphrase)) => {
+                println!("{}", why.text());
+                let source = share::typed(o.game_port, o.game.as_deref(), ask_passphrase()?);
+                *typed.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(source);
+            }
+            Err(ending) => return Err(ending.text().into()),
         }
     }
 }
@@ -346,11 +354,11 @@ fn show_terms(terms: &[share::Term]) {
 /// The net, and whether it can be used at all.
 fn ask_net(profile: &Profile) -> Result<Net, String> {
     println!("Which net?\n");
-    let nets: Vec<Net> = Net::ALL.into_iter().filter(|net| FRIENDS || *net != Net::Iff).collect();
+    let nets: Vec<Net> = Net::ALL.into_iter().rev().filter(|net| FRIENDS || *net != Net::Iff).collect();
     for net in &nets {
         println!("  {}  {:<14}{}\n                   {}", &net.name()[..1], net.name(), net.meaning()[0], net.meaning()[1]);
     }
-    let letters = if FRIENDS { "T, I or A" } else { "T or A" };
+    let letters = if FRIENDS { "A, I or T" } else { "A or T" };
     loop {
         match ask(&format!("\n{letters}: "))?.to_lowercase().as_str() {
             "t" | "tacnet" => return Ok(Net::Tacnet),
@@ -412,7 +420,7 @@ fn share_with_group(o: &Options, home: &Path, file: &Path) -> Result<(), String>
     let plan = Plan::new(net, server, entry, callsign, choice, &profile)?;
     let door = (!o.no_api).then(|| api::open_door(o.api_port)).transpose()?;
     let game = find_game(o)?;
-    let first = share::now_words(&game, &plan).map_err(Ending::text)?;
+    let first = share::now_words(&game, &plan);
     if net == Net::Stations && share::shard(&game).is_none() {
         return Err(share::SHARD_HINT.into());
     }
@@ -424,13 +432,18 @@ fn share_with_group(o: &Options, home: &Path, file: &Path) -> Result<(), String>
     let mut orders = Orders::default();
     orders.transmit(TERMS);
     let (give, take) = watch::channel(orders);
+    let over = give.clone();
     std::thread::spawn(move || {
         if let Ok(runtime) = tokio::runtime::Builder::new_current_thread().enable_all().build() {
             runtime.block_on(stop());
         }
         give.send_modify(|orders| orders.disconnect(TERMS));
     });
-    let tell = Box::new(move |event| if let Some(line) = line(&event, net) { println!("{line}") });
+    let tell = Box::new(move |event| {
+        if let Some(line) = line(&event, net) { println!("{line}") }
+        // Here, the player agreed to one transmission. For another one they start this again.
+        if matches!(event, Event::NoGame | Event::GameOver) { over.send_modify(|orders| orders.disconnect(TERMS)) }
+    });
     let (_acts, none) = mpsc::unbounded_channel();
     let board = Board::default();
     let local = door.map(|door| api::open(&home.join("api.json"), door, board.clone())).transpose()?;
@@ -464,6 +477,9 @@ fn line(event: &Event, net: Net) -> Option<String> {
         Event::Wrong => "Somebody tried a wrong code.".into(),
         Event::Note(note) => note.clone(),
         Event::NoShard => share::SHARD_HINT.into(),
+        Event::Paused => "The game's telemetry has stopped, so nothing is sent. If it is back within 2 minutes, this goes on by itself.".into(),
+        Event::Resumed => "The game is back, and you are on air again.".into(),
+        Event::NoGame | Event::GameOver => "The game's telemetry is not there, so the transmission is over.".into(),
         Event::Retuned => "You are on another shard now, so the transmission is over. Start again if you want to transmit there.".into(),
         Event::Sent { .. } | Event::Cut | Event::NotSent | Event::Shard(_) | Event::Group(_) | Event::Crew(_) | Event::Ally { .. } | Event::Friend(_) => return None,
     })

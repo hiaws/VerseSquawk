@@ -1,12 +1,14 @@
-//! What the transponder reads from the game's telemetry. Nothing else is decoded: not the player's
-//! money, crimes, contracts, hunger, thirst or heart rate.
+//! What the transponder reads from the game's telemetry to send it. Nothing else is decoded here: not the
+//! player's money, crimes, contracts, hunger, thirst or heart rate. The list in the player's own window
+//! shows those too, see `readout`.
 //!
 //! The field numbers are those of TelemetryStreamResponse in the Star Citizen SDK 5.0.4. A game
 //! patch can change them.
 use crate::gamelog::GameLog;
-use crate::{http2, port};
+use crate::{http2, port, share};
 use crate::model::{Alert, Beacon, Choice, Condition, Craft, Mode, Net, Role, Status, System, Words, MAX_ETA};
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
 use zeroize::Zeroizing;
@@ -44,6 +46,8 @@ pub struct Sighting {
     pub(crate) logged: Option<String>,
     /// The log says that the player is on none.
     pub(crate) left: bool,
+    /// All that the game said, for `readout`.
+    pub(crate) frame: Arc<[u8]>,
     // What follows from the frames before, see `Tracker`.
     downed: bool,
     alert: Option<Alert>,
@@ -172,6 +176,11 @@ impl Sighting {
     /// The class and the name of the vehicle that the player controls. The class stays on this computer.
     pub fn own_vehicle(&self) -> Option<(&str, &str)> {
         (self.in_game && self.vehicle).then_some((self.class.as_str(), self.ship.as_str()))
+    }
+
+    /// All that the game said, for `readout::rows`.
+    pub fn frame(&self) -> Arc<[u8]> {
+        self.frame.clone()
     }
 
     /// Not sent as it is, see `Group::stations`. The log comes first, so that everybody gets it from the
@@ -337,11 +346,11 @@ fn fell(before: &mut Option<f32>, after: Option<f32>) -> bool {
     lost
 }
 
-enum Value<'a> {
+pub(crate) enum Value<'a> {
     Number(u64),
     Float(f32),
+    Double(f64),
     Bytes(&'a [u8]),
-    Other,
 }
 
 impl Value<'_> {
@@ -388,7 +397,7 @@ fn text(value: Value, into: &mut String) -> Option<()> {
 }
 
 /// Goes through the fields of a protobuf message.
-fn fields(mut data: &[u8], mut each: impl FnMut(u64, Value) -> Option<()>) -> Option<()> {
+pub(crate) fn fields<'a>(mut data: &'a [u8], mut each: impl FnMut(u64, Value<'a>) -> Option<()>) -> Option<()> {
     while !data.is_empty() {
         let key = varint(&mut data)?;
         let mut take = |count: usize| {
@@ -398,7 +407,7 @@ fn fields(mut data: &[u8], mut each: impl FnMut(u64, Value) -> Option<()>) -> Op
         };
         let value = match key & 7 {
             0 => Value::Number(varint(&mut data)?),
-            1 => take(8).map(|_| Value::Other)?,
+            1 => Value::Double(f64::from_le_bytes(*take(8)?.first_chunk()?)),
             5 => Value::Float(f32::from_le_bytes(*take(4)?.first_chunk()?)),
             2 => {
                 let length = varint(&mut data)?.try_into().ok()?;
@@ -431,6 +440,7 @@ fn varint(data: &mut &[u8]) -> Option<u64> {
 pub enum Game {
     Starting,
     Playing(Sighting, Instant),
+    /// There is no telemetry now, and why. `attend` goes on trying.
     Ended(Ending),
 }
 
@@ -441,6 +451,10 @@ pub enum Ending {
     Closed,
     Unreadable,
     NotTheGame,
+    /// In the game's settings.
+    SwitchedOff,
+    /// The settings do not have it, or cannot be read. The player can type it.
+    NoPassphrase,
 }
 
 impl Ending {
@@ -449,39 +463,88 @@ impl Ending {
             Ending::WrongPassphrase => "The game refused the telemetry passphrase.",
             Ending::NotRunning => "The game does not answer. Is it running, with Game Telemetry set to Yes in Options > Comms, FOIP, VR & Head Tracking?",
             Ending::Closed => "The game ended the telemetry.",
+            Ending::SwitchedOff => "Game Telemetry is off. Set it to Yes in Options > Comms, FOIP, VR & Head Tracking.",
+            Ending::NoPassphrase => "The telemetry passphrase cannot be read from the game's settings.",
             Ending::NotTheGame => "Another program listens on the port of the game's telemetry. It did not get your passphrase.",
             Ending::Unreadable => "The game sent something that this version cannot read.",
         }
     }
 }
 
+impl Ending {
+    /// The same in a few words.
+    pub fn brief(self) -> &'static str {
+        match self {
+            Ending::NotRunning | Ending::Closed => "Waiting for the game",
+            Ending::WrongPassphrase => "The game has another passphrase",
+            Ending::NoPassphrase => "The game's passphrase is not known",
+            Ending::SwitchedOff => "Telemetry is off in the game's options",
+            Ending::NotTheGame => "Another program is on the game's port",
+            Ending::Unreadable => "This version cannot read the game",
+        }
+    }
+}
+
+/// Who has to listen on the port before it gets the passphrase.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Guard {
+    /// The game from this folder, where the passphrase was read.
+    Folder(PathBuf),
+    /// Any StarCitizen.exe: the player typed the passphrase, and we do not know the folder.
+    Name,
+    /// Anybody. The player named the port.
+    None,
+}
+
 /// Where the game's telemetry is, and the way in.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Source {
     pub port: u16,
     pub passphrase: Zeroizing<String>,
-    /// The game's folder, if the passphrase was read there and not typed. Then only the program from
-    /// this folder may get it.
-    pub folder: Option<PathBuf>,
+    pub guard: Guard,
     /// The folder with the game's log, if we know it.
     pub log: Option<PathBuf>,
 }
 
 impl Source {
     pub(crate) fn call(&self, method: &str, asked: &[u8]) -> Result<http2::Stream, Ending> {
-        if self.folder.as_ref().is_some_and(|folder| !port::is_the_games(self.port, folder)) {
+        let safe = match &self.guard { Guard::Folder(folder) => port::is_the_games(self.port, Some(folder)), Guard::Name => port::is_the_games(self.port, None), Guard::None => true };
+        if !safe {
             return Err(Ending::NotTheGame);
         }
         http2::Stream::call(self.port, Some(&self.passphrase), method, asked).map_err(|_| Ending::NotRunning)
     }
 }
 
-/// Listens to the game in a thread of its own, until the game ends it or nobody wants to know.
-pub fn listen(source: Source) -> watch::Receiver<Game> {
+/// A passphrase that the player typed, with its port. It is only kept in memory.
+pub type Typed = Arc<Mutex<Option<Source>>>;
+
+/// Between two tries to reach the game.
+const AGAIN: Duration = Duration::from_secs(2);
+
+/// Listens to the game in a thread of its own, as long as somebody wants to know. If the game does not run
+/// or ends, it waits for it: the settings are read again each time, so nobody has to start anything anew.
+/// `port` and `folder` are what the player named at the start.
+pub fn attend(port: Option<u16>, folder: Option<PathBuf>, typed: Typed) -> watch::Receiver<Game> {
     let (tell, hear) = watch::channel(Game::Starting);
     std::thread::spawn(move || {
-        let ending = follow(&source, &tell);
-        tell.send_replace(Game::Ended(ending));
+        let mut refused: Option<Source> = None;
+        while !tell.is_closed() {
+            let by_hand = typed.lock().unwrap_or_else(PoisonError::into_inner).clone();
+            let ending = match by_hand.map_or_else(|| share::source(port, folder.as_deref()), Ok) {
+                // It stays wrong until there is another one.
+                Ok(source) if refused.as_ref() == Some(&source) => Ending::WrongPassphrase,
+                Ok(source) => {
+                    let ending = follow(&source, &tell);
+                    refused = Some(source).filter(|_| ending == Ending::WrongPassphrase);
+                    ending
+                }
+                Err(ending) => ending,
+            };
+            tell.send_if_modified(|game| { let new = !matches!(game, Game::Ended(before) if *before == ending); *game = Game::Ended(ending); new });
+            let until = Instant::now() + AGAIN;
+            while Instant::now() < until && !tell.is_closed() { std::thread::sleep(Duration::from_millis(100)) }
+        }
     });
     hear
 }
@@ -509,6 +572,7 @@ fn follow(source: &Source, tell: &watch::Sender<Game>) -> Ending {
                 tracker.add_to(&mut sighting, Instant::now());
                 sighting.logged = log.as_mut().and_then(GameLog::shard).map(str::to_string);
                 sighting.left = log.as_ref().is_some_and(GameLog::has_left);
+                sighting.frame = frame.into();
                 tell.send_replace(Game::Playing(sighting, Instant::now()));
             }
             Err(status) => return ending(status, heard),

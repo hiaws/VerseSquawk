@@ -4,10 +4,15 @@ use std::path::PathBuf;
 use versesquawk::codes::{Address, fingerprint_text, Code, Server};
 use std::time::Duration;
 use versesquawk::relay::{serve, Certificate, PORT, SEAT};
-use versesquawk::{update, vault, REMOTE_SERVERS};
+use versesquawk::update::Program;
+use versesquawk::{vault, REMOTE_SERVERS};
+
+/// Its version is not that of the client.
+const ME: Program = Program { name: "versesquawk-server", version: env!("CARGO_PKG_VERSION") };
 
 const USAGE: &str = "usage: versesquawk-server [--listen 127.0.0.1:8470] [--address URL] [--cloudflare] [--seat SECONDS] [--home FOLDER] [--no-update-check]
        versesquawk-server update
+       versesquawk-server licences
 
   --listen      where to accept connections, HTTP and HTTPS on the same port. 0.0.0.0:8470 accepts
                 them from other computers.
@@ -20,7 +25,8 @@ const USAGE: &str = "usage: versesquawk-server [--listen 127.0.0.1:8470] [--addr
                 every six hours
 
   update        downloads the newest version from GitHub and puts it in the place of this one. The
-                server never does that by itself";
+                server never does that by itself
+  licences      shows the licences of this program and of all that is built into it";
 
 /// Between two questions to GitHub.
 const AGAIN: Duration = Duration::from_secs(6 * 3600);
@@ -37,9 +43,9 @@ fn main() {
 fn watch_for_updates() {
     let mut known = None;
     loop {
-        if let Ok(Some(version)) = update::look() {
+        if let Ok(Some(version)) = ME.look() {
             if known.as_ref() != Some(&version) {
-                println!("\nVersion {version} is out, and this is {}. To get it, run: versesquawk-server update\nThen start the server again. Clients need a version that fits, see {}", update::MINE, update::PAGE);
+                println!("\nVersion {version} is out, and this is {}. To get it, run: versesquawk-server update\nThen start the server again. What is new in it: {}", ME.version, ME.page(&version));
                 known = Some(version);
             }
         }
@@ -56,8 +62,9 @@ fn run() -> Result<(), String> {
         match name.as_str() {
             "--cloudflare" => { cloudflare = true; continue }
             "--no-update-check" => { check = false; continue }
-            "--version" => return Ok(update::say_version("versesquawk-server")),
-            "update" => return update::in_terminal("versesquawk-server"),
+            "--version" => return Ok(ME.say_version()),
+            "update" => return ME.update(),
+            "licences" => return Ok(versesquawk::show_licences()),
             _ => {}
         }
         let value = args.next().ok_or(USAGE)?;

@@ -2,20 +2,20 @@
 //! there first. Windows is only asked which programs listen, and where their .exe files are.
 use std::path::Path;
 
-/// Whether only the game in this folder listens there. True as well if nobody does: then a
-/// connection fails, and nothing is sent.
+/// Whether only the game in this folder listens there, or without a folder, any StarCitizen.exe. True as
+/// well if nobody does: then a connection fails, and nothing is sent.
 #[cfg(windows)]
-pub fn is_the_games(port: u16, folder: &Path) -> bool {
-    let Ok(folder) = folder.canonicalize() else { return false };
+pub fn is_the_games(port: u16, folder: Option<&Path>) -> bool {
+    let Ok(folder) = folder.map(Path::canonicalize).transpose() else { return false };
     let is_game = |pid| {
         let exe = ask::exe_path(pid).and_then(|exe| exe.canonicalize().ok());
-        exe.is_some_and(|exe| exe.starts_with(&folder) && exe.file_name().is_some_and(|name| name.eq_ignore_ascii_case("StarCitizen.exe")))
+        exe.is_some_and(|exe| folder.as_ref().is_none_or(|folder| exe.starts_with(folder)) && exe.file_name().is_some_and(|name| name.eq_ignore_ascii_case("StarCitizen.exe")))
     };
     ask::listeners(port).into_iter().all(is_game)
 }
 
 #[cfg(not(windows))]
-pub fn is_the_games(_: u16, _: &Path) -> bool {
+pub fn is_the_games(_: u16, _: Option<&Path>) -> bool {
     true
 }
 
@@ -88,8 +88,8 @@ mod tests {
         assert_eq!(ask::listeners(port), [std::process::id()]);
         let own = std::env::current_exe().unwrap();
         assert_eq!(ask::exe_path(std::process::id()).unwrap().canonicalize().unwrap(), own.canonicalize().unwrap());
-        assert!(!is_the_games(port, own.parent().unwrap()));
+        assert!(!is_the_games(port, own.parent()) && !is_the_games(port, None));
         drop(listener);
-        assert!(is_the_games(port, own.parent().unwrap()), "nobody is there");
+        assert!(is_the_games(port, own.parent()), "nobody is there");
     }
 }

@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use tao::dpi::LogicalSize;
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
-use tao::window::{ResizeDirection, WindowBuilder};
+use tao::window::{Icon, ResizeDirection, WindowBuilder};
 use wry::http::{header, Request, Response};
 use wry::{NewWindowResponse, WebContext, WebViewBuilder};
 
@@ -86,11 +86,16 @@ fn main() {
         let _ = writeln!(std::io::stdout(), "versesquawk-board {}", env!("CARGO_PKG_VERSION"));
         return;
     }
+    if std::env::args().nth(1).is_some_and(|arg| arg == "licences") {
+        let _ = std::io::stdout().write_all(include_bytes!("../../src/licences.txt"));
+        return;
+    }
     let options = Options::read();
     let events = EventLoopBuilder::<ToWindow>::with_user_event().build();
     let screen = events.primary_monitor().map_or(LogicalSize::new(1280.0, 860.0), |screen| screen.size().to_logical(screen.scale_factor()));
     let window = WindowBuilder::new()
         .with_title("VerseSquawk Board")
+        .with_window_icon(Icon::from_rgba(include_bytes!("../../src/icon/versesquawk.rgba").to_vec(), 64, 64).ok())
         .with_inner_size(LogicalSize::new(f64::min(1240.0, screen.width), f64::min(800.0, screen.height - 60.0)))
         .with_min_inner_size(LogicalSize::new(560.0, 360.0))
         .with_decorations(false)

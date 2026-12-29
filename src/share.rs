@@ -5,14 +5,18 @@
 use crate::codes::{fingerprint_text, Address, Name, Server};
 use crate::knock::Secret;
 use crate::model::{Choice, Net, Words};
-use crate::sighting::{listen, words, Ending, Game, Source};
+use crate::sighting::{words, Ending, Game, Guard, Source};
 use crate::vault::Profile;
 use crate::{game, FRIENDS, REMOTE_SERVERS};
 use std::path::Path;
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
+use zeroize::Zeroizing;
 
 pub const GAME_SILENT: Duration = Duration::from_secs(5);
+
+/// How long a transmission waits for the game to come back. The terms say so.
+pub const RETURN: Duration = Duration::from_secs(120);
 
 /// How the player comes into a squad.
 #[derive(Clone)]
@@ -83,55 +87,27 @@ pub fn trust(profile: &Profile, server: &Server) -> Result<Trust, String> {
 
 // ---- the game
 
-pub enum Found {
-    Game(watch::Receiver<Game>, Source),
-    /// Only the player knows the passphrase. This is why, if there is something to say.
-    Ask(Option<String>),
-}
-
-/// Listens to the game with the passphrase from its own settings, if they can be read.
-/// Returns the port too, for the case that the player has to type the passphrase.
-pub fn find_game(port: Option<u16>, folder: Option<&Path>, say: impl Fn(&str)) -> Result<(u16, Found), String> {
+/// Where the telemetry is now, from the game's settings. They can change while the game runs.
+pub fn source(port: Option<u16>, folder: Option<&Path>) -> Result<Source, Ending> {
     // Another port may be another program. It must not get the real passphrase by accident.
-    let found = match (port, folder) {
-        (Some(_), None) => Err(None),
-        _ => game::settings(folder).map_err(Some),
-    };
-    let by_hand = port.is_some();
-    let port = port.or(found.as_ref().ok().map(|s| s.port)).unwrap_or(game::DEFAULT_PORT);
-    match found {
-        Ok(s) if !s.enabled => Err("Game Telemetry is off. Set it to Yes in Options > Comms, FOIP, VR & Head Tracking.".into()),
-        Ok(s) => {
-            say(&format!("Telemetry settings read from {}", s.folder.display()));
-            let source = Source { port, passphrase: s.passphrase, log: Some(s.folder.clone()), folder: Some(s.folder).filter(|_| !by_hand) };
-            let game = listen(source.clone());
-            match first_words(&game) {
-                Ok(()) => Ok((port, Found::Game(game, source))),
-                Err(Ending::WrongPassphrase) => Ok((port, Found::Ask(Some("The game refused the passphrase from its settings. It may have a new one.".into())))),
-                Err(ending) => Err(ending.text().into()),
-            }
-        }
-        Err(why) => Ok((port, Found::Ask(why))),
-    }
+    if port.is_some() && folder.is_none() { return Err(Ending::NoPassphrase) }
+    let s = game::settings(folder).map_err(|_| Ending::NoPassphrase)?;
+    if !s.enabled { return Err(Ending::SwitchedOff) }
+    let guard = if port.is_some() { Guard::None } else { Guard::Folder(s.folder.clone()) };
+    Ok(Source { port: port.unwrap_or(s.port), passphrase: s.passphrase, log: Some(s.folder), guard })
 }
 
-/// Where the telemetry is now, from the game's settings. For the mirror, which has to notice a new
-/// passphrase.
-pub fn source(port: Option<u16>, folder: Option<&Path>) -> Option<Source> {
-    let s = game::settings(folder).ok()?;
-    Some(Source { port: port.unwrap_or(s.port), passphrase: s.passphrase, log: None, folder: Some(s.folder).filter(|_| port.is_none()) })
+/// The same with a passphrase that the player typed.
+pub fn typed(port: Option<u16>, folder: Option<&Path>, passphrase: Zeroizing<String>) -> Source {
+    let guard = if port.is_some() { Guard::None } else { Guard::Name };
+    Source { port: port.unwrap_or(game::DEFAULT_PORT), passphrase, guard, log: folder.map(Path::to_path_buf) }
 }
 
 /// Without a shard. The second half is for those whose log we cannot find or read.
 pub const SHARD_HINT: &str = "Comm array disconnected: you are on no shard. Enter the game world, and it reconnects by itself. If you are there already, switch on \"Game Telemetry Debug Info\" in the game, under Options > Comms, FOIP, VR & Head Tracking.";
 
-pub fn listen_with(source: Source) -> Result<watch::Receiver<Game>, Ending> {
-    let game = listen(source);
-    first_words(&game).map(|()| game)
-}
-
 /// Waits until the game has said something. If it says nothing at all, that is no error: it may be loading.
-fn first_words(game: &watch::Receiver<Game>) -> Result<(), Ending> {
+pub fn first_words(game: &watch::Receiver<Game>) -> Result<(), Ending> {
     let start = Instant::now();
     while start.elapsed() < GAME_SILENT {
         match &*game.borrow() {
@@ -145,13 +121,22 @@ fn first_words(game: &watch::Receiver<Game>) -> Result<(), Ending> {
 }
 
 /// What a message would say now.
-pub fn now_words(game: &watch::Receiver<Game>, plan: &Plan) -> Result<Words, Ending> {
+pub fn now_words(game: &watch::Receiver<Game>, plan: &Plan) -> Words {
     let say = |seen| words(seen, plan.net, &plan.callsign, plan.choice);
     match &*game.borrow() {
-        Game::Ended(ending) => Err(*ending),
-        Game::Playing(seen, at) if at.elapsed() < GAME_SILENT => Ok(say(Some(seen))),
-        _ => Ok(say(None)),
+        Game::Playing(seen, at) if at.elapsed() < GAME_SILENT => say(Some(seen)),
+        _ => say(None),
     }
+}
+
+/// Whether the game runs and has said something. Without it, nobody transmits.
+pub fn has_game(game: &watch::Receiver<Game>) -> bool {
+    matches!(&*game.borrow(), Game::Playing(..))
+}
+
+/// Whether the game says something at the moment.
+pub fn has_signal(game: &watch::Receiver<Game>) -> bool {
+    matches!(&*game.borrow(), Game::Playing(_, at) if at.elapsed() < GAME_SILENT)
 }
 
 /// Whether the game's log says that the player has left their shard.
@@ -183,6 +168,9 @@ pub type Term = (&'static str, Vec<String>);
 
 const BRIDGE: &str = "        while you also use All stations: which contact there is you,";
 const BRIDGE_MORE: &str = "        so that you are not shown twice";
+
+/// The one case in which something is sent without a new hold.
+const PAUSE: [&str; 3] = ["If the game's telemetry stops while you transmit, you are silent.", "If it is back within 2 minutes, the transmission goes on by", "itself, unless you cut it. After that it has ended."];
 
 /// All that the player agrees to. `send` and `stop` say how in the terminal or the window.
 pub fn terms(plan: &Plan, api: Option<u16>, now: &Words, more: &[Term], send: &str, stop: &str) -> Vec<Term> {
@@ -246,8 +234,8 @@ pub fn terms(plan: &Plan, api: Option<u16>, now: &Words, more: &[Term], send: &s
     let mut server = server;
     server.extend(lines(&["It also sees when something changes, and many messages in a short", "time look like a fight. A service in front of it, such as Cloudflare,", "sees your internet address and the times. If you use two nets", "there, it can tell that both are you."]));
     let connects = match (net, &plan.entry) {
-        (Net::Stations, _) => lines(&["Connects to the server and stays connected until you disconnect.", "It says something about you only while you transmit. If you change", "the shard, the transmission ends."]),
-        (Net::Iff, _) => lines(&["Connects to the server and stays connected until you disconnect.", "It says something about you only while you transmit."]),
+        (Net::Stations, _) => lines(&["Connects to the server and stays connected until you disconnect.", "It says something about you only while you transmit. If you change", "the shard, the transmission ends.", PAUSE[0], PAUSE[1], PAUSE[2]]),
+        (Net::Iff, _) => lines(&["Connects to the server and stays connected until you disconnect.", "It says something about you only while you transmit.", PAUSE[0], PAUSE[1], PAUSE[2]]),
         (_, entry) => {
             let first = match entry {
                 Entry::New => "Connects to the server and starts a new squad.".to_string(),
@@ -255,7 +243,7 @@ pub fn terms(plan: &Plan, api: Option<u16>, now: &Words, more: &[Term], send: &s
                 Entry::Back(squad) => format!("Connects to the server and goes back to your squad {}.", String::from_utf8_lossy(squad)),
             };
             let mut all: Vec<String> = first.lines().map(str::to_string).collect();
-            all.extend(lines(&["You stay in it until you disconnect. The others see that somebody", "is there. Only while you transmit do they learn anything about you.", "Any member can remove another one."]));
+            all.extend(lines(&["You stay in it until you disconnect. The others see that somebody", "is there. Only while you transmit do they learn anything about you.", "Any member can remove another one.", PAUSE[0], PAUSE[1], PAUSE[2]]));
             all
         }
     };
@@ -269,7 +257,7 @@ pub fn terms(plan: &Plan, api: Option<u16>, now: &Words, more: &[Term], send: &s
     let mut all = vec![
         (net.name(), lines(&net.meaning())),
         ("What it does", connects),
-        ("Reads here", lines(&["The game's telemetry. Its passphrase comes from the game's settings,", "or from you, and goes back to the game only. It is not saved. In the", "game's log, Game.log, it only looks up which shard you are on."])),
+        ("Reads here", lines(&["The game's telemetry. Its passphrase comes from the game's settings,", "or from you, and goes back to the game only. It is not saved. In the", "game's log, Game.log, it only looks up which shard you are on.", "The advanced monitor shows you the rest of the telemetry as well,", "while it is open, and nobody else."])),
         ("Sent through", vec![plan.server.address.clone()]),
         ("Who sees it", sees),
         ("The server", server),
@@ -311,6 +299,10 @@ impl Orders {
 
     pub fn cut(&mut self) {
         self.send = None;
+    }
+
+    pub fn is_sending(&self) -> bool {
+        self.send.is_some()
     }
 
     pub fn disconnect(&mut self, up_to: u64) {

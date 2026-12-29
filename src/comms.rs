@@ -62,13 +62,23 @@ pub enum Event {
     Entered,
     /// Somebody tried a wrong code.
     Wrong,
-    Sent { number: u64, time_ms: u64, words: Words, changed: bool, bytes: usize },
+    /// `id` is the temporary one, which the others and the server see.
+    Sent { id: Key, number: u64, time_ms: u64, words: Words, changed: bool, bytes: usize },
     /// The transmission is over. The module stays connected.
     Cut,
     /// An order to transmit came while there was no connection. It will not be done later.
     NotSent,
     /// The same, but the game does not say on which shard we are.
     NoShard,
+    /// The same, but the game does not run.
+    NoGame,
+    /// The game's telemetry has stopped, so nothing is sent. If it is back in time, see `share::RETURN`, the
+    /// transmission goes on by itself.
+    Paused,
+    /// It is back, and the next message goes out.
+    Resumed,
+    /// It did not come back in time, so the transmission is over. The module stays connected.
+    GameOver,
     /// For All stations: "none", "tuning" or "ready". The shard itself is never told.
     Shard(&'static str),
     /// The shard is another one now, so the transmission is over.
@@ -125,9 +135,6 @@ fn runtime() -> Result<tokio::runtime::Runtime, String> {
 /// back as well: for the next module, or for `give_up`.
 pub fn run(plan: Plan, profile: &Profile, game: watch::Receiver<Game>, board: &Board, controls: Controls, tell: Tell) -> (Result<String, String>, Option<Den>) {
     let Controls { orders, acts, friends, terms, den } = controls;
-    if let Err(ending) = now_words(&game, &plan) {
-        return (Err(ending.text().into()), den);
-    }
     let runtime = match runtime() { Ok(runtime) => runtime, Err(why) => return (Err(why), den) };
     let state = api::Group { net: plan.net, roster: Roster::default(), me: None, server: plan.server.address.clone(), connected: false, silent: 0, away: 0 };
     let seat = board.seat(state);
@@ -139,7 +146,7 @@ pub fn run(plan: Plan, profile: &Profile, game: watch::Receiver<Game>, board: &B
         let now = Instant::now();
         let mut module = Module {
             room, den, ear: Ear { net: plan.net, circle }, me, friends: profile.friends.clone(), plan, game, state: seat.group.clone(), board: board.clone(), tell, orders, acts, news: friends, terms,
-            tuned: None, tuning: None, shard_at: now, shard: "", keep: false, done: 0, on_air: None, present: Vec::new(), crew: None, warned_about_clock: false, opened: now, kept: now, shown: now,
+            tuned: None, tuning: None, shard_at: now, shard: "", keep: false, done: 0, on_air: None, waits: None, present: Vec::new(), crew: None, warned_about_clock: false, opened: now, kept: now, shown: now,
         };
         let mut link = None;
         let end = tokio::select! {
@@ -318,6 +325,8 @@ struct Module {
     /// The last transmission that was begun or refused.
     done: u64,
     on_air: Option<OnAir>,
+    /// Until when a transmission that lost the game waits for it, and for which shard.
+    waits: Option<(Instant, Option<String>)>,
     /// Whom the player was told about, and whether their signal is lost.
     present: Vec<(Key, String, bool)>,
     /// How many others the player was told about.
@@ -381,11 +390,9 @@ impl Module {
 
     /// What has to be done again and again.
     async fn look(&mut self, link: &mut Line) -> Result<(), String> {
-        if let Err(ending) = now_words(&self.game, &self.plan) {
-            self.keep = true; // the player may start the game again
-            return Err(format!("{} The comms module is off.", ending.text()));
-        }
+        if self.on_air.is_some() && !share::has_game(&self.game) { self.pause(link).await }
         self.tune(link).await?;
+        self.resume(link).await;
         if link.is_none() && self.opened.elapsed() >= HOUSE {
             self.opened = Instant::now();
             // Orders are not left waiting for a server that does not answer.
@@ -554,11 +561,14 @@ impl Module {
         // The game may say nothing for a moment, such as in a loading screen.
         if seen.is_some() || share::has_left_shard(&self.game) || self.shard_at.elapsed() >= NO_SHARD {
             if self.tuned.is_some() && self.tuned != seen {
-                (self.tuned, self.room) = (None, None);
-                if self.on_air.is_some() {
+                if self.on_air.is_some() && seen.is_none() && !share::has_signal(&self.game) {
+                    // The shard may still be the same. Only the game says nothing any more.
+                    self.pause(link).await;
+                } else if self.on_air.is_some() {
                     self.hush(link).await;
                     (self.tell)(Event::Retuned);
                 }
+                (self.tuned, self.room) = (None, None);
             }
             if self.tuning.as_ref().is_some_and(|(shard, _)| Some(shard) != seen.as_ref()) { self.tuning = None }
         }
@@ -600,6 +610,36 @@ impl Module {
         }
     }
 
+    /// Off the air, because the game says nothing. The player agreed that this goes on if the game is back soon.
+    async fn pause(&mut self, link: &mut Line) {
+        self.hush(link).await;
+        self.waits = Some((Instant::now() + share::RETURN, self.tuned.clone()));
+        (self.tell)(Event::Paused);
+        (self.tell)(Event::Group(self.board.snapshot()));
+    }
+
+    /// Goes on with a paused transmission as soon as that is possible, or ends it. On All stations it only
+    /// goes on on the same shard: on another one there are other strangers.
+    async fn resume(&mut self, link: &mut Line) {
+        let Some((until, shard)) = &self.waits else { return };
+        if self.orders.borrow().on_air(self.terms) != Some(self.done) { return } // `obey` comes next
+        if Instant::now() >= *until {
+            self.waits = None;
+            return (self.tell)(Event::GameOver);
+        }
+        if !share::has_signal(&self.game) || link.is_none() || self.den.as_ref().is_some_and(|den| !den.inside) { return }
+        if self.plan.net == Net::Stations {
+            if self.tuned.is_none() { return }
+            if self.tuned != *shard {
+                self.waits = None;
+                return (self.tell)(Event::Retuned);
+            }
+        }
+        self.waits = None;
+        (self.tell)(Event::Resumed);
+        if let Err(why) = self.begin(link).await { (self.tell)(why) }
+    }
+
     /// Begins or ends a transmission, if that is what the newest orders say.
     async fn obey(&mut self, link: &mut Line) {
         let wanted = self.orders.borrow_and_update().on_air(self.terms);
@@ -608,21 +648,31 @@ impl Module {
             (self.tell)(Event::Cut);
             (self.tell)(Event::Group(self.board.snapshot()));
         }
+        if self.waits.is_some() && wanted != Some(self.done) {
+            self.waits = None;
+            (self.tell)(Event::Cut);
+        }
         let Some(number) = wanted.filter(|number| *number != self.done) else { return };
         if self.tuning.is_some() { return } // in a moment
         self.done = number;
-        let Some(open) = link else { return (self.tell)(Event::NotSent) };
+        if let Err(why) = self.begin(link).await { (self.tell)(why) }
+    }
+
+    /// An error is what the player gets to know. Then nothing was sent.
+    async fn begin(&mut self, link: &mut Line) -> Result<(), Event> {
+        if !share::has_game(&self.game) { return Err(Event::NoGame) }
+        let Some(open) = link else { return Err(Event::NotSent) };
         let session = match (&self.den, &self.room) {
             (Some(den), _) if den.inside => den.squad.me.clone(),
-            (Some(_), _) => return (self.tell)(Event::NotSent),
+            (Some(_), _) => return Err(Event::NotSent),
             (_, Some(_)) => Session::new(),
-            _ => return (self.tell)(Event::NoShard),
+            _ => return Err(Event::NoShard),
         };
         let way = self.way();
         if let Some(room) = &self.room {
             if open.enter(way, &session, room.room(), &[]).await.is_err() {
                 self.lost(link);
-                return (self.tell)(Event::NotSent);
+                return Err(Event::NotSent);
             }
         }
         let number = self.den.as_ref().map_or(0, |den| den.number);
@@ -631,6 +681,7 @@ impl Module {
         if self.den.is_some() {
             let _ = self.send(link).await; // the next look would say the same trouble
         }
+        Ok(())
     }
 
     /// New places for the friends, and a new key to what is for them.
@@ -686,7 +737,7 @@ impl Module {
     async fn transmit(&mut self, link: &mut Line, on_air: &mut OnAir) -> Result<bool, String> {
         let Some(open) = link else { return Ok(true) };
         let net = self.plan.net;
-        let words = now_words(&self.game, &self.plan).map_err(|ending| format!("{} The comms module is off.", ending.text()))?;
+        let words = now_words(&self.game, &self.plan);
         let mut words = words.steady(Some(&on_air.shown));
         if net != Net::Stations { words.also = self.board.on_stations() }
         let now = Instant::now();
@@ -717,7 +768,7 @@ impl Module {
         let changed = words != on_air.shown;
         on_air.shown = words.clone();
         lock(&self.state).me = Some((id, mine(&words)));
-        (self.tell)(Event::Sent { number: on_air.number, time_ms, words, changed, bytes: sealed.len() });
+        (self.tell)(Event::Sent { id, number: on_air.number, time_ms, words, changed, bytes: sealed.len() });
         Ok(true)
     }
 

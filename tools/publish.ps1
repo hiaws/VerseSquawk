@@ -1,18 +1,22 @@
 # Signs a draft release with your security key and publishes it. From then on, everybody is told about it.
 #
-#   powershell -ExecutionPolicy Bypass -File tools\publish.ps1 0.5.0
+#   powershell -ExecutionPolicy Bypass -File tools\publish.ps1 0.6.1
+#   powershell -ExecutionPolicy Bypass -File tools\publish.ps1 0.6.1 -Server
 #
+# The first is a client's release, with the tag v0.6.1, the second one of the server, with server-v0.6.1.
 # It needs GitHub's program `gh`, signed in. With -Folder it only signs the SHA256SUMS in that folder and
 # leaves GitHub alone. With -Key it uses another key, such as the spare one.
 param(
     [Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version,
     [string]$Key = "$HOME\.ssh\versesquawk-release",
-    [string]$Folder
+    [string]$Folder,
+    [switch]$Server
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
-$tag = "v$Version"
-$space = "versesquawk-release-$Version"
+# The programs know these by heart. A client's release is GitHub's latest one, a server's never.
+if ($Server) { $tag, $space, $latest, $what = "server-v$Version", "versesquawk-server-release-$Version", '--latest=false', 'VerseSquawk server' }
+else { $tag, $space, $latest, $what = "v$Version", "versesquawk-release-$Version", '--latest', 'VerseSquawk' }
 $repo = 'hiaws/VerseSquawk'
 $keygen = "$env:SystemRoot\System32\OpenSSH\ssh-keygen.exe"
 function Test-Done($what) { if ($LASTEXITCODE) { throw "$what failed" } }
@@ -31,7 +35,7 @@ if ($temporary) {
     if ($here -ne $there) { throw "The tag $tag on GitHub is not the one on this computer: $there instead of $here. Do not sign this." }
     $state = gh release view $tag --repo $repo --json isDraft | ConvertFrom-Json; Test-Done "Finding the release $tag"
     if (-not $state.isDraft) { throw "$tag is already published." }
-    $Folder = Join-Path ([IO.Path]::GetTempPath()) "versesquawk-$Version-$PID"
+    $Folder = Join-Path ([IO.Path]::GetTempPath()) "versesquawk-$tag-$PID"
     New-Item -ItemType Directory $Folder | Out-Null
     Write-Host "Downloading the draft $tag, made from commit $($here.Substring(0, 12))."
     gh release download $tag --repo $repo --dir $Folder; Test-Done 'The download'
@@ -48,7 +52,7 @@ try {
     foreach ($file in Get-ChildItem $Folder -File) {
         if (-not $listed[$file.Name] -and $file.Name -notlike 'SHA256SUMS*') { throw "$($file.Name) is not in SHA256SUMS." }
     }
-    Write-Host "VerseSquawk $Version, these files:"
+    Write-Host "$what $Version, these files:"
     Get-Content $sums | Write-Host
 
     if (Test-Path "$sums.sig") { Remove-Item "$sums.sig" }
@@ -65,8 +69,8 @@ try {
 
     if ($temporary) {
         gh release upload $tag "$sums.sig" --repo $repo --clobber; Test-Done 'Uploading the signature'
-        gh release edit $tag --repo $repo --draft=false --latest; Test-Done 'Publishing'
-        Write-Host "VerseSquawk $Version is published and signed."
+        gh release edit $tag --repo $repo --draft=false $latest; Test-Done 'Publishing'
+        Write-Host "$what $Version is published and signed."
     }
 } finally {
     if ($temporary) { Remove-Item $Folder -Recurse -Force }

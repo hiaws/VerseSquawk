@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.6.0
+
+It works together with 0.5.0 and later.
+
+- **Restore your last state.** At the next start, the window offers once to bring back the nets you were last on air with. It
+  lists what each would send and to whom, and one full hold does it all, with a start-up of its own. *No* forgets it.
+- **Back by itself.** If the game's telemetry is back within 2 minutes, your transmissions go on, and you hear it. The terms
+  say so. All stations goes on only on the same shard.
+- **Connect without the game.** It has to run only to transmit.
+- **A switch for each net.** Connecting has a switch of its own now, with another look and sound than the big button, which
+  only transmits. Hold the switch for a second to disconnect.
+- **The monitor** says in plain words what you send to whom. *Advanced* lists everything the game says about you, with its
+  value and the nets that it goes to. *Hide* closes the terms and the monitor.
+- **Friends on the IFF page.** Add and remove them there.
+- **All stations is on the left now,** then IFF, then Tacnet. The first page no longer asks for the squad code.
+- **For developers:** choose how many made-up friends, squad members and strangers the demo has and what happens to them, and
+  open the Board with it.
+- **An icon** for all programs, and new sounds for clicks.
+- **The server has releases of its own from now on.** It changes less often than the client. If you run a server, update it to
+  0.6.0 with `versesquawk-server update`: after that it finds its own releases. Older servers cannot find them.
+- **A smaller folder.** The licences are inside the programs now instead of in files beside them.
+  `versesquawk-terminal licences` shows them. If you update from 0.5.2, you can delete the old licence files.
+
 ## 0.5.2
 
 It works together with 0.5.0, so not everybody has to update at the same time.

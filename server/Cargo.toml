@@ -1,0 +1,22 @@
+[package]
+name = "versesquawk-server"
+version = "0.6.0" # its own: it can stay behind the client's, or be ahead
+edition = "2021"
+rust-version = "1.94"
+description = "Passes on sealed messages between VerseSquawk clients. It cannot read them. Unofficial prototype."
+license = "MIT"
+publish = false
+
+[features]
+default = ["friends", "remote-servers"]
+friends = ["versesquawk/friends"]
+remote-servers = ["versesquawk/remote-servers"]
+
+# The library has the relay, because the client's tests need it as well.
+[dependencies]
+tokio = { version = "1.55.1", features = ["rt-multi-thread", "macros", "net", "signal"] }
+versesquawk = { path = "..", default-features = false }
+
+[profile.release]
+strip = "symbols"
+overflow-checks = true

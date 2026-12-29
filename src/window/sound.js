@@ -9,15 +9,17 @@ const Sound = {
     lid.curve = curve;
     this.out = this.ctx.createGain(); this.out.gain.value = .5; // the curve covers twice the range
     this.out.connect(lid); lid.connect(this.ctx.destination);
-    await Promise.all(['spinup', 'charge', 'slam', 'cut', 'release', 'relay', 'switch', 'here'].map(async (name) => {
+    await Promise.all(['spinup', 'charge', 'slam', 'cut', 'release', 'relay', 'relay2', 'switch', 'here', 'restore'].map(async (name) => {
       this.takes[name] = await this.ctx.decodeAudioData(await (await fetch(`/sounds/${name}.mp3`)).arrayBuffer());
     }));
   },
   play(name, loud = 1, from = 0) {
     if (!this.on || !this.takes[name]) return null;
     this.ctx.resume();
+    // The click is heard most. Two takes, each time a little higher or lower, so that it never sounds stamped.
+    const click = name === 'relay'; if (click && (this.odd = !this.odd)) name = 'relay2';
     const source = this.ctx.createBufferSource(), gain = this.ctx.createGain();
-    source.buffer = this.takes[name]; gain.gain.value = loud;
+    source.buffer = this.takes[name]; if (click) source.playbackRate.value = .96 + Math.random() * .08; gain.gain.value = loud;
     source.connect(gain); gain.connect(this.out); source.start(0, from);
     return { source, gain };
   },

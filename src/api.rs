@@ -9,7 +9,7 @@
 //! token keeps out websites, and other users of this computer.
 use crate::codes::Key;
 use crate::crypto::random;
-use crate::demo::Demo;
+use crate::demo::{Cast, Demo};
 use crate::model::{Beacon, Condition, Net, Status};
 use crate::official::{self, About};
 use crate::roster::Roster;
@@ -244,8 +244,8 @@ impl Board {
     }
 
     /// Made-up players for whoever asks the API, or the real ones again.
-    pub fn demo(&self, on: bool, now: Instant) {
-        *self.stage() = on.then(|| Demo::new(now));
+    pub fn demo(&self, cast: Option<Cast>, now: Instant) {
+        *self.stage() = cast.map(|cast| Demo::new(cast, now));
     }
 
     pub fn has_demo(&self) -> bool {

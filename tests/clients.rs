@@ -16,7 +16,7 @@ use versesquawk::link::{Failure, Link};
 use versesquawk::model::{Choice, Net};
 use versesquawk::relay::{kind, serve, Certificate};
 use versesquawk::share::{Entry, Orders, Plan};
-use versesquawk::sighting::{Game, Sighting};
+use versesquawk::sighting::{Ending, Game, Sighting};
 use versesquawk::squad::{room_of, Newcomer, Secrets, Squad, Talk};
 use versesquawk::vault::Profile;
 
@@ -89,8 +89,9 @@ impl Player {
         let (tell, game) = watch::channel(Game::Starting);
         let from = says.clone();
         spawn(move || while !tell.is_closed() {
-            let seen = Sighting::from_frame(&from.lock().unwrap()).unwrap();
-            tell.send_replace(Game::Playing(seen, Instant::now()));
+            let frame = from.lock().unwrap().clone();
+            // Nothing at all: the game is gone.
+            tell.send_replace(if frame.is_empty() { Game::Ended(Ending::Closed) } else { Game::Playing(Sighting::from_frame(&frame).unwrap(), Instant::now()) });
             sleep(Duration::from_millis(50));
         });
         Player { name, board: Board::default(), profile: Profile::default(), says, game }
@@ -98,6 +99,10 @@ impl Player {
 
     fn game(&self, hp: f32, shard: &str) {
         *self.says.lock().unwrap() = frame(hp, shard);
+    }
+
+    fn quit(&self) {
+        self.says.lock().unwrap().clear();
     }
 
     fn start(&self, net: Net, server: &Server, entry: Entry, den: Option<Den>) -> Module {
@@ -337,6 +342,54 @@ fn all_stations_reach_the_shard_and_nobody_else() {
     shard(&mut d, "none");
     d.transmit();
     d.wait("no shard", |event| (*event == Event::NoShard).then_some(()));
+}
+
+/// If the game is back in time, everything goes on by itself. But nothing does that the player did not start.
+#[test]
+fn a_transmission_waits_for_the_game_and_goes_on() {
+    let at = server();
+    let (ada, bob) = (Player::new("Ada"), Player::new("Bob"));
+    for player in [&ada, &bob] { player.game(100.0, "made_up_1") }
+    let mut a = ada.start(Net::Tacnet, &at.server, Entry::New, None);
+    let (code, _) = a.door();
+    let mut b = bob.start(Net::Tacnet, &at.server, by_code(&code), None);
+    b.door();
+    let mut wide: Vec<Module> = [&ada, &bob].map(|player| player.start(Net::Stations, &at.server, Entry::New, None)).into();
+    for module in &mut wide { module.wait("shard", |event| (*event == Event::Shard("ready")).then_some(())) }
+    let is = |module: &mut Module, wanted: Event| module.wait(&format!("{wanted:?}"), |event| (*event == wanted).then_some(()));
+    // Connected without the game, and it comes later: nobody is on air by that.
+    ada.quit();
+    sleep(Duration::from_millis(600));
+    a.transmit();
+    is(&mut a, Event::NoGame);
+    ada.game(90.0, "made_up_1");
+    sleep(Duration::from_millis(900));
+    assert_eq!((bob.names(), a.count(|event| matches!(event, Event::Sent { .. } | Event::Resumed))), (String::new(), 0));
+    // On air on both nets. The game goes, and comes back.
+    for module in [&a, &b, &wide[0], &wide[1]] { module.transmit() }
+    until("both on both nets", || bob.sees() == [("Ada".into(), 2, Some(90))] && ada.sees() == [("Bob".into(), 2, Some(100))]);
+    ada.quit();
+    is(&mut a, Event::Paused);
+    is(&mut wide[0], Event::Paused);
+    until("nobody sees Ada", || bob.names().is_empty());
+    ada.game(80.0, "made_up_1");
+    is(&mut a, Event::Resumed);
+    is(&mut wide[0], Event::Resumed);
+    until("Ada is back on both nets", || bob.sees() == [("Ada".into(), 2, Some(80))]);
+    // On another shard there are other strangers. Only the squad goes on.
+    ada.quit();
+    is(&mut wide[0], Event::Paused);
+    ada.game(70.0, "made_up_2");
+    is(&mut wide[0], Event::Retuned);
+    until("Ada only in the squad", || bob.sees() == [("Ada".into(), 1, Some(70))]);
+    // A cut in between counts.
+    ada.quit();
+    is(&mut a, Event::Paused);
+    a.orders.send_modify(Orders::cut);
+    is(&mut a, Event::Cut);
+    ada.game(60.0, "made_up_2");
+    sleep(Duration::from_secs(1));
+    assert_eq!((bob.names(), a.count(|event| *event == Event::Resumed)), (String::new(), 1));
 }
 
 #[test]

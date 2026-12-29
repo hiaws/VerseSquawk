@@ -6,18 +6,15 @@ const make = (tag, set = {}, ...inside) => { const e = Object.assign(document.cr
 const drawn = (tag, set, ...inside) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in set) e.setAttribute(k, set[k]); e.append(...inside); return e; };
 const tell = (what, more = {}) => window.ipc.postMessage(JSON.stringify({ do: what, ...more }));
 const clamp = (v) => Math.max(0, Math.min(1, v)), ease = (t) => t * t * (3 - 2 * t), mix = (a, b, t) => a + (b - a) * t;
-const HOLD = 2.6, HOLD_OFF = 1, GREEN = 'var(--green)', ROWS = 200, SIZES = { console: [440, 900], wide: [860, 570], dock: [440, 168] };
+const HOLD = 2.6, HOLD_OFF = 1, GREEN = 'var(--green)', ROWS = 200, SIZES = { console: [440, 900], folded: [440, 760], wide: [860, 570], full: [900, 780], dock: [440, 168] };
 const still = matchMedia('(prefers-reduced-motion: reduce)');
 const clock = (ms) => new Date(ms).toLocaleTimeString('en-GB');
 
-// The page's own words for the nets. What a name means comes from the program.
+// The page's own words for the nets, from the one that reaches everybody to the closest. What a name means comes from the program.
 const NETS = {
-  tacnet: { sub: 'The squad\'s net', always: ['callsign', 'ship', 'status', 'condition'], choices: ['place', 'handle'], sealed: 'Handle for your friends: always, sealed', fields: ['callsign', 'handle', 'ship', 'place', 'status', 'condition'],
-    callsign: 'Callsign. It does not have to be your account name', short: 'Tacnet' },
-  iff: { sub: 'Friend or foe', always: ['in-game handle'], choices: ['callsign', 'ship', 'place'], fields: ['callsign', 'handle', 'ship', 'place'],
-    callsign: 'Callsign, if you want one', short: 'IFF' },
-  stations: { sub: 'Your whole shard', always: ['that somebody is there'], choices: ['callsign', 'place'], fields: ['callsign', 'place'],
-    callsign: 'Callsign for strangers, if you want one', short: 'All stations' }
+  stations: { sub: 'Your whole shard', always: ['that somebody is there'], choices: ['callsign', 'place'], fields: ['callsign', 'place'], keys: [], short: 'All stations' },
+  iff: { sub: 'Friend or foe', always: ['in-game handle'], choices: ['callsign', 'ship', 'place'], fields: ['callsign', 'handle', 'ship', 'place'], keys: ['handle'], short: 'IFF' },
+  tacnet: { sub: 'The squad\'s net', always: ['callsign', 'ship', 'status', 'condition'], choices: ['place', 'handle'], sealed: 'Handle for your friends: always, sealed', fields: ['callsign', 'handle', 'ship', 'place', 'status', 'condition'], keys: ['callsign', 'ship', 'status', 'condition'], short: 'Tacnet' }
 };
 // What the page says when the module is up, on air, and silent again.
 const SAYS = {
@@ -32,17 +29,18 @@ const LABEL = { place: 'location', handle: 'handle', callsign: 'callsign', ship:
 const HINT = { handle: 'Shows everybody your in-game handle. Your friends see it either way' };
 
 // Each net has its own module, which is off, or up: connected with the terms that the player agreed to.
-// The same button brings it up and transmits. `phase` says how far the button is.
+// The switch under the nets (the breaker) brings it up and ends it, the big button only transmits. `phase`
+// says how far either of them is: with the module off it belongs to the switch, else to the big button.
 const module = (choice) => ({
   up: false, down: false, agreed: 0, agreedAt: 0, phase: 'safe', p: 0, since: 0, held: false, step: 0, linking: 0, shut: 0, terms: null, text: [], starts: true, group: '', server: '', callsign: '', door: null,
-  others: 0, faded: new Set(), sent: null, last: null, repeat: null, beatAt: 0, note: '', shard: '', back: false, left: false, choice
+  others: 0, faded: new Set(), sent: null, last: null, repeat: null, beatAt: 0, note: '', shard: '', back: false, left: false, pause: 0, goes: 0, choice
 });
-const modules = { tacnet: module({ callsign: true, handle: false, ship: false, place: false }), iff: module({ callsign: true, handle: false, ship: false, place: false }), stations: module({ callsign: true, handle: false, ship: false, place: false }) };
+const modules = { stations: module({ callsign: false, handle: false, ship: false, place: false }), iff: module({ callsign: true, handle: false, ship: false, place: false }), tacnet: module({ callsign: true, handle: false, ship: false, place: false }) };
 // `s` is what the window shows, with the module of the net that is in front.
 const s = {
   net: 'tacnet', away: false, screen: 'setup', tab: 'terms', size: 'console', hit: 0, wipe: 0, spin: 0, turn: 0, power: 0, gain: .82, surge: 0, lit: '', now: null, cls: undefined,
-  members: [], silent: 0, gone: 0, told: false, ally: null, servers: [], possible: false, friends: [], names: {}, newest: true, code: false, mirror: false, actions: false, watch: true, from: 'setup',
-  applied: '', refused: '', parting: false, off: 0 // the squad code that the program has, why it did not take it, and how far Disconnect is held
+  members: [], silent: 0, gone: 0, told: false, ally: null, servers: [], possible: false, friends: [], names: {}, newest: true, code: false, full: false, fold: false, peek: false, only: false, rows: [], watching: false, variety: 'mixed', mirror: false, actions: false, watch: true, from: 'setup',
+  applied: '', refused: '', parting: false, off: 0 // the squad code that the program has, why it did not take it, and how far the switch is held to end it
 };
 for (const key of Object.keys(modules.tacnet)) Object.defineProperty(s, key, { get: () => modules[s.net][key], set: (v) => { modules[s.net][key] = v; } });
 const all = Object.values(modules), onAir = () => all.some((m) => m.phase === 'live' || m.phase === 'lost'), running = () => all.filter((m) => m.up || m.phase === 'linking').length;
@@ -63,15 +61,24 @@ const busy = () => s.phase !== 'safe';
 // On All stations, without a shard: nobody can be reached.
 const cutOff = () => s.net === 'stations' && (s.up ? !s.down && s.shard === 'none' : !!s.now && !s.now.shard);
 const net = () => NETS[s.net];
+// IFF without a friend: there is nobody to connect for.
+const lonely = () => s.net === 'iff' && !s.friends.length;
+// The terms and the monitor can be hidden. What the player has to read comes out for that long.
+const hidden = () => s.fold && !s.peek;
+// A net that is not set up yet takes server and callsign from the one that is.
+const setUp = (id) => { const m = modules[id]; if (!s.recall && m.terms === null && !m.up && m.phase === 'safe' && !(id === 'iff' && !s.friends.length)) tell('choose', { net: id, choice: m.choice }); };
 
 // ---- what the player does
 
 function press() {
   if (s.phase === 'safe') {
-    if (!s.up && s.size === 'dock') return size('console'), tab('terms'); // nobody agrees to what they cannot see
+    if (s.goes) { s.goes = 0; s.note = 'Called off, nothing sent'; Sound.play('release', .8); return show(); }
+    if (!s.up && s.size === 'dock') return size(s.undocked), tab('terms'); // nobody agrees to what they cannot see
     if (!ready()) return Sound.play('relay', .5);
+    if (s.up && !s.now?.game) { s.note = ''; Sound.play('relay', .5); return show(); }
     if (s.up && s.net === 'stations' && s.shard !== 'ready') { s.note = s.shard === 'tuning' ? 'Tuning in, a moment' : ''; Sound.play('relay', .5); return show(); }
-    if (!s.up && s.net === 'tacnet' && !s.back && (unfinished() || s.refused)) { Sound.play('relay', .5); setTimeout(() => $('group').focus()); $('entry').classList.remove('look'); void $('entry').offsetWidth; $('entry').classList.add('look'); return; }
+    if (!s.up && s.net === 'tacnet' && !s.back && (unfinished() || s.refused)) { Sound.play('relay', .5); setTimeout(() => $('group').focus()); look($('entry')); return; }
+    if (!s.up && hidden()) { s.peek = true; tab('terms'); fit(); s.note = 'Read the terms, then hold'; Sound.play('relay', .6); return show(); }
     if (!s.up) tab('terms');
     s.phase = 'arming'; s.held = true; s.step = 0; s.note = ''; aim();
     Sound.play('relay', .8); Sound.charge(s.p, s.up ? 'charge' : 'spinup');
@@ -85,22 +92,24 @@ function press() {
   }
   show();
 }
+const look = (e) => { e.classList.remove('look'); void e.offsetWidth; e.classList.add('look'); };
 const release = () => { if (s.phase === 'arming' && s.held) { s.held = false; Sound.hush(); Sound.play('release', .9); } };
-for (const button of [$('fire'), $('fire-small')]) {
-  button.onpointerdown = (e) => { if (e.button === 0) { button.setPointerCapture(e.pointerId); press(); } };
-  button.onpointerup = button.onpointercancel = button.onblur = release;
-  button.onkeydown = (e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); if (!e.repeat) press(); } };
-  button.onkeyup = release;
+// Ending the connection wants a hold of its own: a slip must not cost the squad.
+const part = () => { if (!s.up || s.phase === 'arming' || s.parting) return; s.parting = true; s.off = 0; Sound.play('relay', .7); show(); };
+const stay = () => { if (!s.parting) return; s.parting = false; Sound.play('release', .5); if (s.up && s.phase === 'safe') s.note = 'Hold the switch for a second'; show(); };
+// The big button does nothing for a module that is off, but shows where to switch it on.
+const fire = () => { if (s.up) return press(); if (s.size === 'dock') return size(s.undocked), tab('terms'); Sound.play('relay', .5); look($('breaker')); };
+// A button ends only its own hold: pressing one takes the focus from the other, which is no letting go.
+function holds(button, down, end) {
+  let mine = false; const up = () => { if (mine) { mine = false; end(); } };
+  button.onpointerdown = (e) => { if (e.button === 0) { button.setPointerCapture(e.pointerId); mine = true; down(); } };
+  button.onpointerup = button.onpointercancel = button.onblur = up;
+  button.onkeydown = (e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); if (!e.repeat) { mine = true; down(); } } };
+  button.onkeyup = up;
 }
-// Disconnect is beside it, and wants a hold of its own: a slip must not cost the squad.
-const part = () => { if (!s.up || s.phase === 'arming' || s.parting) return; s.parting = true; s.off = 0; Sound.play('relay', .7); wake(); };
-const stay = () => { if (!s.parting) return; s.parting = false; Sound.play('release', .5); if (s.up && s.phase === 'safe') s.note = 'Hold Disconnect for a second'; show(); };
-for (const button of [$('off'), $('off-small')]) {
-  button.onpointerdown = (e) => { if (e.button === 0) { button.setPointerCapture(e.pointerId); part(); } };
-  button.onpointerup = button.onpointercancel = button.onblur = stay;
-  button.onkeydown = (e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); if (!e.repeat) part(); } };
-  button.onkeyup = stay;
-}
+const letGo = () => { release(); stay(); };
+holds($('fire'), fire, release); holds($('fire-small'), fire, release); holds($('off-small'), part, stay);
+holds($('breaker'), () => s.up ? part() : press(), letGo);
 oncontextmenu = (e) => { if (!e.target.closest('input,textarea,#text,#rows')) e.preventDefault(); };
 ondragover = ondrop = (e) => e.preventDefault();
 $('bar').onpointerdown = (e) => { if (e.button === 0 && !e.target.closest('button')) tell('drag'); };
@@ -108,18 +117,28 @@ $('minimize').onclick = () => tell('minimize');
 $('close').onclick = () => tell('close');
 $('pin').onclick = () => { const on = $('pin').ariaPressed !== 'true'; $('pin').ariaPressed = on; tell('pin', { on }); };
 $('sound').onclick = () => { const on = !Sound.on; Sound.mute(!on); $('sound').ariaPressed = on; if (on) Sound.play('relay', .6); };
-function size(name) {
-  s.size = body.dataset.size = name;
-  $('dock').textContent = name === 'dock' ? 'Open' : 'Dock'; $('wide').textContent = name === 'wide' ? 'Narrow' : 'Wide'; $('wide').hidden = name === 'dock';
-  tell('size', { width: SIZES[name][0], height: SIZES[name][1] });
+function size(name) { if (name === 'dock') s.undocked = s.size; s.size = name; fit(); show(); }
+// The advanced monitor needs room, so the window grows for it, and gets its size back after.
+function fit() {
+  const { size } = s, full = s.full && size !== 'dock', wide = full || size === 'wide', want = SIZES[full ? 'full' : size === 'console' && hidden() ? 'folded' : size];
+  body.dataset.size = wide ? 'wide' : size; body.dataset.full = full ? 'yes' : 'no'; body.dataset.fold = hidden() ? 'yes' : 'no';
+  $('dock').textContent = size === 'dock' ? 'Open' : 'Dock'; $('wide').textContent = wide ? 'Narrow' : 'Wide'; $('wide').hidden = size === 'dock';
+  $('full').ariaPressed = full; $('full').textContent = full ? 'Simple' : 'Advanced'; $('fold').textContent = hidden() ? 'Show' : 'Hide';
+  if (s.fits !== want) { if (s.fits || size !== 'console') tell('size', { width: want[0], height: want[1] }); s.fits = want; }
 }
-$('dock').onclick = () => { if (s.phase !== 'arming') size(s.size === 'dock' ? 'console' : 'dock'); };
-$('wide').onclick = () => size(s.size === 'wide' ? 'console' : 'wide');
+$('dock').onclick = () => { if (s.phase !== 'arming') size(s.size === 'dock' ? s.undocked : 'dock'); };
+$('wide').onclick = () => { const wide = body.dataset.size === 'wide'; s.full = false; size(wide ? 'console' : 'wide'); };
 function tab(name) { s.tab = body.dataset.tab = name; for (const t of ['terms', 'log', 'ally']) $('tab-' + t).ariaSelected = t === name; }
-for (const t of ['terms', 'log', 'ally']) $('tab-' + t).onclick = () => tab(t);
+function fold(on) { s.peek = false; if (on) s.full = false; if (on !== s.fold) { s.fold = on; tell('fold', { on }); } fit(); show(); }
+// The tab in front hides what is under it, any other one shows itself.
+for (const t of ['terms', 'log', 'ally']) $('tab-' + t).onclick = () => { if (s.phase === 'arming') return; Sound.play('relay', .4); if (hidden()) { tab(t); fold(false); } else if (s.tab === t) fold(true); else { tab(t); show(); } };
+$('fold').onclick = () => { if (s.phase === 'arming') return; Sound.play('relay', .4); if (!hidden() && s.ally) tab('ally'); fold(!hidden()); };
+$('full').onclick = () => { s.full = !s.full; if (s.full) tab('log'); Sound.play('relay', .5); fit(); show(); };
 $('leave').onclick = () => {
   if (busy() || s.up) return;
-  tell('leave', { net: s.net }); s.terms = null; if (s.net === 'tacnet') blank(); $('problem').textContent = ''; servers(); screen('setup');
+  // With nothing connected this is for all nets, else only for the one in front.
+  const alone = !running(); tell('leave', { net: alone ? null : s.net }); for (const m of alone ? all : [modules[s.net]]) m.terms = null;
+  if (alone) s.net = 'tacnet'; if (s.net === 'tacnet') blank(); $('for').textContent = alone ? 'Server and callsign' : `Server and callsign for ${net().short}`; $('problem').textContent = ''; servers(); screen('setup');
 };
 async function copy(button, text) {
   const said = button.textContent;
@@ -173,20 +192,29 @@ $('setup').onsubmit = (e) => {
   tell('join', { net: s.net, server: known === OTHER ? typed : known, code: '', callsign: s.callsign, choice: s.choice });
 };
 $('to-console').onclick = () => { const other = Object.keys(modules).find((id) => modules[id].up || modules[id].terms !== null); if (other) { s.net = other; terms(); screen('console'); choices(); } };
-$('to-friends').onclick = () => { $('friend-problem').textContent = ''; screen('friends'); };
-$('from-friends').onclick = () => screen('setup');
-$('gear').onclick = () => { if (s.phase === 'arming') return; if (s.screen === 'settings') return screen(s.from); if (['setup', 'console', 'friends'].includes(s.screen)) { s.from = s.screen; screen('settings'); } };
+$('add').onclick = () => { s.adding = true; $('friend-problem').textContent = ''; show(); $('friend-name').focus(); };
+$('add-off').onclick = () => { s.adding = false; $('friend-problem').textContent = ''; show(); };
+$('pass').onclick = () => { $('why').textContent = s.now?.ended ?? ''; screen('passphrase'); $('secret').focus(); };
+$('later').onclick = () => { $('secret').value = ''; screen('console'); };
+$('gear').onclick = () => { if (s.phase === 'arming') return; if (s.screen === 'settings') return screen(s.from); if (['setup', 'console', 'recall'].includes(s.screen) && !s.booting) { s.from = s.screen; screen('settings'); } };
 $('from-settings').onclick = () => screen(s.from);
 $('mirror').onclick = () => { if (s.mirror) s.actions = false; tell('mirror', { on: !s.mirror, actions: false }); };
 $('mirror-actions').onclick = () => { s.actions = !s.actions; tell('mirror', { on: true, actions: s.actions }); };
 $('api').onclick = () => { if (s.api) tell('api', { on: !s.api.on, port: s.api.port }); };
 $('api-port').oninput = () => { $('api-port').value = $('api-port').value.replace(/\D/g, ''); switches(); };
 $('api-port').onkeydown = (e) => { if (e.key === 'Enter' && !$('api-set').disabled) $('api-set').click(); };
-const wanted = () => { const port = +$('api-port').value; return port >= 1024 && port <= 65535 ? port : 0; };
-$('api-set').onclick = () => tell('api', { on: true, port: wanted() });
-$('demo').onclick = () => tell('demo', { on: !s.api.demo });
+const listed = () => { const port = +$('api-port').value; return port >= 1024 && port <= 65535 ? port : 0; };
+$('api-set').onclick = () => tell('api', { on: true, port: listed() });
+// How many of each, and what happens to them. A change counts at once.
+const cast = () => ({ ...Object.fromEntries(['friends', 'squad', 'strangers'].map((kind) => [kind, Math.max(0, Math.min(30, Math.floor(+$('demo-' + kind).value) || 0))])), variety: s.variety });
+$('demo').onclick = () => tell('demo', { on: !s.api.demo, cast: cast() });
+$('board').onclick = () => { if (!s.api.demo) tell('demo', { on: true, cast: cast() }); tell('board'); };
+const recast = () => { if (s.api?.demo) tell('demo', { on: true, cast: cast() }); switches(); };
+for (const kind of ['friends', 'squad', 'strangers']) $('demo-' + kind).onchange = () => { $('demo-' + kind).value = cast()[kind]; recast(); };
+for (const b of $('variety').children) b.onclick = () => { s.variety = b.dataset.variety; Sound.play('relay', .4); recast(); };
 $('copy-file').onclick = () => copy($('copy-file'), s.api.file);
 $('copy-example').onclick = () => copy($('copy-example'), $('example').textContent);
+$('licences').ontoggle = async () => { const text = $('licences').lastChild; if ($('licences').open && !text.textContent) text.textContent = await (await fetch('/licences.txt')).text(); };
 $('watch').onclick = () => tell('watch', { on: !s.watch });
 $('look').onclick = () => { $('update-note').textContent = 'Asking GitHub'; tell('look'); };
 $('news-yes').onclick = () => tell('update', { yes: true });
@@ -194,15 +222,16 @@ $('news-no').onclick = () => tell('update', { yes: false });
 function switches() {
   const api = s.api; if (api) {
     for (const [id, on, text] of [['api', api.on, `API: ${api.on ? 'on' : 'off'}`], ['demo', api.demo, `Demo: ${api.demo ? 'on' : 'off'}`]]) { $(id).ariaPressed = on; $(id).textContent = text; }
-    $('demo').disabled = !api.on; $('api-set').disabled = !api.on || !wanted() || wanted() === api.port; $('dev-state').textContent = api.demo ? 'Demo is on' : '';
+    $('demo').disabled = $('board').disabled = !api.on; $('api-set').disabled = !api.on || !listed() || listed() === api.port; $('dev-state').textContent = api.demo ? 'Demo is on' : '';
     $('api-state').textContent = api.problem ?? (!api.on ? 'No program can read anything.' : api.open ? `Open at http://127.0.0.1:${api.port}${api.demo ? ', with made-up players' : ''}.` : `Opens at http://127.0.0.1:${api.port} with the first net or the demo.`); $('api-state').className = api.problem ? 'bad' : '';
   }
   const set = (id, on, text) => { $(id).ariaPressed = on; $(id).textContent = text; };
+  for (const b of $('variety').children) b.ariaPressed = b.dataset.variety === s.variety;
   set('mirror', s.mirror, `Mirror: ${s.mirror ? 'on' : 'off'}`); set('mirror-actions', s.mirror && s.actions, `Actions in the game: ${s.mirror && s.actions ? 'allowed' : 'refused'}`); $('mirror-actions').disabled = !s.mirror;
   set('watch', s.watch, `Look for updates: ${s.watch ? 'on' : 'off'}`); $('gear').dataset.on = s.mirror || s.api?.demo ? 'yes' : 'no';
   const n = s.listeners ?? 0; if (!s.mirrorProblem) $('mirror-state').textContent = s.mirror ? `Open at 127.0.0.1:${s.port}. ${n ? `${n} ${n === 1 ? 'program listens' : 'programs listen'}.` : 'No program listens right now.'}` : '';
 }
-$('by-code').onsubmit = (e) => { e.preventDefault(); s.adding = true; tell('befriend', { name: $('friend-name').value, code: $('friend-code').value }); };
+$('by-code').onsubmit = (e) => { e.preventDefault(); s.befriending = true; tell('befriend', { name: $('friend-name').value, code: $('friend-code').value }); };
 const noted = (text, bad) => { $('backup-note').textContent = text; $('backup-note').className = bad ? 'bad' : ''; };
 $('backup').onsubmit = (e) => {
   e.preventDefault(); const password = $('backup-password').value, same = password === $('backup-again').value;
@@ -218,48 +247,47 @@ twice($('restore-go'), 'Really replace everything here', () => {
   reader.readAsDataURL(file);
 });
 $('trust').onsubmit = (e) => { e.preventDefault(); tell('trust'); };
-$('passphrase').onsubmit = (e) => { e.preventDefault(); tell('passphrase', { text: $('secret').value }); $('secret').value = ''; };
-for (const back of document.querySelectorAll('.back')) back.onclick = () => { tell('leave', { net: s.net }); if (s.net === 'tacnet') blank(); $('secret').value = ''; screen('setup'); };
+$('passphrase').onsubmit = (e) => { e.preventDefault(); tell('passphrase', { text: $('secret').value }); $('secret').value = ''; screen('console'); };
+for (const back of document.querySelectorAll('.back')) back.onclick = () => { tell('leave', { net: s.net }); if (s.net === 'tacnet') blank(); screen('setup'); };
 function screen(name) {
   const other = all.some((m) => m.up || m.terms !== null); $('to-console').hidden = !other;
-  if (name === 'setup' && !other && s.screen !== 'settings') { s.now = null; s.cls = undefined; paint(NEUTRAL); $('maker').textContent = 'On foot'; $('craft').textContent = 'No ship detected'; $('signal').textContent = ''; $('who').textContent = ''; }
-  s.screen = body.dataset.screen = name; if (name !== 'console' && s.size === 'dock') size('console'); show(); }
+  if (name === 'setup' && !other && s.screen !== 'settings') { s.now = null; s.cls = undefined; paint(NEUTRAL); $('maker').textContent = 'On foot'; $('craft').textContent = 'No ship detected'; $('pass').hidden = true; $('who').textContent = ''; }
+  s.screen = body.dataset.screen = name; $('dock').disabled = name !== 'console'; if (name !== 'console' && s.size === 'dock') size(s.undocked); show(); }
 
-// The nets and the switches, on the first page and in the console.
+// The nets, and what the player chose for the one in front.
 function choices() {
-  const setup = s.screen !== 'console', off = busy(), alone = !s.friends.length;
-  if (setup) $('to-console').hidden = !all.some((m) => m.up || m.terms !== null);
+  if (s.away) { s.states = ''; return; } // it is about another net than the one that is drawn
+  const off = busy();
   for (const place of document.querySelectorAll('.nets')) {
-    place.replaceChildren(...Object.keys(NETS).map((id) => ({ id, name: s.names[id]?.name ?? id, sub: NETS[id].sub })).map((n) => {
-      const m = modules[n.id], state = m.phase === 'live' ? 'On air' : m.phase === 'lost' || m.down ? 'Link lost' : m.up ? 'Connected' : '';
+    place.replaceChildren(...Object.keys(NETS).map((id) => ({ id, name: s.names[id]?.name ?? id, sub: id === 'iff' && !s.friends.length ? 'Add a friend' : NETS[id].sub })).map((n) => {
+      const m = modules[n.id], state = m.phase === 'live' ? 'On air' : m.pause ? 'Paused' : m.phase === 'lost' || m.down ? 'Link lost' : m.up ? 'Connected' : '';
       const b = make('button', { type: 'button', disabled: s.phase === 'arming', title: s.names[n.id]?.meaning ?? '' }, n.name, make('small', { textContent: state || n.sub }));
-      b.ariaPressed = n.id === s.net; b.dataset.state = { 'On air': 'live', 'Link lost': 'lost', Connected: 'up' }[state] ?? 'off';
+      b.ariaPressed = n.id === s.net; b.dataset.state = { 'On air': 'live', 'Link lost': 'lost', Paused: 'lost', Connected: 'up' }[state] ?? 'off';
       b.onclick = () => {
-        if (s.phase === 'arming' || n.id === s.net) return; if (n.id === 'iff' && alone && !m.up) return lonely();
-        Sound.play('relay', .7); front(n.id);
-        if (s.screen === 'console' && !s.up && s.terms === null && s.phase === 'safe') tell('choose', { net: s.net, choice: s.choice }); // it takes server and callsign from the other net
+        if (s.phase === 'arming' || n.id === s.net) return;
+        Sound.play('relay', .7); front(n.id); setUp(n.id);
       };
       return b;
     }));
   }
-  const lost = s.screen === 'console' && cutOff(); for (const p of document.querySelectorAll('.meaning')) { p.textContent = lost ? NO_SHARD : s.names[s.net]?.meaning ?? ''; p.classList.toggle('warn', lost); }
+  const lost = cutOff(); for (const p of document.querySelectorAll('.meaning')) { p.textContent = lost ? NO_SHARD : s.names[s.net]?.meaning ?? ''; p.classList.toggle('warn', lost); }
   for (const p of document.querySelectorAll('p.always')) p.textContent = ['Always: ' + net().always.join(', '), net().sealed].filter(Boolean).join('.\n');
-  door(); $('callsign-label').textContent = net().callsign; $('strip-net').textContent = s.names[s.net]?.name ?? '';
+  $('strip-net').textContent = s.names[s.net]?.name ?? '';
   for (const place of document.querySelectorAll('.choices')) {
     place.replaceChildren(...net().choices.map((key) => {
-      const missing = key === 'callsign' && !setup && !s.callsign, on = s.choice[key] && !missing;
-      const b = make('button', { type: 'button', textContent: `${LABEL[key]}: ${on ? 'yes' : 'no'}`, disabled: off || missing, title: HINT[key] ?? '' });
+      const on = s.choice[key];
+      const b = make('button', { type: 'button', textContent: `${LABEL[key]}: ${on ? 'yes' : 'no'}`, disabled: off, title: HINT[key] ?? '' });
       b.ariaPressed = on;
       b.onclick = () => { if (busy()) return; s.choice[key] = !on; Sound.play('relay', .5); changed(); };
       return b;
     }));
   }
+  relight();
 }
 function changed() {
-  if (s.screen === 'console') { if (s.up) s.note = 'Changed. Agree again'; s.terms = null; tell('choose', { net: s.net, choice: s.choice }); }
+  if (s.up) s.note = 'Changed. Agree again'; if (!lonely()) { s.terms = null; tell('choose', { net: s.net, choice: s.choice }); }
   choices(); show();
 }
-function lonely() { $('friend-problem').textContent = 'IFF reaches only your friends. Add one first.'; if (s.screen === 'console') return event('IFF reaches only your friends. Add one first, from the squad.', true); screen('friends'); }
 
 // ---- the log. It is only in this window and gone when it closes.
 
@@ -280,7 +308,7 @@ const flat = (o, at = '') => Object.entries(o ?? {}).flatMap(([k, v]) => v && ty
 const parts = (m) => new Map([...flat(m.all), ...flat(m.friends).map(([k, v]) => [(s.net === 'iff' ? '' : 'for friends: ') + k, v])]);
 function transmitted(m) {
   const now = parts(m), by = running() > 1 ? net().short + ': ' : '';
-  if (!s.last) { row('SENT', by + m.text, 'out', m.time); s.repeat = null; } // the first one in full, then what is different
+  if (!s.last) { const v = seenBy(m); row('SENT', by + ([v.callsign, v.handle, v.ship, v.place, v.status, condition(v.condition)].filter(Boolean).join(', ') || 'That somebody is there'), 'out', m.time); s.repeat = null; } // the first one in full, then what is different
   else if (m.changed) {
     const news = [...now].filter(([k, v]) => s.last.get(k) !== v).map(([k, v]) => `${k} ${v}`).concat([...s.last.keys()].filter((k) => !now.has(k)).map((k) => `${k} left out`));
     row('SENT', by + 'Changed: ' + news.join(', '), 'out', m.time); s.repeat = null;
@@ -291,7 +319,7 @@ function transmitted(m) {
   if (s.size === 'dock') { const v = seenBy(m); $('foot').textContent = 'Sent: ' + ([v.ship, v.status, v.place].filter(Boolean).join(', ') || v.handle || 'nothing about you'); }
   if (!still.matches) for (const id of ['air', 'fire', 'fire-small', 'strip-checks']) { $(id).classList.remove('beat'); void $(id).offsetWidth; $(id).classList.add('beat'); }
 }
-const seenBy = (m) => s.net === 'iff' ? m?.friends ?? {} : { ...m?.all, handle: m?.all?.handle ?? (m?.friends?.handle && m.friends.handle + ' (friends only)') };
+const seenBy = (m) => s.net === 'iff' ? m?.friends ?? {} : { ...m?.all, handle: m?.all?.handle ?? (m?.friends?.handle && m.friends.handle + (s.friends.length ? ' (friends only)' : ' (friends only, you have none)')) };
 function condition(c, long) {
   if (!c) return '';
   const k = c.craft ?? {}, some = (label, v, unit = '') => v === undefined ? [] : [label + v + unit];
@@ -299,20 +327,95 @@ function condition(c, long) {
     ...some('fuel ', k.hydrogen), ...some('quantum ', k.quantum), ...some('', k.mode),
     ...(long ? [...some('', c.role), ...some('', k.decoys, ' decoys'), ...some('', k.noise, ' noise'), ...(k.warnings?.length ? ['warning: ' + k.warnings.join(' ')] : []), ...some('to ', k.destination), ...some('in ', k.eta_s, ' s'), ...some('', c.alert)] : [])].join(', ');
 }
+// The monitor: what goes out on each net now, and who gets it. Then the net that is in front says what it would be.
 function air() {
-  const on = s.phase === 'live' && s.sent, message = seenBy(on ? s.sent : s.now?.nets?.[s.net]);
-  $('air-title').textContent = on ? 'On air' : s.phase === 'lost' ? 'Link lost, not sending' : 'Not sending. It would be:';
-  $('air-info').textContent = on ? `No. ${s.sent.number}, ${clock(s.sent.time)}, ${s.sent.bytes} bytes sealed` : '';
-  $('fields').replaceChildren(...net().fields.flatMap((key) => {
-    const off = net().choices.includes(key) && !s.choice[key] && !message[key], value = key === 'condition' ? condition(message.condition, true) : message[key];
-    return [make('dt', { textContent: LABEL[key] }), make('dd', { textContent: off ? 'Not shared' : value || 'Nothing right now', className: (off || !value ? 'off ' : '') + (key === 'condition' ? 'more' : '') })];
-  }));
-  $('signs').textContent = s.net === 'stations' ? '' : s.net === 'iff' || s.friends.length ? ', your friends\' signs' : ', random friend signs';
+  const ids = [s.net, ...Object.keys(modules).filter((id) => id !== s.net && modules[id].up)], front = s.net;
+  $('to').replaceChildren(...ids.map((id) => { s.net = id; try { return outgoing(); } finally { s.net = front; } }));
 }
+function receivers(on) {
+  const here = s.members.filter((m) => m.nets.includes(s.net) && !m.lost).map((m) => m.callsign || m.friend_name || 'no name'), some = here.length > 6 ? [...here.slice(0, 6), `${here.length - 6} more`] : here, silent = s.net === 'tacnet' ? s.silent : 0;
+  const names = [...some, ...(silent ? [`${silent} silent`] : [])].join(', '), who = { tacnet: 'your squad', iff: 'your friends', stations: 'everybody on your shard who listens' }[s.net];
+  if (!on) return s.pause ? 'The game is gone, nobody gets anything.' : s.phase === 'lost' ? 'The link is lost, nobody gets anything.' : `Nobody gets anything. On air, ${who} would get:`;
+  return `To ${who}: ${names || (s.net === 'tacnet' ? 'nobody else is in it yet' : 'nobody heard yet')}`;
+}
+function outgoing() {
+  const on = s.phase === 'live' && s.sent, message = seenBy(on ? s.sent : s.now?.nets?.[s.net]), fields = net().fields.filter((key) => shares(s.net, key) || message[key]), not = net().fields.filter((key) => !fields.includes(key));
+  const values = fields.map((key) => { const value = key === 'condition' ? condition(message.condition, true) : message[key]; return make('div', {}, make('dt', { textContent: LABEL[key] }), make('dd', { textContent: value || 'Nothing right now', className: (value ? '' : 'off ') + (key === 'condition' ? 'more' : '') })); });
+  if (!fields.length) values.push(make('p', { textContent: 'Only that somebody is there.' }));
+  return make('div', { className: 'net' + (on ? ' on' : '') },
+    make('div', { className: 'top' }, make('b', { textContent: `${net().short}: ${on ? 'on air' : s.pause ? 'paused' : s.phase === 'lost' ? 'link lost' : 'not sending'}` }), make('span', { textContent: on ? `No. ${s.sent.number}, ${clock(s.sent.time)}` : '' })),
+    make('p', { className: 'to', textContent: lonely() ? 'You have no friends here yet, so nobody could get anything.' : receivers(on) }), make('dl', {}, ...values), ...(not.length ? [make('p', { textContent: `Not shared: ${not.map((key) => LABEL[key]).join(', ')}` })] : []));
+}
+
+// ---- the advanced monitor: everything the game says, and where it goes
+
+// Whether a net has this value in its messages: 'open', 'seal' if only friends can open it, or nothing.
+const shares = (id, key) => { const top = key.split('.')[0]; return id === 'iff' && !s.friends.length ? '' : NETS[id].keys.includes(top) || NETS[id].choices.includes(top) && modules[id].choice[top] ? 'open' : id === 'tacnet' && top === 'handle' && s.friends.length ? 'seal' : ''; };
+const within2 = (o, key) => key.split('.').reduce((at, name) => at?.[name], o) !== undefined;
+const chip = (text, kind = '', title = '') => ({ text, kind, title });
+// The chips for a value from the game, by the names it has in the messages.
+function chips(keys) {
+  return Object.keys(NETS).flatMap((id) => {
+    if (keys.includes('shard')) return id === 'stations' ? [chip('All stations: a key only', modules[id].up ? 'now' : '', 'The name of the shard is not sent. A key is made from it, which only those on the same shard have')] : [];
+    const m = modules[id], live = m.phase === 'live' && m.sent, now = live && keys.find((key) => within2(m.sent.all, key) || within2(m.sent.friends, key)), kinds = keys.map((key) => shares(id, key)), open = kinds.includes('open') || now && keys.some((key) => within2(m.sent.all, key));
+    return now || kinds.some(Boolean) ? [chip(NETS[id].short, (now ? 'now' : '') + (open || id === 'iff' ? '' : ' seal'), 'In the message as: ' + keys.join(', '))] : [];
+  });
+}
+// What VerseSquawk itself adds. The server sees some of it, and passes on the rest.
+function own() {
+  const ids = Object.keys(NETS), live = ids.filter((id) => modules[id].phase === 'live' && modules[id].sent), on = running(), each = (get) => live.map((id) => (live.length > 1 ? NETS[id].short + ' ' : '') + get(modules[id].sent)).join(', ');
+  const nets = (of = ids, kind = '') => of.map((id) => chip(NETS[id].short, (live.includes(id) ? 'now' : '') + kind)), seen = chip('Server', on ? 'now' : '', 'The server sees it'), tac = modules.tacnet, name = all.find((m) => m.callsign)?.callsign ?? '';
+  return [
+    ['Callsign', name, chips(['callsign'])], ['Temporary id', each((m) => m.id), [...nets(), seen]], ['Message number', each((m) => m.number), nets()], ['Time of the message', each((m) => clock(m.time)), nets()],
+    ['Size, sealed', each((m) => m.bytes + ' bytes'), [seen]], ['Signature', live.length ? 'new for every message' : '', nets()], ['Signs for your friends', live.some((id) => id !== 'stations') ? s.friends.length ? 'only they recognise them' : 'random, you have no friends here' : '', nets(s.friends.length ? ['tacnet', 'iff'] : ['tacnet'])],
+    ['Squad code', tac.up && tac.door?.code ? covered(tac.door.code) : '', [chip('Server: first five', tac.up ? 'now' : '', 'The first five name the squad. The last four never leave the squad')]],
+    ['Your internet address', 'VerseSquawk does not read it', [seen]], ['Your list of friends', s.friends.length ? `${s.friends.length} on this computer` : 'empty', []]
+  ];
+}
+const GROUPS = { header: 'Header', vehicle: 'Vehicle', weapons: 'Weapons', events: 'Events', actor: 'You', force_feedback: 'Force feedback', turret: 'Turret', game: 'Game' };
+const plain = (path) => { const words = path.replace(/^state\./, '').replaceAll('_', ' ').replaceAll('.', ', '); return words[0].toUpperCase() + words.slice(1); };
+function line(label, value, title = '') {
+  const e = { label, name: make('span', { className: 'label', textContent: label, title }), value: make('span', { className: 'value' }), chips: make('span', { className: 'to' }) };
+  e.row = make('div', { className: 'line' }, e.name, e.value, e.chips); set(e, value); return e;
+}
+function set(e, value) { e.value.textContent = e.value.title = value || '--'; e.value.classList.toggle('off', !value); }
+function mark(e, all, never) {
+  const key = JSON.stringify(all); if (e.key === key) return; e.key = key; e.shared = all.length > 0;
+  e.chips.replaceChildren(...(all.length ? all.map((c) => make('span', { className: 'chip ' + c.kind, textContent: c.text, title: c.title })) : [make('span', { className: 'never', textContent: never ? 'Never sent' : 'Not shared' })]));
+}
+function list(rows) {
+  let group = ''; const parts = [make('h3', { textContent: 'From VerseSquawk' })];
+  s.own = own().map(([label, value]) => line(label, value)); parts.push(...s.own.map((e) => e.row));
+  s.rows = rows.map(([path, value, keys]) => {
+    const [first] = path.split('.'); if (first !== group) { group = first; parts.push(make('h3', { textContent: 'From the game: ' + (GROUPS[first] ?? plain(first)) })); }
+    const e = Object.assign(line(plain(path.includes('.') ? path.slice(first.length + 1) : path), value, path), { keys }); parts.push(e.row); return e;
+  });
+  $('list').replaceChildren(...parts); s.marked = ''; marks();
+}
+function marks() {
+  if (!s.watching || !s.own) return;
+  own().forEach(([, value, to], i) => { set(s.own[i], String(value)); mark(s.own[i], to, true); });
+  const key = JSON.stringify([s.friends.length > 0, ...all.map((m) => [m.up, m.phase, m.choice, m.phase === 'live' && m.sent ? parts(m.sent) && [...flat(m.sent.all), ...flat(m.sent.friends)].map(([k]) => k) : 0])]);
+  if (key !== s.marked) { s.marked = key; for (const e of s.rows) mark(e, e.keys.length ? chips(e.keys) : [], !e.keys.length); }
+  sift();
+}
+function sift() {
+  const find = $('find').value.trim().toLowerCase(); let head = null, any = false;
+  const lines = new Map([...s.own ?? [], ...s.rows].map((e) => [e.row, e]));
+  for (const row of $('list').children) {
+    const e = lines.get(row); if (!e) { if (head) head.hidden = !any; head = row; any = false; continue; }
+    const off = s.only && !e.shared || find && !(e.label + ' ' + e.name.title + ' ' + e.value.textContent).toLowerCase().includes(find); if (row.hidden !== !!off) row.hidden = !!off; any ||= !off;
+  }
+  if (head) head.hidden = !any;
+}
+$('find').oninput = sift;
+$('only').onclick = () => { s.only = !s.only; $('only').ariaPressed = s.only; Sound.play('relay', .4); sift(); };
+// The program reads the whole telemetry only while somebody looks at it.
+function watching() { const on = s.full && s.size !== 'dock' && s.screen === 'console' && s.tab === 'log'; if (on !== s.watching) { s.watching = on; tell('data', { on }); } }
 
 // ---- what the program says
 
-function off() { s.up = s.down = false; if (!s.away) { s.parting = false; s.off = 0; } s.shard = ''; if (s.net === 'tacnet') s.code = false; s.phase = 'safe'; s.p = 0; s.held = false; s.door = null; s.others = 0; s.faded.clear(); quiet(); if (s.net === 'tacnet') ally(null); }
+function off() { s.up = s.down = false; s.pause = s.goes = 0; if (!s.away) { s.parting = false; s.off = 0; } s.shard = ''; if (s.net === 'tacnet') s.code = false; s.phase = 'safe'; s.p = 0; s.held = false; s.door = null; s.others = 0; s.faded.clear(); quiet(); if (s.net === 'tacnet') ally(null); }
 function quiet() { s.sent = s.last = s.repeat = null; }
 // Making friends with somebody of the squad. It has its own tab while it lasts, so nothing is covered.
 const ALLY = {
@@ -323,7 +426,7 @@ const ALLY = {
   done: ['{} is your friend now', '', 'Close', null], over: ['Not friends', '', 'Close', null]
 };
 function ally(m) {
-  const before = s.ally; s.ally = m; $('tab-ally').hidden = !m; $('strip-ally').hidden = !m; body.dataset.ally = m ? m.step : '';
+  const before = s.ally; s.ally = m; if (!m === !!before) { s.peek = !!m; fit(); } $('tab-ally').hidden = !m; $('strip-ally').hidden = !m; body.dataset.ally = m ? m.step : '';
   if (!m) { if (s.tab === 'ally') tab(s.allyFrom ?? 'log'); return; }
   const [title, text, yes, no] = ALLY[m.step], name = m.name || before?.name || 'Somebody';
   s.ally.name = name; $('ally-title').textContent = title.replace('{}', name); $('ally-text').textContent = m.text || text;
@@ -336,23 +439,20 @@ function ally(m) {
 }
 $('ally-yes').onclick = () => { if (s.ally.step === 'done' || s.ally.step === 'over') { ally(null); show(); } else tell('answer', { id: s.ally.id, yes: true, number: s.ally.number || null }); };
 $('ally-no').onclick = () => tell('answer', { id: s.ally.id, yes: false });
-$('strip-ally').onclick = () => { size('console'); tab('ally'); };
-function fail(text) { off(); s.terms = null; if (s.net === 'tacnet') blank(); if (s.away) return event(text, true); Sound.hush(); $('problem').textContent = text; screen('setup'); }
+$('strip-ally').onclick = () => { tab('ally'); size(s.undocked); };
+function fail(text) { s.recall = null; off(); s.terms = null; if (s.net === 'tacnet') blank(); if (s.away) return event(text, true); Sound.hush(); $('problem').textContent = text; screen('setup'); }
 // The terms of the net in front.
 function terms() {
   $('who').textContent = s.callsign; say($('server'), s.server.replace(/^https?:\/\//, '')); $('server').title = s.server;
-  $('text').replaceChildren(...s.text); $('text').scrollTop = 0;
+  $('text').replaceChildren(...(s.text.length ? s.text : [make('p', { textContent: lonely() ? 'IFF reaches only your friends. Add one first, then the terms are here.' : 'One moment' })])); $('text').scrollTop = 0;
 }
 const heard = {
-  start(m) { for (const n of m.nets) s.names[n.id] = n; if (m.problem) $('problem').textContent = m.problem; s.servers = m.servers ?? []; for (const one of all) one.server ||= m.last ?? ''; servers(); choices(); show(); },
+  start(m) { for (const n of m.nets) s.names[n.id] = n; if (m.problem) $('problem').textContent = m.problem; s.servers = m.servers ?? []; for (const one of all) one.server ||= m.last ?? ''; s.fold = !!m.folded; fit(); servers(); choices(); if (m.recall?.length) recall(m.recall); show(); },
   friends(m) {
-    s.friends = m.names; s.possible = m.possible; $('to-friends').hidden = !m.possible; $('to-friends').textContent = `Friends: ${m.names.length}`; $('mine').value = m.code ?? ''; $('friend-problem').textContent = m.problem ?? '';
-    if (s.adding && !m.problem) { $('friend-name').value = $('friend-code').value = ''; } s.adding = false;
-    if (!m.names.length && s.net === 'iff' && !busy() && !s.up) front('tacnet');
-    $('names').replaceChildren(...m.names.map((name) => {
-      const b = make('button', { type: 'button', className: 'small', textContent: 'Remove' }); twice(b, 'Really remove', () => tell('unfriend', { name }));
-      return make('li', {}, make('span', { textContent: name }), b);
-    }));
+    s.friends = m.names; s.possible = m.possible; $('mine').value = m.code ?? ''; $('friend-problem').textContent = m.problem ?? '';
+    if (s.befriending && !m.problem) { $('friend-name').value = $('friend-code').value = ''; s.adding = false; } s.befriending = false;
+    const iff = modules.iff; if (!m.names.length) { iff.terms = null; iff.text = []; } else if (all.some((one) => one.up || one.terms !== null)) setUp('iff');
+    if (s.net === 'iff') terms(); s.marked = ''; show();
     choices();
   },
   backup(m) { noted(m.text, m.failed); $('safe').open = true; },
@@ -361,30 +461,30 @@ const heard = {
   refused(m) { if (s.terms === null && !s.up && !s.away) { $('problem').textContent = m.text; servers(); screen('setup'); } else event(m.text, true); },
   busy(m) { $('doing').textContent = m.text; screen('busy'); },
   trust(m) { $('address').textContent = m.address; $('fingerprint').textContent = m.fingerprint; screen('trust'); },
-  passphrase(m) { $('why').textContent = m.why || 'It could not be read from the game\'s settings.'; screen('passphrase'); $('secret').focus(); },
   terms(m) {
     s.terms = m.id; s.starts = m.starts; s.back = m.back; if (m.squad) s.group = m.squad; s.callsign = m.callsign; s.server = m.server;
     s.text = m.terms.flatMap(({ head, lines }) => [make('h3', { textContent: head }), ...(head === 'What is sent' ? sentLines(lines) : [make('p', { textContent: head === 'How often' ? lines.join('\n') : lines.join(' ') })])]);
     if (!s.servers.includes(m.server)) s.servers.push(m.server);
+    if (s.recall) return recalled();
     if (s.away) return;
     servers(); terms();
-    if (s.screen !== 'console' && s.screen !== 'friends') { tab('terms'); screen('console'); }
+    if (['setup', 'trust', 'busy'].includes(s.screen)) { tab('terms'); screen('console'); Object.keys(modules).forEach(setUp); }
     choices(); show();
   },
   now(m) {
-    s.now = m;
+    const was = s.now?.game; s.now = m;
+    if (running() && was !== undefined && was !== m.game) row('--', m.game ? 'The game is here.' : 'The game is gone. The module waits for it.', m.game ? '' : 'bad');
     if (s.shardKnown !== m.shard) { s.shardKnown = m.shard; choices(); }
     if (m.class !== s.cls) { const first = s.cls === undefined; s.cls = m.class; if (running() && (!first || m.class)) { s.wipe = 1; Sound.play('switch', .8); } paint(themeFor(m.class)); }
     $('maker').textContent = m.class ? makerOf(m.class)?.name ?? 'Unknown maker' : m.signal ? 'On foot' : 'No data';
-    $('craft').textContent = m.class ? m.ship || m.class.split('_').slice(1).join(' ') : m.signal ? 'No ship under your control' : 'Waiting for the game';
-    $('signal').textContent = m.signal ? '' : 'No telemetry';
-    if (m.ended && !busy() && !running()) { tell('leave', { net: null }); for (const one of all) one.terms = null; fail(m.ended); }
+    $('craft').textContent = m.class ? m.ship || m.class.split('_').slice(1).join(' ') : m.signal ? 'No ship under your control' : m.brief ?? 'Waiting for the game'; $('craft').title = m.ended ?? '';
+    $('pass').hidden = !m.ask;
     show();
   },
-  squad(m) { s.refused = m.problem; show(); },
+  squad(m) { s.refused = m.problem; show(); if (s.recall) recalled(); },
   ready() {
     if (s.phase !== 'linking') return;
-    s.up = true; s.agreed = s.terms; s.agreedAt = Date.now(); s.phase = 'safe'; s.p = 0; s.since = performance.now(); s.note = ''; if (!s.away) { s.hit = .45; s.surge = 1; aim(); }
+    s.up = true; s.agreed = s.terms; s.agreedAt = Date.now(); s.phase = 'safe'; s.p = 0; s.since = performance.now(); s.note = ''; if (!s.away) { s.hit = .45; s.surge = 1; aim($('breaker')); if (s.peek) { s.peek = false; fit(); } }
     Sound.play('relay', 1); event(SAYS[s.net][0]); show();
   },
   door(m) {
@@ -401,7 +501,14 @@ const heard = {
     choices(); show();
   },
   noshard() { s.phase = 'safe'; s.p = 0; s.shard = 'none'; s.note = ''; Sound.play('release', .8); event(NO_SHARD, true); event(NO_LOG); choices(); show(); },
-  retuned() { s.phase = 'safe'; s.p = 0; quiet(); s.note = 'Another shard, you are silent'; Sound.play('cut'); event('You are on another shard now. Nobody sees you there until you transmit again.', true); show(); },
+  nogame() { s.phase = 'safe'; s.p = 0; s.note = ''; Sound.play('release', .8); event('The game does not run, so nothing was sent.', true); show(); },
+  // Off the air, but it goes on by itself if the game is back in time. The terms say so.
+  paused(m) { s.phase = 'lost'; s.p = 0; s.pause = performance.now() + m.seconds * 1000; quiet(); Sound.play('cut'); event('The game\'s telemetry stopped. You are silent, and on air again by yourself if it is back within 2 minutes.', true); show(); },
+  resumed() { Sound.play('spinup', .8, 1.4); event('The game is back. Going on air again.'); },
+  gameover() { s.phase = 'safe'; s.p = 0; quiet(); s.pause = 0; s.note = 'The game did not come back'; Sound.play('release', .8); event('The game did not come back within 2 minutes. You stay connected. To transmit, hold the button again.', true); show(); },
+  data(m) { list(m.rows); },
+  values(m) { for (const [i, value] of m.values) if (s.rows[i]) set(s.rows[i], value); if ($('find').value) sift(); },
+  retuned() { s.pause = 0; s.phase = 'safe'; s.p = 0; quiet(); s.note = 'Another shard, you are silent'; Sound.play('cut'); event('You are on another shard now. Nobody sees you there until you transmit again.', true); show(); },
   api(m) {
     if (!m.problem || !s.api) $('api-port').value = m.port;
     s.api = m; $('api-file').value = m.file;
@@ -419,14 +526,14 @@ const heard = {
   signal(m) { s.faded.add(m.name); event(`${m.name}: signal lost.`, true); },
   sent(m) {
     if (!s.up) return;
-    const first = s.phase !== 'live' && s.phase !== 'lost';
+    const first = s.phase !== 'live' && s.phase !== 'lost' || s.pause > 0; s.pause = 0;
     if (first) Sound.hush();
     s.phase = 'live'; s.held = false; // whatever the page thought: this is what is sent
-    if (first) { s.since = performance.now(); Sound.play('slam'); if (!s.away) { s.hit = 1; tab('log'); } event(SAYS[s.net][1]); }
+    if (first) { s.since = performance.now(); Sound.play('slam', s.booting ? { stations: .5, iff: .65, tacnet: 1 }[s.net] : 1); if (s.booting && !s.away) { aim(); s.surge = 1; } if (!s.away) { s.hit = 1; if (s.tab !== 'ally') tab('log'); } event(SAYS[s.net][1]); }
     transmitted(m); show();
   },
   cut() {
-    const was = s.phase; s.phase = 'safe'; s.p = 0; quiet();
+    const was = s.phase; s.phase = 'safe'; s.p = 0; s.pause = 0; quiet();
     if (was === 'safe') return show();
     if (was === 'live' || was === 'lost') { Sound.play('cut'); s.note = SAYS[s.net][2]; } else { Sound.play('release', .8); s.note ||= 'Called off, nothing sent'; }
     event(s.note); show();
@@ -446,7 +553,7 @@ const heard = {
     const left = s.left; s.left = false; if (s.net === 'tacnet' && up) blank();
     if (left) s.note = 'You left the squad'; else if (s.note !== 'Changed. Agree again') s.note = m.failed ? m.text.length < 46 ? m.text : 'Module off. See the log' : up ? 'Disconnected' : 'Called off, nothing sent';
     event(m.failed ? m.text : s.note, m.failed);
-    if (!s.away) tab(m.failed ? 'log' : 'terms'); show();
+    if (!s.away && !s.full && s.tab !== 'ally') tab(m.failed ? 'log' : 'terms'); show();
   }
 };
 const sentLines = (lines) => lines.reduce((all, line) => {
@@ -490,31 +597,37 @@ function show() {
     const kind = poor ? 'poor' : done ? 'good' : full > 0 ? 'busy' : '';
     c.box.className = 'check ' + kind; c.small.className = kind;
     c.bar.style.setProperty('--w', full * 100 + '%'); c.small.style.setProperty('--w', full * 100 + '%');
-    c.result.textContent = poor ? 'No data' : done ? ['Read', up ? 'Verified' : 'Known', 'Up', 'On air'][i] : waits ? s.down ? 'Lost' : send ? 'Joining' : 'Connecting' : full > 0 ? send ? 'Charging' : 'Starting' : send ? 'Off' : up ? 'Wait' : 'Off';
+    c.result.textContent = poor ? s.now?.game ? 'No data' : 'Waiting' : done ? ['Read', up ? 'Verified' : 'Known', 'Up', 'On air'][i] : waits ? s.down ? 'Lost' : send ? s.pause ? 'Paused' : 'Joining' : 'Connecting' : full > 0 ? send ? 'Charging' : 'Starting' : send ? 'Off' : up ? 'Wait' : 'Off';
   });
   const step = up ? 3 : Math.min(2, Math.floor(p * 3)), percent = Math.floor(p * 100) + '%';
-  $('plate').textContent = live ? 'Transmitting' : lost || s.down ? 'Link lost' : linking ? up ? 'Joining' : 'Connecting' : arming ? percent : up ? alone ? 'Comm array' : 'Hold to transmit' : 'Hold to agree';
+  const game = !!s.now?.game;
+  $('plate').textContent = up && s.goes ? 'Standing by' : !up ? linking || arming ? 'Starting' : 'Module is off' : live ? 'Transmitting' : s.pause ? 'Paused' : lost || s.down ? 'Link lost' : linking ? 'Joining' : arming ? percent : !game ? 'No game' : alone ? 'Comm array' : 'Hold to transmit';
   const squad = s.net === 'tacnet', tac = modules.tacnet, open = s.net === 'stations';
-  $('note').textContent = live ? 'Press to cut' : lost ? 'Trying again. Press to stop' : s.down ? 'Trying again, nothing is sent' : linking ? 'Press to call off' : arming ? checks[step].name : s.note || (up ? squad ? 'Connected, not transmitting' : open && s.shard !== 'ready' ? alone ? 'Disconnected' : 'Tuning in to your shard' : 'Connected, nobody sees you' : squad && s.terms !== null ? s.back ? `Back to your squad ${s.group.slice(0, 5)}` : s.starts ? 'Starts a new squad' : `Joins the squad ${s.group.slice(0, 5)}` : 'Comms module is off');
-  $('fire-small').textContent = on || linking ? 'Cut' : arming ? percent : up ? alone ? 'No shard' : 'Hold to send' : 'Read terms';
+  $('note').textContent = !up ? linking || arming ? checks[linking ? 2 : step].name : 'Switch it on first' : live ? 'Press to cut' : s.pause || s.goes ? waitNote() : lost ? 'Trying again. Press to stop' : s.down ? 'Trying again, nothing is sent' : linking ? 'Press to call off' : arming ? checks[step].name : s.note || (!game ? 'Connected. Waiting for the game' : squad ? 'Connected, not transmitting' : open && s.shard !== 'ready' ? alone ? 'Disconnected' : 'Tuning in to your shard' : 'Connected, nobody sees you');
+  // The switch of the module, apart from the big button.
+  const empty = lonely(); $('breaker').disabled = empty && !up || up && arming; $('breaker').ariaChecked = up;
+  $('breaker-name').textContent = up ? `${net().short} module` : linking ? 'Connecting' : 'Hold to agree and connect';
+  $('breaker-note').textContent = up ? s.parting ? 'Keep holding to disconnect' : s.down ? 'Link lost, trying again. Hold 1 s to end' : 'Connected. Hold 1 s to disconnect' : linking ? 'Press to call off' : arming ? checks[step].name : s.note || (empty ? 'Add a friend first' : s.terms === null ? 'One moment' : squad ? s.back ? `Back to your squad ${s.group.slice(0, 5)}` : s.starts ? 'Starts a new squad' : `Joins the squad ${s.group.slice(0, 5)}` : 'Nothing is sent by that');
+  $('breaker-state').textContent = up ? 'On' : linking ? 'Wait' : arming ? percent : 'Off';
+  $('fire-small').textContent = on || linking ? 'Cut' : arming ? percent : up ? !game ? 'No game' : alone ? 'No shard' : 'Hold to send' : 'Switch on';
   const seen = s.members.filter((m) => !m.lost).length, lostOnes = s.members.length - seen, here = s.members.filter((m) => !m.lost && m.nets.includes(s.net)).length, readers = here + (squad ? s.silent : 0);
   const extra = [...(s.silent ? [`${s.silent} silent`] : []), ...(lostOnes ? [`${lostOnes} lost`] : []), ...(s.gone ? [`${s.gone} away`] : [])];
   // Who says nothing can read along on the Tacnet, so they count as well. Who lost the signal does not.
-  $('strip-note').textContent = live ? readers ? squad ? `${readers} can see you` : open ? `${here} on your shard` : `${here} ${here === 1 ? 'friend' : 'friends'} here` : 'On air' : lost || s.down ? 'Link lost' : !up ? arming ? checks[step].name : 'Module off' : alone ? 'Comm array disconnected' : phase === 'safe' ? 'Standby' : checks[step].name;
+  $('strip-note').textContent = live ? readers ? squad ? `${readers} can see you` : open ? `${here} on your shard` : `${here} ${here === 1 ? 'friend' : 'friends'} here` : 'On air' : s.pause ? waitNote() : lost || s.down ? 'Link lost' : !up ? arming ? checks[step].name : 'Module off' : !game ? 'Waiting for the game' : alone ? 'Comm array disconnected' : phase === 'safe' ? 'Standby' : checks[step].name;
   const besides = Object.keys(modules).filter((id) => id !== s.net && ['live', 'lost'].includes(modules[id].phase)).map((id) => `${NETS[id].short} on air`);
   $('strip-more').textContent = [...besides, s.told && (s.members.length || extra.length) ? [`${seen} here`, ...extra].join(', ') : tac.up && tac.door?.code ? 'Squad ' + tac.door.code.slice(0, 5) : ''].filter(Boolean).join('. ');
   $('scope').setAttribute('aria-label', live ? `Signal is on, ${here} on the net. Shows who is there, not where` : up ? alone ? 'Comm array disconnected' : 'The module runs, signal is off' : 'The module is off');
-  $('agree').textContent = up ? `Agreed at ${clock(s.agreedAt)}, until you disconnect` : 'Hold the button to agree to this, until you disconnect';
-  $('leave').hidden = up || linking; $('leave').disabled = arming;
-  for (const id of ['off', 'off-small']) { $(id).hidden = !up; $(id).disabled = arming; }
+  $('agree').textContent = up ? `Agreed at ${clock(s.agreedAt)}, until you disconnect` : empty ? 'There is nobody to connect to yet' : 'Hold the switch to agree to this, until you disconnect';
+  $('leave').hidden = up || linking || s.terms === null; $('full').hidden = hidden() || s.tab !== 'log' && !s.full; for (const b of [$('full'), $('fold')]) b.disabled = arming; $('leave').disabled = arming;
+  $('off-small').hidden = !up; $('off-small').disabled = arming;
   const typed = $('group').value, wrong = s.refused; $('entry').hidden = !squad || up || linking || s.back; $('group').disabled = arming; $('fresh').hidden = !typed; $('fresh').disabled = arming;
-  $('entry-note').textContent = wrong || (!typed ? 'Type the code of a squad to join it. Leave it empty to start a new one.' : unfinished() ? 'A code has nine characters, like K7M2Q-83TF.' : s.terms === null ? 'One moment' : `Hold the button to join ${s.group.slice(0, 5)}.`); $('entry-note').className = wrong ? 'bad' : '';
+  $('entry-note').textContent = wrong || (!typed ? 'Type the code of a squad to join it. Leave it empty to start a new one.' : unfinished() ? 'A code has nine characters, like K7M2Q-83TF.' : s.terms === null ? 'One moment' : `Hold the switch to join ${s.group.slice(0, 5)}.`); $('entry-note').className = wrong ? 'bad' : '';
   $('quit').hidden = !squad || !(up || s.back && !linking); $('quit').disabled = arming || linking;
-  say($('count'), s.told ? `Contacts: ${[seen || 'nobody else yet', ...extra].join(', ')}` : squad && up ? `Squad: ${s.others ? `${s.others} ${s.others === 1 ? 'other is' : 'others are'} in it` : 'only you so far'}` : open ? 'Shard: unknown until you transmit' : !squad ? 'Friends: unknown until you transmit' : s.back ? 'Squad: your place in it is kept' : s.starts ? 'Squad: starts a new one' : `Squad: joins ${s.group.slice(0, 5)}`);
-  const code = tac.up && tac.door; // the way into the squad stays in view, whatever net is in front
+  say($('count'), s.net === 'iff' ? `Friends: ${s.friends.length || 'none yet'}${s.friends.length && s.told ? `, ${s.members.filter((m) => m.friend && !m.lost).length} here` : ''}` : s.told ? `Contacts: ${[seen || 'nobody else yet', ...extra].join(', ')}` : squad && up ? `Squad: ${s.others ? `${s.others} ${s.others === 1 ? 'other is' : 'others are'} in it` : 'only you so far'}` : open ? 'Shard: unknown until you transmit' : s.back ? 'Squad: your place in it is kept' : s.starts ? 'Squad: starts a new one' : `Squad: joins ${s.group.slice(0, 5)}`);
+  const code = squad && tac.up && tac.door;
   $('door').hidden = !code || !(code.code || code.invite || code.closed); if (code) { $('group-code').hidden = code.closed || !code.code; $('shut').hidden = !code.closed; $('invite').hidden = code.closed || !code.invite; $('copy-code').hidden = $('group-code').hidden; $('group-code').textContent = covered(code.code ?? ''); $('group-code').ariaLabel = s.code ? `Squad code ${code.code}. Hide it` : 'Show the squad code'; }
   const states = s.net + Object.values(modules).map((m) => m.phase + m.up + m.down).join(); if (s.states !== states) { s.states = states; choices(); }
-  members(); air(); frame(); wake();
+  members(); circle(); air(); watching(); marks(); frame(); wake();
 }
 // The rows stay the same elements, so that a click survives the news that comes every two seconds.
 const crew = new Map(), age = (m) => m.age_s + Math.floor((performance.now() - (s.toldAt ?? 0)) / 1000), span = (t) => `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`, KEPT = 300;
@@ -557,6 +670,23 @@ function members() {
   const key = JSON.stringify(all.map((m) => [m.id, m.callsign, m.friend_name, m.lost, m.condition?.alert, Math.min(QUIET, m.age_s)]));
   if (key !== s.membersShown) { s.membersShown = key; contacts(); }
 }
+// The page of the IFF: all friends, and what those say who are heard on any net.
+const circles = new Map();
+function circle() {
+  const here = s.net === 'iff', form = here && s.possible && (s.adding || !s.friends.length); $('circle').hidden = !here; $('members').hidden = here; if (!here) return;
+  $('by-code').hidden = !form; $('add').hidden = form || !s.possible; $('add-off').hidden = !form || !s.friends.length;
+  for (const [name, c] of circles) if (!s.friends.includes(name)) { c.row.remove(); circles.delete(name); }
+  s.friends.forEach((name, i) => {
+    let c = circles.get(name);
+    if (!c) {
+      c = { name: make('span', { textContent: name, title: name }), lines: make('div'), out: make('button', { type: 'button', className: 'small', textContent: 'Remove' }) }; c.title = make('b', {}, c.name);
+      c.row = make('li', {}, c.title, c.lines, c.out); twice(c.out, 'Really?', () => tell('unfriend', { name })); circles.set(name, c);
+    }
+    if ($('names').children[i] !== c.row) $('names').insertBefore(c.row, $('names').children[i] ?? null);
+    const m = s.members.find((m) => m.friend && m.friend_name === name), lines = m ? [m.lost ? 'Signal lost' : [m.ship, m.status].filter(Boolean).join(', ') || 'Here', [m.place, 'on ' + m.nets.map((id) => NETS[id]?.short ?? id).join(' and ')].filter(Boolean).join(', ')] : ['Not heard'], key = JSON.stringify([lines, m?.lost]);
+    if (key === c.key) return; c.key = key; c.row.className = 'member' + (!m ? ' lost' : m.lost ? ' lost' : ''); c.lines.replaceChildren(...lines.map((textContent) => make('p', { textContent, title: textContent })));
+  });
+}
 // How long ago somebody was heard counts on here, between the program's reports.
 function ages() {
   for (const { m, seen, row } of crew.values()) {
@@ -583,8 +713,8 @@ const parked = [...document.querySelectorAll('[data-wake]')].map((e) => ({ e, at
 const labels = [$('net-label'), $('server'), $('count'), ...document.querySelectorAll('.check .top span')].map((e) => ({ e, at: +e.closest('[data-wake]').dataset.wake }));
 const say = (e, text) => { e.said = text; if (!(s.power > 0 && s.power < 1)) e.textContent = text; };
 for (const { e } of labels) e.said = e.textContent;
-function aim() { // the light starts at the button that is on screen
-  const r = $(s.size === 'dock' ? 'fire-small' : 'fire').getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2;
+function aim(from = $(s.size === 'dock' ? 'fire-small' : s.up ? 'fire' : 'breaker')) { // the light starts at the button that is held
+  const r = (from.offsetWidth ? from : $('fire-small')).getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2;
   const reach = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y)) * 1.12;
   for (const e of [$('glow'), $('surge')]) { e.style.left = x - reach + 'px'; e.style.top = y - reach + 'px'; e.style.width = e.style.height = reach * 2 + 'px'; }
 }
@@ -612,6 +742,7 @@ function light() {
   }
 }
 
+const waitNote = () => s.goes && s.now?.game && (s.net !== 'stations' || s.shard === 'ready') ? 'Going on air. Press to stop' : `Waits ${span(Math.max(0, Math.ceil(((s.pause || s.goes) - performance.now()) / 1000)))} for ${s.goes && s.now?.game ? 'your shard' : 'the game'}. Press to stop`;
 // The moving parts, at every frame.
 function frame() {
   const { phase, p } = s, live = phase === 'live', now = performance.now(), since = (now - s.since) / 1000, calm = still.matches;
@@ -622,7 +753,8 @@ function frame() {
   rotor.setAttribute('transform', `rotate(${s.turn.toFixed(1)} ${C} ${C})`); rotor.style.opacity = .15 + s.power * .85;
   const lamps = !s.up ? s.power : live || phase === 'lost' || phase === 'linking' ? 1 : p, tone = live ? GREEN : 'var(--hot)', scale = `${Math.ceil(lamps * 36)} ${tone}`;
   if (scale !== s.scale) { s.scale = scale; ticks.forEach((t, i) => t.style.stroke = i / 36 < lamps ? tone : 'var(--frame)'); }
-  light();
+  if (s.pause || s.goes) for (const id of ['note', 'strip-note']) { const text = waitNote(); if ($(id).textContent !== text) $(id).textContent = text; }
+  light(); $('breaker').style.setProperty('--k', (s.up ? 1 - s.off : phase === 'linking' ? 1 : ease(p)).toFixed(3));
   document.querySelector('.says').style.opacity = !s.up ? 1 : phase === 'linking' ? clamp((now - s.linking - 500) / 200) : phase === 'arming' && p > .955 ? 0 : 1;
   area.setAttribute('r', live || phase === 'lost' ? R : p && s.up ? R * mix(.3, 1, p) : 0);
   area.style.fill = live ? GREEN : 'var(--hot)'; area.setAttribute('fill-opacity', live ? .13 + s.hit * .6 : .08 + p * .2);
@@ -644,22 +776,23 @@ function tick(now) {
   if (s.wipe > 0) s.wipe = Math.max(0, s.wipe - dt / .42);
   if (s.hit > 0) s.hit = Math.max(0, s.hit - dt / .3);
   if (s.surge > 0) s.surge = Math.max(0, s.surge - dt / .85);
-  const to = s.up || s.phase === 'linking' ? 1 : s.phase === 'arming' ? s.p : 0, full = s.up ? s.down ? .72 : 1 : .82;
+  const boot = s.booting ? (now - s.booting) / lasts() : 1;
+  const to = boot < 1 ? clamp(boot * 1.15 - .1) : s.up || s.phase === 'linking' ? 1 : s.phase === 'arming' ? s.p : 0, full = s.up ? s.down ? .72 : 1 : .82;
   s.power = to > s.power ? s.phase === 'arming' ? to : Math.min(to, s.power + dt / .25) : Math.max(to, s.power - dt / (s.phase === 'arming' ? .3 : .6));
   s.gain = full > s.gain ? Math.min(full, s.gain + dt / 1.2) : Math.max(full, s.gain - dt / 1.2);
-  // One second of Disconnect. Let go before, and nothing happens.
+  // One second to end the connection. Let go before, and nothing happens.
   const before = s.off; s.off = s.parting ? Math.min(1, s.off + dt / HOLD_OFF) : Math.max(0, s.off - dt / .2);
-  if (s.off !== before) for (const id of ['off', 'off-small']) $(id).style.setProperty('--o', s.off * 100 + '%');
+  if (s.off !== before) $('off-small').style.setProperty('--o', s.off * 100 + '%');
   if (s.parting && s.off >= 1) { s.parting = false; tell('disconnect', { net: s.net }); }
   // Turns per second: up to two and a half while it comes up, then hardly any.
-  const wanted = s.down ? 0 : s.up ? .08 : s.phase === 'linking' ? 2.5 : s.phase === 'arming' ? s.p * s.p * 2.5 : 0;
+  const wanted = boot < 1 ? 2.5 * boot : s.down ? 0 : s.up ? .08 : s.phase === 'linking' ? 2.5 : s.phase === 'arming' ? s.p * s.p * 2.5 : 0;
   s.spin += (wanted - s.spin) * clamp(dt * (wanted > s.spin ? 9 : 2.2)); if (!still.matches) s.turn = (s.turn + s.spin * dt * 360) % 360;
   if (s.phase === 'arming') {
     s.p = clamp(s.held ? s.p + dt / HOLD : s.p - dt / .35);
     if (s.p >= 1) { // the whole hold: only now does the program connect, or transmit
       s.phase = 'linking'; s.held = false; s.linking = now; s.shut = 1; Sound.charging = null;
       if (s.up) tell('transmit', { net: s.net, terms: s.agreed }); else tell('agree', { net: s.net, terms: s.terms });
-    } else if (s.p <= 0 && !s.held) { s.phase = 'safe'; s.note = 'Called off, nothing sent'; $('foot').textContent = s.note; }
+    } else if (s.p <= 0 && !s.held) { s.phase = 'safe'; s.note = s.up ? 'Called off, nothing sent' : 'Called off'; $('foot').textContent = s.note; }
     const step = Math.floor(s.p * (s.up ? 4 : 3));
     if (s.held && step > s.step && s.p < 1) Sound.play('relay', .55 + step * .12);
     s.step = step; show();
@@ -667,10 +800,97 @@ function tick(now) {
     if (s.phase === 'linking') s.shut = Math.max(0, s.shut - dt / .07);
     frame();
   }
-  if (busy() || s.up || s.parting || s.off > 0 || s.power > 0 || s.gain !== full || s.surge > 0 || s.hit > 0 || s.wipe > 0 || s.spin > .01) return requestAnimationFrame(tick);
+  if (s.booting || busy() || s.up || s.parting || s.off > 0 || s.power > 0 || s.gain !== full || s.surge > 0 || s.hit > 0 || s.wipe > 0 || s.spin > .01) return requestAnimationFrame(tick);
   drawing = false; s.spin = 0; frame();
 }
 
-$('name').textContent = document.title; paint(NEUTRAL); tab('terms'); servers(); choices(); switches(); show();
+// ---- the last state, once at the start. The page shows what each net would send, and one hold brings
+// them all back. The screens come up first, and then every net goes on air with a blow of its own.
+
+const BOOT = 3200, CORE = 60, lasts = () => still.matches ? 700 : BOOT; // ms
+const arcs = Object.keys(NETS).map((id, i) => { const r = 54 - i * 12, g = drawn('g', {}); for (const of of ['rest', 'fill']) g.append(drawn('circle', { cx: CORE, cy: CORE, r, pathLength: 100, class: of })); $('core').append(g); return { id, g }; });
+$('core').append(drawn('circle', { cx: CORE, cy: CORE, r: 12, class: 'heart' }));
+const REACH = { stations: 'Strangers on your shard', iff: 'Your friends', tacnet: 'Your squad' };
+function recall(parts) {
+  s.recall = { p: 0, held: false, nets: {} };
+  for (const { net: id, live, choice } of parts) { s.recall.nets[id] = { live, on: true }; Object.assign(modules[id].choice, choice); }
+  if (!s.recall.nets[s.net]) s.net = Object.keys(NETS).findLast((id) => s.recall.nets[id]);
+  recalled(); screen('recall');
+}
+const restored = () => Object.keys(NETS).filter((id) => s.recall.nets[id]?.on);
+const waiting = () => restored().some((id) => modules[id].terms === null) || s.recall.nets.tacnet?.on && (unfinished() || s.refused);
+function recalled() {
+  const { nets } = s.recall, on = restored(), open = new Set([...document.querySelectorAll('#recall-terms details[open]')].map((e) => e.dataset.net));
+  $('recall-nets').replaceChildren(...Object.keys(NETS).filter((id) => nets[id]).map((id) => {
+    const n = nets[id], m = modules[id], what = NETS[id].fields.filter((key) => shares(id, key)).map((key) => LABEL[key] + (shares(id, key) === 'seal' ? ' for friends' : '')).join(', ') || 'only that somebody is there';
+    const b = make('button', { type: 'button', role: 'switch', ariaChecked: n.on }, make('i'), make('span', {}, make('b', { textContent: NETS[id].short }), make('small', { textContent: `${REACH[id]}: ${what}` })), make('em', { textContent: !n.on ? 'Stays off' : n.live ? 'On air' : 'Connected' }));
+    b.dataset.net = id; b.onclick = () => { if (s.recall.held) return; n.on = !n.on; Sound.play('relay', .6); recalled(); document.querySelector(`#recall-nets [data-net=${id}]`).focus(); };
+    return make('li', {}, b);
+  }));
+  for (const { id, g } of arcs) g.style.display = nets[id]?.on ? '' : 'none';
+  $('recall-squad').hidden = !nets.tacnet?.on; $('recall-note').className = s.refused ? 'bad' : 'quiet';
+  $('recall-note').textContent = s.refused || (!$('group').value ? 'The Tacnet starts a new squad: the code from last time opens nothing any more. To join one, type its code.' : unfinished() ? 'A code has nine characters, like K7M2Q-83TF.' : `Joins the squad ${$('group').value.slice(0, 5)}.`);
+  $('recall-go').disabled = !on.length || waiting(); const live = on.filter((id) => nets[id].live).length;
+  $('recall-says').textContent = !on.length ? 'Nothing is switched on' : live ? `Connects ${on.length}, on air on ${live}` : `Connects ${on.length}`;
+  $('recall-terms').replaceChildren(...on.map((id) => { const d = make('details', { open: open.has(id) }, make('summary', { textContent: `Terms: ${NETS[id].short}` }), ...modules[id].text.map((e) => e.cloneNode(true))); d.dataset.net = id; return d; }));
+}
+$('recall-group').oninput = () => { $('group').value = $('recall-group').value; $('group').oninput(); $('recall-group').value = $('group').value; recalled(); };
+$('recall-no').onclick = () => {
+  if (s.recall.held) return;
+  s.recall = null; for (const m of all) { m.terms = null; m.text = []; } s.net = 'tacnet'; blank(); tell('forget'); Sound.play('release', .6); servers(); choices(); screen('setup');
+};
+function charge(now) {
+  const r = s.recall; if (!r) return; const dt = clamp((now - r.last) / 1000), on = restored(); r.last = now; r.p = clamp(r.held ? r.p + dt / HOLD : r.p - dt / .35);
+  // One ring and one line after the other, and the floor begins to shake.
+  arcs.filter(({ id }) => on.includes(id)).forEach(({ id, g }, i) => { const x = clamp(r.p * on.length - i); g.lastChild.style.strokeDashoffset = 100 - x * 100; document.querySelector(`#recall-nets [data-net=${id}]`).classList.toggle('lit', x >= 1); if (x >= 1 && r.step === i) { r.step++; if (r.held) Sound.play('relay', .6 + i * .15); } });
+  $('recall').style.setProperty('--p', r.p.toFixed(3)); if (!still.matches) $('recall').style.transform = r.p > .3 ? `translate(${(Math.random() - .5) * r.p * r.p * 5}px,${(Math.random() - .5) * r.p * r.p * 4}px)` : '';
+  if (r.p >= 1) return bringBack();
+  if (r.held || r.p > 0) requestAnimationFrame(charge); else { r.going = false; r.step = 0; $('recall').style.transform = ''; }
+}
+holds($('recall-go'), () => { const r = s.recall; if (!r || waiting() || !restored().length) return; r.held = true; Sound.play('relay', .8); Sound.charge(r.p, 'spinup'); if (!r.going) { r.going = true; r.step = 0; r.last = performance.now(); requestAnimationFrame(charge); } },
+  () => { const r = s.recall; if (r?.held) { r.held = false; Sound.hush(); Sound.play('release', .9); } });
+function bringBack() {
+  const { nets } = s.recall, on = restored(), now = performance.now(); s.recall = null; $('recall').style.transform = ''; Sound.charging = null;
+  // The last blow belongs to the net that is in front then.
+  s.net = on.at(-1); let at = still.matches ? 0 : BOOT + 100;
+  for (const id of on) { const m = modules[id]; m.phase = 'linking'; m.linking = now; if (nets[id].live) { m.goes = now + 120000; m.from = now + at; at += 380; } tell('agree', { net: id, terms: m.terms }); }
+  for (const id of Object.keys(nets)) if (!on.includes(id)) { modules[id].terms = null; tell('choose', { net: id, choice: modules[id].choice }); } // other terms than for one hold
+  servers(); terms(); tab('log'); screen('console'); boot(); Object.keys(modules).forEach(setUp); choices();
+  clearInterval(s.going); s.going = setInterval(goOn, 60);
+}
+// Each net goes on air as soon as it can, and only within the time that the player agreed to.
+function goOn() {
+  const now = performance.now(), left = all.filter((m) => m.goes); if (!left.length) { clearInterval(s.going); if (s.booting && now > s.booting + lasts() + (still.matches ? 0 : 1500)) s.booting = 0; else if (s.booting) setTimeout(goOn, 300); return; }
+  for (const [id, m] of Object.entries(modules)) {
+    if (!m.goes) continue;
+    if (now > m.goes) { m.goes = 0; within(id, () => event('Nothing went on air within 2 minutes. You stay connected. To transmit, hold the button.', true)); show(); }
+    else if (now > m.from && m.up && !m.down && m.phase === 'safe' && s.now?.game && (id !== 'stations' || m.shard === 'ready')) { m.goes = 0; m.phase = 'linking'; m.linking = now; m.shut = 1; tell('transmit', { net: id, terms: m.agreed }); show(); }
+  }
+}
+// Every part of the window flickers to life by itself, roughly from the top to the bottom.
+const PARTS = '#bar>*,#vessel>*,#left .head,#breaker,#left .meaning,#scope,.check,#fire,#send .always,#crew .head,#door>*,#entry>*,#members>*,#circle>*,#tabs>*,#air,#rows,#text,#agree,footer>*,#foot,#timer';
+function boot() {
+  s.booting = performance.now(); s.power = 0; s.spin = 0; show(); wake();
+  if (still.matches) { $('console').animate([{ opacity: 0 }, { opacity: 1 }], { duration: 700 }); return; }
+  Sound.play('restore', 1); Sound.play('slam', .55);
+  const [top, bottom, line] = $('boot').children, slide = (e, to) => e.animate([{ transform: 'none' }, { transform: `translateY(${to})` }], { delay: 330, duration: 420, easing: 'cubic-bezier(.7,0,.2,1)', fill: 'both' });
+  $('boot').style.display = 'block'; slide(top, '-101%'); slide(bottom, '101%');
+  line.animate([{ transform: 'scaleX(0)', opacity: 1 }, { transform: 'scaleX(1)', opacity: 1, offset: .35, easing: 'ease-in' }, { transform: 'scaleX(1) scaleY(5)', opacity: .9, offset: .5 }, { transform: 'scaleX(1) scaleY(.4)', opacity: 0 }], { duration: 900, fill: 'both', easing: 'cubic-bezier(.2,.8,.2,1)' }).onfinish = () => { $('boot').style.display = 'none'; };
+  body.animate([{ transform: 'translateY(5px)' }, { transform: 'translateY(-4px)' }, { transform: 'translateY(2px)' }, { transform: 'none' }], { duration: 260 });
+  const parts = [...document.querySelectorAll(PARTS)]; s.flicks = [];
+  parts.forEach((e, i) => { flick(e, 480 + i / parts.length * 1750 + Math.random() * 420, i); if (e.matches('#breaker,#scope,#fire,.check,#crew .head,#tabs>:first-child')) setTimeout(() => Sound.play('relay', .16 + Math.random() * .2), 540 + i / parts.length * 1750); });
+  relight();
+}
+// The same part gets the same flicker again if it is drawn anew meanwhile, from where it was.
+function flick(e, start, i) {
+  const dead = { opacity: .03, filter: 'brightness(.4)' }, lit = (o, b) => ({ opacity: o, filter: `brightness(${b})` }), at = (o, k) => ({ ...k, offset: o, easing: 'steps(1,end)' }), r = i * 37 % 80 / 1000;
+  e.animate([at(0, dead), at(.1 + r, lit(.9, 2.6)), at(.16 + r, dead), at(.3 + r, lit(.55, 1.6)), at(.35 + r, dead), at(.5 + r, lit(1, 2.2)), at(.58 + r, lit(.2, .7)), at(.68 + r, lit(.8, 1.3)), at(.74 + r, lit(.35, .8)), { ...lit(1, 2.4), offset: .86, easing: 'ease-out' }, { ...lit(1, 1), offset: 1 }], { delay: start - (performance.now() - s.booting), duration: 640 + i * 53 % 360, fill: 'backwards' });
+}
+function relight() { // the buttons of the nets and of what is sent
+  if (!s.booting || still.matches || performance.now() - s.booting > BOOT) return;
+  document.querySelectorAll('#left .nets button').forEach((e, i) => flick(e, 620 + i * 230, i * 3 + 1)); document.querySelectorAll('#send .choices button').forEach((e, i) => flick(e, 1500 + i * 190, i * 5 + 2));
+}
+
+$('name').textContent = document.title; paint(NEUTRAL); tab('terms'); fit(); servers(); choices(); switches(); show();
 Sound.load().catch(() => { $('sound').ariaPressed = false; $('sound').disabled = true; $('sound').title = 'Sound is not available'; });
 tell('hello');

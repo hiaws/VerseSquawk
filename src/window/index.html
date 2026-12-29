@@ -20,7 +20,7 @@
   <button type="button" id="close" class="small icon" aria-label="Stop and close"><svg viewBox="0 0 12 12"><path d="M1.5 1.5L10.5 10.5M10.5 1.5L1.5 10.5"/></svg></button>
 </header>
 <div id="trim" aria-hidden="true"><i></i></div>
-<div id="vessel" data-wake=".62" data-dim=".55"><b id="maker">On foot</b><span id="craft" aria-live="polite">No ship detected</span><span id="signal"></span></div>
+<div id="vessel" data-wake=".62" data-dim=".55"><b id="maker">On foot</b><span id="craft" aria-live="polite">No ship detected</span><span id="signal"></span><button type="button" id="pass" class="small" hidden>Passphrase</button></div>
 
 <div id="news" hidden role="status"><span id="news-text"></span><button type="button" id="news-yes" class="small"></button><button type="button" id="news-no" class="small"></button></div>
 
@@ -39,6 +39,22 @@
     <div class="switches"><button type="button" id="watch"></button><button type="button" id="look">Check now</button></div>
     <p id="update-note" role="status"></p>
   </div>
+  <details id="safe"><summary>Back up or restore your friends</summary>
+    <p id="backup-note" role="status"></p>
+    <form id="backup" class="part">
+      <h3>Back up</h3>
+      <p>Saves your id and your friends in a file that only opens with this password. Nobody can recover the password.</p>
+      <div class="row"><input id="backup-password" type="password" minlength="10" autocomplete="off" required placeholder="Password, 10 or more" aria-label="Password, at least 10 characters"><input id="backup-again" type="password" autocomplete="off" required placeholder="The same again" aria-label="The same password again"></div>
+      <button type="submit" class="second">Save backup file</button>
+    </form>
+    <form id="restore" class="part">
+      <h3>Restore</h3>
+      <div class="row"><input id="restore-file" type="file" required aria-label="Backup file"><input id="restore-password" type="password" autocomplete="off" required placeholder="Its password" aria-label="Password of the backup"></div>
+      <p class="warn">This replaces the id and all friends on this computer.</p>
+      <button type="submit" class="second" id="restore-go">Restore</button>
+    </form>
+  </details>
+  <details id="licences"><summary>Licences</summary><pre tabindex="0"></pre></details>
   <details id="dev"><summary>For developers<span id="dev-state"></span></summary>
     <div class="part">
       <h3>API on this computer</h3>
@@ -49,7 +65,10 @@
     <div class="part">
       <h3>Demo</h3>
       <p>Fills the API with made-up friends, squad members and strangers, to try an overlay without a squad, a server or the game. They fight, jump, go down and lose the connection. All have Demo in their name. Nothing is sent, and your real contacts are not in the API meanwhile.</p>
-      <div class="switches"><button type="button" id="demo"></button></div>
+      <div class="switches counts"><label for="demo-friends">Friends</label><input id="demo-friends" type="number" min="0" max="30" value="3"><label for="demo-squad">Squad</label><input id="demo-squad" type="number" min="0" max="30" value="5"><label for="demo-strangers">Strangers</label><input id="demo-strangers" type="number" min="0" max="30" value="2"></div>
+      <div class="switches" id="variety" role="group" aria-label="What happens to them"><button type="button" data-variety="calm" title="They stand, fly and land. Everybody is well">Calm</button><button type="button" data-variety="mixed" title="Every case: fights, jumps, going down, a lost connection">Everything</button><button type="button" data-variety="battle" title="Everybody fights, and many go down">Battle</button></div>
+      <div class="switches"><button type="button" id="demo"></button><button type="button" id="board">Demo in the Board</button></div>
+      <p class="quiet">The Board is the example that comes with VerseSquawk: a big list of everybody in the API.</p>
     </div>
     <div class="part" id="docs">
       <h3>How to read it</h3>
@@ -71,50 +90,26 @@
 </div>
 
 <form id="setup" class="screen page">
-  <div class="row"><h2>Choose a net</h2><button type="button" id="to-console" class="small" hidden>Go back</button><button type="button" id="to-friends" class="small">Friends</button></div>
-  <div class="nets"></div><p class="meaning"></p>
+  <div class="row"><h2 id="for">Server and callsign</h2><button type="button" id="to-console" class="small" hidden>Go back</button></div>
   <div id="for-server" class="field"><label for="servers" id="servers-label">Server</label>
   <select id="servers"></select>
-  <label for="code" id="code-label">Server code from its owner, or an invite to a squad</label>
+  <label for="code" id="code-label">Server code, from the owner of the server</label>
   <textarea id="code" rows="3" spellcheck="false" autocomplete="off"></textarea></div>
-  <label for="callsign" id="callsign-label"></label>
-  <input id="callsign" maxlength="24" spellcheck="false" autocomplete="off">
-  <fieldset><legend>What the others may see</legend><p class="always"></p><div class="choices"></div></fieldset>
+  <label for="callsign">Callsign. It does not have to be your account name</label>
+  <input id="callsign" maxlength="24" spellcheck="false" autocomplete="off" required>
   <p id="problem" role="alert"></p>
   <button type="submit" class="go">Continue</button>
-  <p class="quiet">Nothing is sent yet. First you read the terms and agree to them.</p>
+  <p class="quiet">Nothing is sent yet. On the next page, every net has a switch of its own. The game does not have to run for it.</p>
 </form>
 
-<div id="friends" class="screen page">
-  <div class="row"><h2>Friends</h2><button type="button" id="from-friends" class="small">Go back</button></div>
-  <p>You recognise each other on every Tacnet, and on IFF you find each other without an invite. The easy way: meet on a Tacnet and press Add friend there.</p>
-  <ul id="names"></ul>
-  <form id="by-code" class="part">
-    <h3>Add somebody by friend code</h3>
-    <label for="mine">Your code. Both of you must add the other one</label>
-    <div class="row"><input id="mine" readonly><button type="button" id="copy-mine" class="small">Copy</button></div>
-    <label for="friend-name">Name for the new friend, only for you</label>
-    <input id="friend-name" maxlength="24" spellcheck="false" autocomplete="off" required>
-    <label for="friend-code">Their friend code</label>
-    <input id="friend-code" spellcheck="false" autocomplete="off" required>
-    <p id="friend-problem" role="alert"></p>
-    <button type="submit" class="go">Add friend</button>
-  </form>
-  <details id="safe"><summary>Back up or restore</summary>
-    <p id="backup-note" role="status"></p>
-    <form id="backup" class="part">
-      <h3>Back up</h3>
-      <p>Saves your id and your friends in a file that only opens with this password. Nobody can recover the password.</p>
-      <div class="row"><input id="backup-password" type="password" minlength="10" autocomplete="off" required placeholder="Password, 10 or more" aria-label="Password, at least 10 characters"><input id="backup-again" type="password" autocomplete="off" required placeholder="The same again" aria-label="The same password again"></div>
-      <button type="submit" class="second">Save backup file</button>
-    </form>
-    <form id="restore" class="part">
-      <h3>Restore</h3>
-      <div class="row"><input id="restore-file" type="file" required aria-label="Backup file"><input id="restore-password" type="password" autocomplete="off" required placeholder="Its password" aria-label="Password of the backup"></div>
-      <p class="warn">This replaces the id and all friends on this computer.</p>
-      <button type="submit" class="second" id="restore-go">Restore</button>
-    </form>
-  </details>
+<div id="recall" class="screen page">
+  <div class="top"><svg id="core" viewBox="0 0 120 120" aria-hidden="true"></svg><div><h2>Restore the last state?</h2><p>This is how you were last on air. Nothing is connected or sent yet.</p></div></div>
+  <ol id="recall-nets"></ol>
+  <div id="recall-squad"><input id="recall-group" spellcheck="false" autocomplete="off" placeholder="Squad code or invite" aria-label="Squad code or invite. Leave it empty to start a new squad" aria-describedby="recall-note"><p id="recall-note" class="quiet" role="status"></p></div>
+  <button type="button" id="recall-go"><i></i><span><b>Hold to restore</b><small id="recall-says"></small></span></button>
+  <button type="button" id="recall-no">No, start normally</button>
+  <p class="quiet">By holding, you agree to these terms for the nets that are switched on. This is asked once: with No, it is forgotten.</p>
+  <div id="recall-terms"></div>
 </div>
 
 <form id="trust" class="screen page">
@@ -132,29 +127,30 @@
   <p id="why"></p>
   <label for="secret">The passphrase from the game's telemetry settings</label>
   <input id="secret" type="password" autocomplete="off" required>
-  <p class="quiet">It goes to the game on this computer only, and is not saved.</p>
-  <button type="submit" class="go">Connect to the game</button>
-  <button type="button" class="back">Go back</button>
+  <p class="quiet">It goes to the game on this computer only, and is not saved. It is tried as soon as the game runs.</p>
+  <button type="submit" class="go">Use this passphrase</button>
+  <button type="button" id="later">Without the game for now</button>
 </form>
 
 <div id="busy" class="screen"><h2 id="doing">Reading telemetry</h2><div class="sweep"></div></div>
 
 <main id="console" class="screen">
   <section id="left">
-    <div class="head" data-wake=".5"><span id="net-label">Net</span><span id="server"></span></div>
-    <div class="nets" data-wake=".36" data-dim=".72"></div><p class="meaning" data-wake=".4" data-dim=".9"></p>
+    <div class="head" data-wake=".14"><span id="net-label">Net</span><span id="server"></span></div>
+    <div class="nets" data-wake=".08" data-dim=".72"></div>
+    <button type="button" id="breaker" role="switch" aria-checked="false" data-wake="0" data-dim="1"><span id="slot"><i></i></span><span id="breaker-says"><b id="breaker-name"></b><small id="breaker-note"></small></span><b id="breaker-state">Off</b></button>
+    <p class="meaning" data-wake=".05" data-dim=".9"></p>
     <div id="state">
-      <svg id="scope" data-wake=".05" data-dim=".45" viewBox="0 0 184 184" role="img" aria-label="Signal is off"></svg>
+      <svg id="scope" data-wake=".12" data-dim=".45" viewBox="0 0 184 184" role="img" aria-label="Signal is off"></svg>
       <div id="checks"></div>
     </div>
     <div id="power">
-      <button type="button" id="fire" data-wake="0" data-dim="1">
+      <button type="button" id="fire" data-wake=".4" data-dim=".6">
         <span class="core"></span><span class="jaw a"><i></i></span><span class="jaw b"><i></i></span>
-        <span class="says"><b id="plate">Hold to agree</b><span id="note"></span></span>
+        <span class="says"><b id="plate">Module is off</b><span id="note"></span></span>
       </button>
-      <button type="button" id="off" class="off" hidden title="Hold it for one second"><i></i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5V11M7 5.6A8 8 0 1 0 17 5.6"/></svg><b>Disconnect</b><small>Hold 1 s</small></button>
     </div>
-    <div id="send" data-wake=".2" data-dim=".78" role="group" aria-label="What you send"><p class="always"></p><div class="choices"></div></div>
+    <div id="send" data-wake=".5" data-dim=".78" role="group" aria-label="What you send"><p class="always"></p><div class="choices"></div></div>
   </section>
   <section id="right">
     <div id="crew" data-wake=".44" data-dim=".8">
@@ -165,20 +161,36 @@
       </div>
       <div id="door" hidden><button type="button" id="group-code" title="Click to show or hide it. Whoever knows it can join, so keep it out of streams"></button><span id="shut" hidden>Closed after too many wrong codes. Nobody can join</span>
         <button type="button" id="copy-code" class="small" title="Tell it to your squad. They also need the server">Copy code</button><button type="button" id="invite" class="small" title="Longer than the code, but it names the server as well">Copy invite</button><button type="button" id="new-code" class="small" title="The old code stops working. Who is in the squad stays">New code</button></div>
-      <div id="members"></div></div>
+      <div id="members"></div>
+      <div id="circle" hidden>
+        <ul id="names"></ul>
+        <p id="friend-problem" role="alert"></p>
+        <form id="by-code" hidden>
+          <div class="row"><input id="friend-name" maxlength="24" spellcheck="false" autocomplete="off" required placeholder="Name, only for you" aria-label="Name for the new friend, only for you"><input id="friend-code" spellcheck="false" autocomplete="off" required placeholder="Their friend code" aria-label="Their friend code"></div>
+          <div class="row"><label for="mine">Your code</label><input id="mine" readonly title="Both of you have to add the other one"><button type="button" id="copy-mine" class="small">Copy</button></div>
+          <p>Both of you have to add the other one. Or meet on a Tacnet and press Add friend there.</p>
+        </form>
+        <div class="row"><button type="button" id="add" class="small">Add a friend</button><button type="button" id="add-off" class="small" hidden>Close</button></div>
+      </div></div>
     <div id="tabs" data-wake=".28" data-dim=".8" role="tablist">
       <button type="button" role="tab" id="tab-terms" aria-controls="terms">Terms</button>
-      <button type="button" role="tab" id="tab-log" aria-controls="log">Live log</button>
+      <button type="button" role="tab" id="tab-log" aria-controls="log" title="What you send, and to whom">Monitor</button>
       <button type="button" role="tab" id="tab-ally" aria-controls="ally" hidden>Friend</button>
-      <button type="button" id="leave" class="small" title="Server, callsign and net">Set up</button>
+      <button type="button" id="leave" class="small" title="Another server or callsign">Set up</button><button type="button" id="full" class="small" aria-pressed="false" title="Everything the game says about you, and where each value goes">Advanced</button><button type="button" id="fold" class="small" title="Hides the terms and the log, or shows them again">Hide</button>
     </div>
     <div id="terms" data-wake=".3" data-dim="1" role="tabpanel" aria-labelledby="tab-terms">
       <div id="text" tabindex="0"></div>
       <p id="agree"></p>
     </div>
     <div id="log" data-wake=".3" data-dim=".85" role="tabpanel" aria-labelledby="tab-log">
-      <div id="air"><div class="top"><b id="air-title">Not sending</b><span id="air-info"></span></div><dl id="fields"></dl><p id="with">Sent with it: number, time, signature<span id="signs"></span>.</p></div>
+      <div id="air"><div id="to"></div><p id="with">The server passes it on sealed. It cannot read it, but it sees your internet address and when you send.</p></div>
       <ol id="rows" tabindex="0"></ol>
+      <div id="all">
+        <p class="key"><span class="chip now">Net</span> goes out now <span class="chip">Net</span> goes out when you transmit there <span class="chip seal">Net</span> only your friends can open it</p>
+        <div class="row"><input id="find" type="search" placeholder="Find a value" aria-label="Find a value" spellcheck="false" autocomplete="off"><button type="button" id="only" class="small" aria-pressed="false">Shared only</button></div>
+        <div id="list" tabindex="0"></div>
+        <p class="key">The rest stays on this computer. It is shown to you only, and only while this is open. Close it when you stream: your money is in it.</p>
+      </div>
     </div>
     <div id="ally" role="tabpanel" aria-labelledby="tab-ally" aria-live="assertive">
       <div class="top"><b id="ally-title"></b><strong id="ally-number"></strong></div><p id="ally-text"></p>
@@ -190,6 +202,6 @@
 <div id="strip"><div data-wake=".2" data-dim=".75"><div class="top"><b id="strip-net"></b><span id="strip-note"></span></div><span id="strip-more"></span><button type="button" id="strip-ally" hidden></button><div id="strip-checks"></div></div><button type="button" id="fire-small">Hold to send</button><button type="button" id="off-small" class="off" hidden aria-label="Disconnect. Hold it for one second" title="Disconnect: hold it for one second"><i></i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5V11M7 5.6A8 8 0 1 0 17 5.6"/></svg></button></div>
 <footer data-wake=".86" data-dim=".7"><span id="foot" aria-live="polite">Ready</span><span id="timer">T+00:00</span></footer>
 <div id="glow" aria-hidden="true"></div><div id="surge" aria-hidden="true"></div>
-<div id="wipe" aria-hidden="true"></div><div id="flash" aria-hidden="true"></div>
+<div id="boot" aria-hidden="true"><i></i><i></i><b></b></div><div id="wipe" aria-hidden="true"></div><div id="flash" aria-hidden="true"></div>
 </body>
 </html>

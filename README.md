@@ -2,14 +2,14 @@
 
 # VerseSquawk
 
-VerseSquawk reads Star Citizen's own telemetry and shows your squad live what you fly, how you are doing and, if you want, where you are. Everything is end-to-end encrypted: the server in between passes your messages on, but cannot read them.
+VerseSquawk reads Star Citizen's own telemetry and shows your squad live what you fly, how you are doing and, if you want, where you are. What you send to your squad and your friends is end-to-end encrypted: the server in between passes your messages on, but cannot read them. All stations is a public call to everybody on your shard.
 
 > [!IMPORTANT]
 > **This is a prototype.** What has not been tested yet is listed [below](#not-tested-yet).
 >
 > This project is unofficial and independent. It is neither endorsed nor supported by Roberts Space Industries or Cloud Imperium Games.
 
-![The VerseSquawk window while transmitting: two squad members with ship, condition and location, the squad code, and a live log of what is sent.](docs/images/window.png)
+![The VerseSquawk window while transmitting: two squad members with ship, condition and location, the squad code, and the monitor that says what goes to whom.](docs/images/window.png)
 
 *The window on air, with invented players.*
 
@@ -18,9 +18,10 @@ VerseSquawk reads Star Citizen's own telemetry and shows your squad live what yo
 - **See your squad.** Ship, status, health, hull, shields, fuel and alerts, and the location if they share it.
 - **Join with a short code.** Read out something like `K7M2Q-83TF`, and your squad is in. They need the server's code too, but only once.
 - **Find your friends.** Friends see each other on any server they share, without a squad code.
-- **Know what you send.** The window shows every value before you agree, and logs every message while you are on air.
+- **Know what you send.** The monitor says what goes to whom, and logs every message while you are on air. Its advanced view lists everything the game says about you, and marks what is shared and on which net.
+- **Pick up where you left off.** At the next start, one hold brings back the nets you were last on air with.
 - **See everybody at once.** The [Board](board/README.md) is a second window for big groups, and an example of what the API can do.
-- **Build on it.** A read-only API on your own computer offers your contacts in the shape of the game's telemetry. A demo mode fills it with made-up players, so you can test an overlay alone. A mirror passes on your own telemetry unchanged, so tools made for the game work with it as they are.
+- **Build on it.** A read-only API on your own computer offers your contacts in the shape of the game's telemetry. A demo mode fills it with as many made-up players as you like, so you can test an overlay alone, or see them in the Board. A mirror passes on your own telemetry unchanged, so tools made for the game work with it as they are.
 - **Stay up to date.** Client and server tell you about a new version, and install it when you say so.
 
 From the game it reads only the telemetry, the passphrase for it from the game's settings, and the shard from the game's log. It never presses anything in the game by itself. Only if you switch it on in the mirror, other programs on your computer can.
@@ -29,9 +30,9 @@ From the game it reads only the telemetry, the passphrase for it from the game's
 
 | Net | Who can read you | Always sent | You choose |
 |---|---|---|---|
-| **Tacnet**, a squad's own radio net | Everyone who came in with the squad code, up to 32 people | Callsign, ship, status, condition. Your in-game handle, sealed for friends | Location, handle for everyone |
-| **IFF**, identification friend or foe | Only friends who added each other | In-game handle | Callsign, ship, location |
 | **All stations**, the call to everybody who listens | Strangers: everyone with VerseSquawk on your shard and server, up to 100 people | That somebody is there | Callsign, location |
+| **IFF**, identification friend or foe | Only friends who added each other | In-game handle | Callsign, ship, location |
+| **Tacnet**, a squad's own radio net | Everyone who came in with the squad code, up to 32 people | Callsign, ship, status, condition. Your in-game handle, sealed for friends | Location, handle for everyone |
 
 You can be on all nets at once. Each has its own agreement and its own off switch.
 
@@ -39,12 +40,15 @@ For All stations, VerseSquawk looks up your shard in the game's log. In the menu
 
 ## You stay in control
 
-1. **Read the terms, then hold the button to agree.** This connects you. The squad sees that somebody is there, but not who.
-2. **Hold again to transmit.** If you let go early, nothing is sent.
-3. **Press once to stop.** To transmit again, you have to hold again.
-4. **Hold *Disconnect* for a second to leave.** It is right beside the big button.
+1. **Read the terms, then hold the switch of the net to agree.** This connects you, also without the game running. The squad sees that somebody is there, but not who.
+2. **Hold the big button to transmit.** If you let go early, nothing is sent.
+3. **Press it once to stop.** To transmit again, you have to hold again.
+4. **Hold the switch for a second to disconnect.**
 
-Nothing starts by itself, and you have to agree again after every disconnect.
+Nothing is sent before you have held a button for it, and you have to agree again after every disconnect. Two things save you a hold, and the terms name both:
+
+- **The game is back within 2 minutes,** for example after a crash. The transmission goes on by itself, with a sound. On All stations only on the same shard.
+- **The last state at the next start.** The window lists what each net would send and to whom. You can leave nets out. One full hold connects them and puts them on air. It asks once: if you say no, it forgets them.
 
 ## Security
 
@@ -106,7 +110,7 @@ A CDN or proxy sees internet addresses, times and amounts of data.
 
 ## Build and try it
 
-You need Windows, [Rust](https://rustup.rs) and Star Citizen with telemetry switched on in its settings.
+You need Windows and [Rust](https://rustup.rs). To transmit, you also need Star Citizen with telemetry switched on in its settings.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File build.ps1
@@ -136,15 +140,15 @@ For a server that others can reach, the terminal client and the API, see the [ma
 
 The client asks GitHub every 15 minutes whether there is a newer version, and the server every 6 hours. GitHub sees your internet address then, and nothing else about you. You can switch it off: in the client's settings, for the server with `--no-update-check`.
 
-Nothing is installed by itself, and nothing without the signature of the project's own security key. So the GitHub account alone is not enough to send you a program. In the client you click *Update now*, and it takes the whole `.zip`. For the server you run:
+Nothing is installed by itself, and nothing without the signature of the project's own security key. So the GitHub account alone is not enough to send you a program. In the client you click *Update now*, and it takes the whole `.zip`. The server has versions and releases of its own, because it changes less often. In the [list of releases](https://github.com/hiaws/VerseSquawk/releases) they are called *VerseSquawk server*. A running server says when there is a newer one. To install it, run this and then start the server again:
 
 ```powershell
 versesquawk-server.exe update
 ```
 
-Version 0.5.0 cannot do that step, because the client came in single files then. Download the `.zip` of 0.5.2 once by hand.
+The client 0.5.0 cannot do that step, because it came in single files then. Download the newest `.zip` once by hand. A server from before 0.6.0 finds only 0.6.0 this way. If there is a newer client by then, download the server once by hand.
 
-Client and server have to speak the same protocol. If they do not, the client says so. The version before stays in the folder `old-version`.
+Client and server need not have the same version, but they have to speak the same protocol. If they do not, the client says so. The version before stays in the folder `old-version`.
 
 ## Not tested yet
 
@@ -152,10 +156,10 @@ Clients on two separate computers, the clients on Linux, and sharing from the ru
 
 ## Licence and credits
 
-VerseSquawk is under the [MIT licence](LICENSE). These parts come from others and keep their own terms:
+VerseSquawk is under the [MIT licence](LICENSE). All licences, also those of the libraries, are inside the programs: `versesquawk-terminal licences` or `versesquawk-server licences` shows them, and they are in [src/licences.txt](src/licences.txt). These parts come from others and keep their own terms:
 
 - `src/http2.rs`, `src/hpack.rs` and part of `src/game.rs`, and the idea of the updates, come from The Star Parable (MIT, see `LICENSE-star-parable`).
-- `src/telemetry.json` is derived from the Star Citizen SDK and falls under its Developer Terms and Licence.
+- `src/telemetry.json` and `src/fields.json` are derived from the Star Citizen SDK and fall under its Developer Terms and Licence.
 - The font is [Oxanium](https://github.com/sevmeyer/oxanium) (SIL Open Font License, see `src/window/oxanium-licence.txt`).
 - The sounds were made with ElevenLabs and synthesized tones, the header picture with Nano Banana.
 

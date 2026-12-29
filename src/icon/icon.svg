@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs><radialGradient id="g" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#7be389" stop-opacity=".42"/><stop offset="1" stop-color="#7be389" stop-opacity="0"/></radialGradient></defs>
+  <path d="M44 6H212L250 44V212L212 250H44L6 212V44Z" fill="#101614" stroke="#3f8f52" stroke-width="10"/>
+  <circle cx="128" cy="128" r="104" fill="url(#g)"/>
+  <!-- The jaws of the big button around a signal: what the window looks like on air. -->
+  <g fill="none" stroke="#7be389" stroke-linecap="butt">
+    <path d="M87 70A72 72 0 0 0 87 186M169 70A72 72 0 0 1 169 186" stroke-width="20"/>
+  </g>
+  <path d="M128 80L176 128L128 176L80 128Z" fill="#7be389"/>
+  <path d="M128 106L150 128L128 150L106 128Z" fill="#101614"/>
+</svg>

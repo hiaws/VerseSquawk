@@ -10,7 +10,7 @@ dist\versesquawk-server.exe
 ```
 
 The server shows a *server code*. Start the client and paste it. On the page of the Tacnet, leave the squad code empty to
-start a squad:
+start a squad. All this works without the game. It has to run only to transmit:
 
 ```powershell
 dist\VerseSquawk\versesquawk.exe
@@ -47,9 +47,9 @@ to, its own hold and cut, and its own temporary id. They can use different serve
 
 | Net | What the name means | Who can read you | Always sent | You choose |
 |---|---|---|---|---|
-| **Tacnet** | Tactical network: a squad's own radio net | Everyone who was let in with the squad code or the invite, up to 32 people | Callsign, ship, status, condition | Location, in-game handle |
-| **IFF** | Identification, friend or foe: how a military transponder tells friends from strangers | Only people who added you and whom you added. No invite | In-game handle | Callsign, ship, location |
 | **All stations** | The radio call to everybody who listens | Strangers: everyone on the same shard and server, up to 100 people | That somebody is there | Callsign, location |
+| **IFF** | Identification, friend or foe: how a military transponder tells friends from strangers | Only people who added you and whom you added. No invite | In-game handle | Callsign, ship, location |
+| **Tacnet** | Tactical network: a squad's own radio net | Everyone who was let in with the squad code or the invite, up to 32 people | Callsign, ship, status, condition | Location, in-game handle |
 
 - On the Tacnet the handle is off for the squad. It always goes along sealed for your friends, and
   nobody else can open it or see who your friends are. The terms say so before you agree.
@@ -65,18 +65,19 @@ to, its own hold and cut, and its own temporary id. They can use different serve
   for that in there. If it cannot find the log, *Game Telemetry Debug Info* helps, under *Options > Comms, FOIP, VR & Head
   Tracking*: then the telemetry says it too.
 - **Comm array disconnected** means that you are on no shard, such as in the menu. You can stay connected. When you enter
-  the game world, it connects by itself, but it never transmits by itself.
+  the game world, it connects by itself. It transmits by itself only if you held *Hold to restore* less than 2 minutes ago.
 - **Who hears you.** Your program works out a room and a key from the shard's ID and the server's certificate
   (Argon2id, on purpose slowly). Only who has the same ID finds the same room.
 - **The server never gets the ID,** and neither the window nor the API shows it. A server that learns the ID in another
   way, for example by playing on that shard, can read along. So can everybody else who learns it.
 - **Treat it as public.** That is why only the callsign and the location can be sent there, and only if you want.
-- **Another shard, or the menu, ends the transmission.** You have to hold the button again to be seen there.
+- **Another shard, or the menu, ends the transmission.** You have to hold the button again to be seen there. Only if the
+  game itself was gone and is back on the same shard within 2 minutes, it goes on.
 
 ## Squads
 
 - **Joining and leaving** happens on the page of the Tacnet. Type or paste a code or an invite there, or leave the field
-  empty for a new squad, and hold the button. *Leave squad* gives up your place, and the field is there again for the
+  empty for a new squad, and hold the switch. *Leave squad* gives up your place, and the field is there again for the
   next one. An invite also works where the first page asks for the server.
 - **The code.** The first five characters are the squad's name, given by the server. The last four are a secret that
   the server never gets. Your program proves that it knows them without showing them (SPAKE2).
@@ -93,7 +94,7 @@ to, its own hold and cut, and its own temporary id. They can use different serve
   without a word. After 5 minutes it is gone. Cutting the transmission removes it at once. With nothing new to say, a
   program is silent for 15 seconds, so up to that is normal: see [MESSAGES.md](MESSAGES.md).
 - **Lost connection.** Your place is kept for 5 minutes (`--seat SECONDS` at the server), and your program comes back by
-  itself. *Disconnect* gives the place up at once.
+  itself. Disconnecting gives the place up at once.
 - **Another choice** of what you share needs a new agreement, but you keep your place meanwhile.
 - **The end.** A squad with nobody in it is deleted. Squads are only in the server's memory, so a restart of the server
   ends them all, and everybody has to join a new one.
@@ -108,11 +109,11 @@ If the server or somebody else swapped the keys on the way, the numbers differ. 
 million to go unnoticed. The number protects you only if you really compare it, and over a channel where you know the
 other's voice.
 
-**By code:** exchange the friend codes on the friends page. Both must add each other. Send them over a channel that you
+**By code:** exchange the friend codes on the page of IFF, with *Add a friend*. Both must add each other. Send them over a channel that you
 trust, because here nothing is compared.
 
 Your contact book is only on your computer, encrypted for your Windows user. For another computer or a new Windows, make a
-backup on the friends page or with `versesquawk-terminal friends backup FILE`. It is encrypted with a password of at least
+backup in the window's settings or with `versesquawk-terminal friends backup FILE`. It is encrypted with a password of at least
 10 characters. Whoever has the file and the password can pretend to be you towards your friends.
 
 ## A server for others
@@ -142,33 +143,66 @@ dist\versesquawk-server.exe --cloudflare --address https://squawk.example.org
 **Limits:** 40 connections and 4 squads for each address, 256 squads, 100 people on IFF and 100 on each shard, of whom at
 most 4 from one address. Too many knocks at a squad or too much data are refused as well.
 
-**Updates:** `versesquawk-server update` gets the newest version from GitHub. The server says when there is one, but never
-installs it itself. It takes only versions that are signed with the project's own security key. All squads end when it restarts. If the clients need another version too, they say so.
+**Updates:** The server has versions and releases of its own, and not every new client needs a new server. It asks GitHub at
+the start and every six hours, and says when there is a newer one, but never installs it itself. `versesquawk-server update`
+does that. It takes only versions that are signed with the project's own security key as a server. The new one runs from the
+next start on, and all squads end then. If client and server do not fit together, the client says so. Servers before 0.6.0 look
+for updates among the clients' releases, where 0.6.0 is the last server.
 
 ## The window
 
-1. **Choose a net, a server, and what the others may see.** The optional parts are off. The squad comes on the next page.
-2. **Read the terms and hold the button to agree.** The dark window comes to life with it, and goes dark again if you let go.
-   Then it connects to the server, checks its certificate and goes into the squad. The squad sees that somebody is there,
-   but not who.
-3. **Hold the button again to transmit.** Let go early, and nothing was sent. "Transmitting" comes when the first message
-   is really out.
-4. **Press to cut.** You can transmit again with another full hold, until you disconnect. Another choice
-   disconnects this net, and needs a new agreement.
-5. **Hold *Disconnect* for one second** to end the connection. It is beside the big button, also in the dock, and works
-   in every state. Let go early, and nothing happens. Cutting the transmission never needs a hold.
+1. **Type your callsign and the server's code** on the first page. The game does not have to run.
+2. **Choose a net and what the others may see.** The optional parts are off. The Tacnet has a field for the squad's code.
+3. **Read the terms and hold the net's switch to agree.** The dark window comes to life with it, and goes dark again if you
+   let go. Then it connects to the server, checks its certificate and goes into the squad. The squad sees that somebody is
+   there, but not who.
+4. **Hold the big button to transmit.** Let go early, and nothing was sent. "Transmitting" comes when the first message
+   is really out. This needs the game.
+5. **Press it to cut.** You can transmit again with another full hold, until you disconnect. Another choice of what you
+   share needs a new agreement.
+6. **Hold the switch for one second** to disconnect. In the dock, there is a button for it. Let go early, and nothing
+   happens. Cutting the transmission never needs a hold.
 
+- **The net buttons** show how each net is, also when another one is in front: connected, on air, paused or link lost. The
+  switch, the big button, the terms and the choices belong to the net in front. The contacts and the monitor are for all nets.
+- **The monitor** says for every net what goes to whom, and what you do not share there. Below that is the log: every
+  message as it is sent, with its number and its sealed size. A message goes out when something changes, and every 15
+  seconds otherwise. The log is only in the window's memory, at most 200 lines, and gone when you close it.
+- **Advanced** makes the window wider and lists everything that the game says about you: name, value, and the nets that it
+  goes to. A bright net gets it now, a dim one when you transmit there. What has no net never leaves your computer. Your
+  money is in that list too, so close it when you stream. It is only read while it is open.
+- ***Hide*** closes the terms and the monitor, and the window gets smaller.
+- **IFF** has your friends on its page. Add one by code there, or take one off the list with *Remove*.
 - **The squad code is covered** until you click it, so that it does not show in a stream. *Copy code* works without showing it.
-- **The net buttons** show how each net is, also when another one is in front: connected, on air or link lost. The big
-  button, the terms and the choices belong to the net in front. The contacts and the log are for all nets.
-- **The live log** shows every message as it is sent: the values on air now, the message number and its sealed size, and
-  below them what changed. A message goes out when something changes, and every 15 seconds otherwise. It is only in the window's memory, at most 200 lines, and gone when you close it.
 - **On air** the button breathes, and a wave leaves the scope with every message.
+
+### If the game goes away
+
+The transmission pauses, and the others see that your signal is lost. If the telemetry is back within 2 minutes, it goes
+on by itself, and you hear it. After that you have to hold the button again. All stations goes on only on the same shard.
+A press on the big button ends the waiting. The terms say this before you agree.
+
+### The last state at the next start
+
+When you go on air, the program remembers which nets you were connected to, which of them were on air, and what you shared
+on each. At the next start the window offers this once:
+
+- It lists every net with what it would send and to whom, and the terms of each. Nothing is connected or sent yet.
+- Switch off what you do not want back. For the Tacnet, type the code of a squad to join it. Otherwise it starts a new
+  one, because the code from last time opens nothing any more.
+- **Hold to restore** counts as your agreement for the nets that are switched on. It connects them, and puts those on air
+  that were on air. If the game is not there yet, it waits for it for up to 2 minutes. Let go early, and nothing happened.
+- **No, start normally** forgets it. It is not offered again until you have been on air again.
+
+Windows' setting for fewer animations makes the start a short fade.
+
+### Good to know
+
 - **The colours follow your ship.** The game names the vehicle by class, such as `DRAK_Cutlass_Black`, and the part
   before the first `_` is the maker. On foot it is neutral. The class stays on your computer. The colours are guesses,
   not official ones. Green always means that somebody can see you.
 - **The scope shows who is there, not where.** No directions are sent. Nearer to the middle means heard more recently.
-- **Dock** makes the window a strip, **Wide** puts the log beside the controls, the needle keeps it above the game.
+- **Dock** makes the window a strip, **Wide** puts the monitor beside the controls, the needle keeps it above the game.
 
 The window uses Windows' WebView2. Its page is part of the program: it opens no port, may load nothing from the network,
 and never gets the API's password. The program decides what is sent, with the same code as the terminal client.
@@ -189,8 +223,8 @@ and never gets the API's password. The program decides what is sent, with the sa
 | Strangers cannot follow you | The temporary id is new for every connection on the Tacnet, and for every transmission on IFF and All stations. The permanent id goes only to people whom you add as friends, sealed for them. |
 | Friends recognise you | Both must have added each other. Everybody else sees random bytes. |
 | You notice silent readers | The window and the page count who is connected to the squad without saying who they are, as far as the server is honest. |
-| You decide every time | No autostart. You agree to the terms once per connection, and every transmission needs its own full hold. The terminal needs a keyboard. |
-| Nothing is stored about the squad | The server has no log and no files but its certificate. Squads are in its memory only. The client keeps your id, friends and trusted servers, encrypted for your Windows user. |
+| You decide every time | No autostart. You agree to the terms once per connection, and every transmission needs its own full hold. The terminal needs a keyboard. Two exceptions are in the terms: telemetry that is back within 2 minutes, and one hold at the start that restores what the window lists. |
+| Nothing is stored about the squad | The server has no log and no files but its certificate. Squads are in its memory only. The client keeps your id, friends, trusted servers and the choices of your last transmission, encrypted for your Windows user. No values from the game are among them. |
 
 ## The two ids
 
@@ -234,10 +268,14 @@ and the switch are kept. `--api-port` and `--no-api` count more, for that start.
 **The demo** fills the API with made-up players, so that you can test your program without a squad, a server or the game:
 in the window under *For developers*, or without a window with `versesquawk-terminal demo`. It never starts by itself.
 
+- In the window you choose how many friends, squad members and strangers there are, up to 30 each. *Calm* means that
+  everybody is well, *Battle* that everybody fights, and *Everything* is a bit of all.
+- *Demo in the Board* starts the demo and opens the [Board](../board/README.md) with it.
+
 - Nothing is sent or received. While it is on, only made-up players are in the API, and your real ones are not. The window
   goes on showing the real ones.
 - `demo` is `true` in `/v1/contacts`, and in every `transponder` in `/v1/telemetry`. All callsigns begin with *Demo*.
-- Together they show every case within three and a half minutes:
+- With *Everything* and the numbers that are set at first, they show every case within three and a half minutes:
 
 | Who | What they show |
 |---|---|
@@ -357,7 +395,11 @@ These builds have no window. Add it with `--features window`.
 server in `tests/clients.rs`. `src/http2.rs`, `src/hpack.rs` and part of
 `src/game.rs` come from The Star Parable (MIT, `../LICENSE-star-parable`).
 
-`src/telemetry.json`, the empty frame of the local API, comes from the SDK with `tools/shape.py`.
+`src/telemetry.json`, the empty frame of the local API, comes from the SDK with `tools/shape.py`, and `src/fields.json`, the
+names in the advanced monitor, with `tools/fields.py`. The icon is drawn by `tools/icon.py`.
 
 The window's sounds were made with ElevenLabs sound effects and mixed with synthesized tones. Its font is Oxanium
 (SIL Open Font License, `src/window/oxanium-licence.txt`).
+
+All these licences and those of the libraries are built into the programs: `versesquawk-terminal licences` shows them.
+`tools/licences.py` collects them in `src/licences.txt`.

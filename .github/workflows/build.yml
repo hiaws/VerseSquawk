@@ -23,6 +23,8 @@ jobs:
           cargo check --locked --no-default-features --features friends
           if ($LASTEXITCODE) { exit 1 }
           cargo check --locked --no-default-features --features remote-servers
+          if ($LASTEXITCODE) { exit 1 }
+          cargo check --locked --no-default-features --manifest-path server/Cargo.toml
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: VerseSquawk
@@ -36,3 +38,4 @@ jobs:
         with:
           persist-credentials: false
       - run: cargo test --locked --no-default-features --features friends,remote-servers
+      - run: cargo test --locked --manifest-path server/Cargo.toml

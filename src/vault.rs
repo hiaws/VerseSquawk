@@ -3,6 +3,7 @@
 use crate::codes::{Key, Server};
 use crate::crypto::random;
 use crate::friends::Friend;
+use crate::model::{Choice, Net};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -22,6 +23,25 @@ pub struct Profile {
     /// How the player set the API of the window.
     #[serde(default)]
     pub api: ApiChoice,
+    /// The window hides the terms and the log.
+    #[serde(default)]
+    pub folded: bool,
+    /// The nets as they were when the player last went on air, to offer them once at the next start.
+    /// Never the code of a squad: it is a new one after everybody who leaves.
+    #[serde(default)]
+    pub recall: Vec<Part>,
+}
+
+/// One net of the last transmission.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Part {
+    pub net: Net,
+    /// The address of its server. The certificate is with the trusted ones.
+    pub server: String,
+    pub callsign: String,
+    pub choice: Choice,
+    /// On air, not only connected.
+    pub live: bool,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -39,7 +59,7 @@ impl Drop for Profile {
 
 impl Default for Profile {
     fn default() -> Profile {
-        Profile { secret: crate::FRIENDS.then(random), friends: Vec::new(), servers: BTreeMap::new(), last: None, api: ApiChoice::default() }
+        Profile { secret: crate::FRIENDS.then(random), friends: Vec::new(), servers: BTreeMap::new(), last: None, api: ApiChoice::default(), folded: false, recall: Vec::new() }
     }
 }
 
@@ -201,10 +221,15 @@ mod tests {
         assert!(load::<Profile>(&file).unwrap().is_none());
         let mut profile = Profile::default();
         profile.friends.push(Friend { name: "Somebody".into(), id: [5; 32] });
+        profile.recall.push(Part { net: Net::Iff, server: "http://192.0.2.1".into(), callsign: "Ada".into(), choice: Choice::default(), live: true });
         save(&file, &profile).unwrap();
         save(&file, &profile).unwrap();
         let back: Profile = load(&file).unwrap().unwrap();
-        assert!(back.secret == profile.secret && back.friends[0].name == "Somebody");
+        assert!(back.secret == profile.secret && back.friends[0].name == "Somebody" && back.recall == profile.recall);
+        // One from before 0.6.0 knows nothing of the last state.
+        let mut old = serde_json::to_value(&profile).unwrap();
+        old.as_object_mut().unwrap().remove("recall");
+        assert!(serde_json::from_value::<Profile>(old).unwrap().recall.is_empty());
         let raw = std::fs::read(&file).unwrap();
         assert!(!cfg!(windows) || !raw.windows(8).any(|part| part == b"Somebody"));
         std::fs::write(&file, &raw[..raw.len() / 2]).unwrap();

@@ -6,7 +6,7 @@ pub mod backup;
 pub mod codes;
 pub mod comms;
 pub mod crypto;
-mod demo;
+pub mod demo;
 pub mod friends;
 pub mod game;
 mod gamelog;
@@ -18,6 +18,7 @@ pub mod mirror;
 pub mod model;
 pub mod pace;
 mod port;
+pub mod readout;
 pub mod relay;
 pub mod official;
 pub mod roster;
@@ -34,6 +35,14 @@ pub mod wire;
 pub const FRIENDS: bool = cfg!(feature = "friends");
 /// Whether this build can use servers on other computers.
 pub const REMOTE_SERVERS: bool = cfg!(feature = "remote-servers");
+
+/// Our licence and those of everything that is built into the programs. tools/licences.py makes it.
+pub const LICENCES: &str = include_str!("licences.txt");
+
+/// For the command `licences`. Whoever stops reading halfway causes no error.
+pub fn show_licences() {
+    let _ = std::io::Write::write_all(&mut std::io::stdout(), LICENCES.as_bytes());
+}
 
 /// Makes sure that Ctrl+C arrives. Windows lets a program inherit "ignore Ctrl+C" from the one
 /// that started it, and then the player could not stop the sharing with it.

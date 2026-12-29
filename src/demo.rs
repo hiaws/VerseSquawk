@@ -5,18 +5,54 @@ use crate::api::{lock, Board, Group, Seat};
 use crate::codes::Key;
 use crate::model::{Alert, Beacon, Condition, Craft, Mode, Net, Role, Status, System};
 use crate::roster::{Member, Roster};
+use serde::Deserialize;
 use std::time::{Duration, Instant};
+
+/// Who plays, and how much happens to them. The usual ones show every case that there is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Cast {
+    pub friends: u8,
+    /// Besides the friends who are in the squad, too.
+    pub squad: u8,
+    pub strangers: u8,
+    pub variety: Variety,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Variety {
+    /// They stand, fly and land. Everybody is well and connected.
+    Calm,
+    /// Every case: fights, jumps, going down, a lost connection.
+    Mixed,
+    /// Everybody fights, and many go down.
+    Battle,
+}
+
+/// Of each kind. With their friends, more would not fit into a squad.
+const MOST: u8 = 30;
+
+impl Default for Cast {
+    fn default() -> Cast {
+        Cast { friends: 3, squad: 5, strangers: 2, variety: Variety::Mixed }
+    }
+}
 
 pub struct Demo {
     pub board: Board,
     seats: [Seat; 3],
     began: Instant,
+    cast: Cast,
 }
+
+/// The one who is on all nets.
+const NOMAD: u8 = 5;
 
 /// The temporary id of somebody on a net. A new life is a new id, as after joining again.
 fn id(net: Net, who: u8, life: u64) -> Key {
-    let mut id = [0xd0 + who; 32];
-    (id[0], id[31]) = (net as u8, life as u8);
+    let mut id = [0xd0; 32];
+    (id[0], id[1], id[31]) = (net as u8, who, life as u8);
     id
 }
 
@@ -47,29 +83,69 @@ fn fighter(t: u64, name: &str, role: Role) -> Beacon {
 }
 
 /// Walks, floats, goes down, is dead, and starts again.
-fn walker(t: u64) -> Beacon {
+fn walker(t: u64, name: &str) -> Beacon {
     let t = t % 120;
     let (status, hp) = match t { 0..=39 => (Status::OnFoot, 100), 40..=69 => (Status::Eva, 100), 70..=84 => (Status::OnFoot, slide(t, 70, 84, 100, 8)), 85..=99 => (Status::Downed, 5), 100..=109 => (Status::Dead, 0), _ => (Status::OnFoot, 100) };
     let alert = (70..85).contains(&t).then_some(Alert::Damage);
-    somebody("Comet", None, Some("Pyro > Ruin Station"), status, Condition { hp: Some(hp), alert, ..Condition::default() })
+    somebody(name, None, Some("Pyro > Ruin Station"), status, Condition { hp: Some(hp), alert, ..Condition::default() })
 }
 
 /// Flies, jumps with a destination and a countdown, and lands.
-fn traveller(t: u64) -> Beacon {
+fn traveller(t: u64, name: &str) -> Beacon {
     let t = t % 120;
     let (from, to) = ("Stanton > microTech > New Babbage", "Stanton > Hurston > Everus Harbor");
     let (status, place) = match t { 0..=19 => (Status::Flying, from), 20..=89 => (Status::Quantum, "Stanton"), _ => (Status::Landed, to) };
     let mut craft = craft(100, &[100, 100], Mode::Nav);
     craft.quantum = Some(slide(t, 20, 89, 90, 40));
     if status == Status::Quantum { (craft.destination, craft.eta_s) = (Some("Everus Harbor".into()), Some((90 - t as u32).div_ceil(10) * 10)) }
-    somebody("Granite", Some("MISC Freelancer"), Some(place), status, Condition { hp: Some(100), role: Some(Role::Pilot), craft: Some(craft), ..Condition::default() })
+    somebody(name, Some("MISC Freelancer"), Some(place), status, Condition { hp: Some(100), role: Some(Role::Pilot), craft: Some(craft), ..Condition::default() })
 }
 
+fn landed(name: &str, ship: &str, place: &str) -> Beacon {
+    somebody(name, Some(ship), Some(place), Status::Landed, Condition { hp: Some(100), role: Some(Role::Pilot), craft: Some(craft(100, &[100, 100], Mode::Scm)), ..Condition::default() })
+}
+
+/// Shares hardly anything.
+fn only(name: &str, place: Option<&str>) -> Beacon {
+    Beacon { callsign: name.into(), place: place.map(Into::into), ..Beacon::default() }
+}
+
+const NAMES: [&str; 15] = ["Anchor", "Birch", "Cobalt", "Drift", "Echo", "Flint", "Gale", "Hazel", "Iron", "Juniper", "Kestrel", "Lynx", "Mica", "Needle", "Opal"];
+const SHIPS: [&str; 6] = ["Aegis Gladius", "Anvil Arrow", "RSI Constellation Andromeda", "Crusader C1 Spirit", "MISC Prospector", "Origin 325a"];
+const PLACES: [&str; 5] = ["Stanton > Crusader > Orison", "Stanton > ArcCorp > Area18", "Stanton > Hurston > Lorville", "Pyro > Ruin Station", "Stanton > microTech > New Babbage"];
+
+/// For those who have no part of their own.
+fn name(who: usize) -> String {
+    let round = who / NAMES.len();
+    if round == 0 { NAMES[who].into() } else { format!("{} {}", NAMES[who % NAMES.len()], round + 1) }
+}
+
+/// What somebody does. They do not all do it at the same time.
+fn act(variety: Variety, t: u64, who: usize, name: &str) -> Beacon {
+    let (at, ship, place) = (t + who as u64 * 17, SHIPS[who % SHIPS.len()], PLACES[who % PLACES.len()]);
+    let mut beacon = match (variety, who % 4) {
+        (Variety::Calm, 0) => somebody(name, None, Some(place), Status::OnFoot, Condition { hp: Some(100), ..Condition::default() }),
+        (Variety::Calm, _) if at % 80 < 40 => Beacon { status: Some(Status::Flying), ..landed(name, ship, place) },
+        (Variety::Calm, _) | (Variety::Mixed, 3) => landed(name, ship, place),
+        (Variety::Battle, 0) | (Variety::Mixed, 0) => walker(if variety == Variety::Battle { 40 + at % 70 } else { at }, name),
+        (Variety::Battle, _) => fighter(25 + at % 65, name, Role::Pilot),
+        (_, 1) => fighter(at, name, Role::Pilot),
+        _ => traveller(at, name),
+    };
+    if beacon.ship.is_some() { beacon.ship = Some(ship.into()) }
+    beacon
+}
+
+/// On one net: the number, the life, what they say, the friend's name, and since when nothing was heard
+/// if they are lost.
+type Part = (Net, u8, u64, Beacon, Option<String>, Option<u64>);
+
 impl Demo {
-    pub fn new(now: Instant) -> Demo {
+    pub fn new(cast: Cast, now: Instant) -> Demo {
+        let cast = Cast { friends: cast.friends.min(MOST), squad: cast.squad.min(MOST), strangers: cast.strangers.min(MOST), ..cast };
         let board = Board::default();
         let seats = Net::ALL.map(|net| board.seat(Group { net, roster: Roster::default(), me: None, server: "https://demo.invalid".into(), connected: true, silent: 0, away: 0 }));
-        let demo = Demo { board, seats, began: now };
+        let demo = Demo { board, seats, began: now, cast };
         demo.play(now);
         demo
     }
@@ -77,48 +153,79 @@ impl Demo {
     /// Puts everybody where they are at this moment.
     pub fn play(&self, now: Instant) {
         let t = now.saturating_duration_since(self.began).as_secs();
+        let people = self.people(t);
+        let Cast { squad, variety, .. } = self.cast;
         for seat in &self.seats {
             let mut group = lock(&seat.group);
             let net = group.net;
-            let landed = |name: &str, ship: &str, place: &str| somebody(name, Some(ship), Some(place), Status::Landed, Condition { hp: Some(100), role: Some(Role::Pilot), craft: Some(craft(100, &[100, 100], Mode::Scm)), ..Condition::default() });
-            let known = |beacon: Beacon, handle: &str| Beacon { handle: Some(handle.into()), ..beacon };
-            let only = |name: &str, place: Option<&str>| Beacon { callsign: name.into(), place: place.map(Into::into), ..Beacon::default() };
-            // Number, life, what they say, the friend's name, and since when nothing was heard if they are lost.
-            let mut people: Vec<(u8, u64, Beacon, Option<&str>, Option<u64>)> = Vec::new();
-            let nomad = || known(landed("Nomad", "RSI Zeus Mk II ES", "Pyro > Bloom > Orbituary"), "Demo_Nomad");
-            match net {
-                Net::Tacnet => {
-                    people.push((1, 0, fighter(t, "Falcon", Role::Pilot), Some("Demo friend Falcon"), None));
-                    people.push((2, 0, fighter(t, "Raven", Role::Gunner), None, None));
-                    people.push((3, 0, walker(t), None, None));
-                    people.push((4, 0, traveller(t), None, None));
-                    people.push((5, 0, nomad(), Some("Demo friend Nomad"), None));
-                    people.push((6, 0, only("Demo Ember", None), None, None)); // shares only the callsign
-                    // Loses the connection, is gone, and comes back with another id.
-                    let (life, at) = (t / 150, t % 150);
-                    if at < 120 { people.push((7, life, landed("Harbor", "Argo RAFT", "Stanton > ArcCorp > Area18"), None, at.checked_sub(60))) }
-                }
-                Net::Iff => {
-                    people.push((5, 0, nomad(), Some("Demo friend Nomad"), None));
-                    people.push((8, 0, known(landed("Lantern", "Origin 300i", "Stanton > Hurston > Lorville"), "Demo_Lantern"), Some("Demo friend Lantern"), None));
-                }
-                Net::Stations => {
-                    people.push((5, 0, only("Demo Nomad", None), None, None));
-                    people.push((9, 0, only("Demo Onyx", Some("Stanton > Crusader > Seraphim Station")), None, None));
-                    people.push((10, 0, Beacon::default(), None, None)); // somebody is there, and that is all
-                }
-            }
-            group.roster.members = people.into_iter().map(|(who, life, beacon, friend, lost)| {
+            let people = people.iter().filter(|part| part.0 == net).cloned();
+            group.roster.members = people.map(|(_, who, life, beacon, friend, lost)| {
                 // A sign of life comes every 15 seconds, and at once if something changes.
                 let age = lost.unwrap_or(if matches!(who, 1..=4) { t % 2 } else { (t + u64::from(who) * 4) % 15 });
-                let also = (net == Net::Tacnet && who == 5).then(|| id(Net::Stations, 5, 0));
-                (id(net, who, life), Member { beacon, friend: friend.map(Into::into), heard: now.checked_sub(Duration::from_secs(age)).unwrap_or(now), away: lost.is_some(), also })
+                let also = (net != Net::Stations && who == NOMAD && self.cast.strangers > 0).then(|| id(Net::Stations, NOMAD, 0));
+                (id(net, who, life), Member { beacon, friend, heard: now.checked_sub(Duration::from_secs(age)).unwrap_or(now), away: lost.is_some(), also })
             }).collect();
             let me = if net == Net::Stations { only("Demo Me", None) } else { landed("Me", "Drake Cutlass Black", "Stanton > Hurston > Lorville") };
             group.me = Some((id(net, 0, 0), me));
-            (group.silent, group.away) = if net == Net::Tacnet { (2, usize::from(t % 150 >= 60 && t % 150 < 120)) } else { (0, 0) };
-            group.connected = net != Net::Iff || t % 200 < 185; // for a moment this one has no link
+            let calm = variety == Variety::Calm;
+            (group.silent, group.away) = if net == Net::Tacnet && squad > 0 { (if calm { 0 } else { 2 }, usize::from(squad > 4 && !calm && t % 150 >= 60 && t % 150 < 120)) } else { (0, 0) };
+            group.connected = net != Net::Iff || calm || t % 200 < 185; // for a moment this one has no link
         }
+    }
+
+    /// Everybody, on every net where they are.
+    fn people(&self, t: u64) -> Vec<Part> {
+        let Cast { friends, squad, strangers, variety } = self.cast;
+        let mixed = variety == Variety::Mixed;
+        // Those with a part of their own play it if all kinds of things happen.
+        let say = |part: Beacon, who: usize, name: &str| if mixed { part } else { act(variety, t, who, name) };
+        // Without a squad or strangers, a friend is only on the net for friends.
+        let team = |net: Net| if squad > 0 { net } else { Net::Iff };
+        let mut all: Vec<Part> = Vec::new();
+        for i in 0..friends {
+            let who = usize::from(i);
+            let name = match i { 0 => "Falcon".into(), 1 => "Nomad".into(), 2 => "Lantern".into(), _ => name(who - 3) };
+            let friend = Some(format!("Demo friend {name}"));
+            let part = match i {
+                0 => fighter(t, &name, Role::Pilot),
+                1 => landed(&name, "RSI Zeus Mk II ES", "Pyro > Bloom > Orbituary"),
+                2 => landed(&name, "Origin 300i", "Stanton > Hurston > Lorville"),
+                _ => act(variety, t, who, &name),
+            };
+            let beacon = Beacon { handle: Some(format!("Demo_{}", name.replace(' ', "_"))), ..say(part, who, &name) };
+            let number = match i { 0 => 1, 1 => NOMAD, 2 => 8, _ => 20 + i };
+            // On IFF nobody says how they are.
+            let brief = Beacon { status: None, condition: None, ..beacon.clone() };
+            if team(Net::Tacnet) == Net::Tacnet && (i < 2 || i % 2 == 0 && i > 2) { all.push((Net::Tacnet, number, 0, beacon, friend.clone(), None)) }
+            if i > 0 || squad == 0 { all.push((Net::Iff, number, 0, brief, friend, None)) }
+            if number == NOMAD && strangers > 0 { all.push((Net::Stations, number, 0, only("Demo Nomad", None), None, None)) }
+        }
+        for i in 0..squad {
+            let who = usize::from(i) + 1;
+            let name = match i { 0 => "Raven".into(), 1 => "Comet".into(), 2 => "Granite".into(), 3 => "Ember".into(), 4 => "Harbor".into(), _ => name(who + 1) };
+            let part = match i {
+                0 => fighter(t, &name, Role::Gunner),
+                1 => walker(t, &name),
+                2 => traveller(t, &name),
+                3 => only("Demo Ember", None), // shares only the callsign
+                4 => landed(&name, "Argo RAFT", "Stanton > ArcCorp > Area18"),
+                _ => act(variety, t, who, &name),
+            };
+            // Loses the connection, is gone, and comes back with another id.
+            let (life, at) = if i % 9 == 4 && variety != Variety::Calm { (t / 150, (t + u64::from(i / 9) * 40) % 150) } else { (0, 0) };
+            let number = match i { 0..=2 => i + 2, 3 => 6, 4 => 7, _ => 60 + i };
+            if at < 120 { all.push((Net::Tacnet, number, life, say(part, who, &name), None, at.checked_sub(60).filter(|_| at > 0))) }
+        }
+        for i in 0..strangers {
+            let place = PLACES[usize::from(i) % PLACES.len()];
+            let beacon = match i {
+                0 => only("Demo Onyx", Some("Stanton > Crusader > Seraphim Station")),
+                _ if i % 4 == 1 => Beacon::default(), // somebody is there, and that is all
+                _ => only(&format!("Demo {}", name(usize::from(i) + 7)), (i % 2 == 0).then_some(place)),
+            };
+            all.push((Net::Stations, 100 + i, 0, beacon, None, None));
+        }
+        all
     }
 }
 
@@ -132,7 +239,7 @@ mod tests {
     fn the_demo_shows_every_case_and_marks_everybody() {
         let start = Instant::now();
         let board = Board::default();
-        board.demo(true, start);
+        board.demo(Some(Cast::default()), start);
         let (mut seen, mut ids) = (BTreeSet::new(), BTreeSet::new());
         for t in 0..620 {
             let now = start + Duration::from_secs(t);
@@ -164,11 +271,45 @@ mod tests {
     }
 
     #[test]
+    fn as_many_as_wanted_and_as_much_as_wanted() {
+        let start = Instant::now();
+        for (friends, squad, strangers) in [(0, 0, 0), (4, 0, 0), (0, 3, 0), (0, 0, 9), (3, 5, 2), (30, 30, 30)] {
+            for variety in [Variety::Calm, Variety::Mixed, Variety::Battle] {
+                let board = Board::default();
+                board.demo(Some(Cast { friends, squad, strangers, variety }), start);
+                let (mut statuses, mut names) = (BTreeSet::new(), BTreeSet::new());
+                for t in 0..100 {
+                    let all = board.contacts_json(start + Duration::from_secs(t));
+                    let contacts = all["contacts"].as_array().unwrap();
+                    let count = |is: &dyn Fn(&Value) -> bool| contacts.iter().filter(|c| is(c)).count() as u8;
+                    assert_eq!(count(&|c| c["friend"] == true), friends, "{variety:?}");
+                    let others = count(&|c| c["group"] == true && c["friend"] == false);
+                    assert!(others <= squad && others + 4 >= squad && (variety != Variety::Calm || others == squad), "{others} of {squad}");
+                    assert_eq!(count(&|c| c["group"] == false && c["friend"] == false), strangers);
+                    let ids: BTreeSet<_> = contacts.iter().map(|c| c["id"].as_str().unwrap()).collect();
+                    assert_eq!(ids.len(), contacts.len());
+                    statuses.extend(contacts.iter().filter_map(|c| c["status"].as_str().map(str::to_string)));
+                    names.extend(contacts.iter().filter_map(|c| c["callsign"].as_str().map(str::to_string)));
+                    if variety == Variety::Calm { assert!(contacts.iter().all(|c| c["lost"] == false && c.pointer("/condition/alert").is_none_or(Value::is_null))) }
+                }
+                if squad == 30 {
+                    assert_eq!(statuses.contains("downed"), variety != Variety::Calm);
+                    assert!(names.iter().all(|name| name.is_empty() || name.starts_with("Demo ")));
+                }
+            }
+        }
+        // More than fit are not there.
+        let board = Board::default();
+        board.demo(Some(Cast { friends: 255, squad: 255, strangers: 255, variety: Variety::Calm }), start);
+        assert_eq!(board.contacts_json(start)["contacts"].as_array().unwrap().len(), 90);
+    }
+
+    #[test]
     fn the_demo_never_touches_what_is_real() {
         let board = Board::default();
-        board.demo(true, Instant::now());
+        board.demo(Some(Cast::default()), Instant::now());
         assert!(board.snapshot()["contacts"].as_array().unwrap().is_empty() && board.on_stations().is_none() && board.has_demo());
-        board.demo(false, Instant::now());
+        board.demo(None, Instant::now());
         let all = board.contacts_json(Instant::now());
         assert!(all["demo"] == false && all["contacts"].as_array().unwrap().is_empty() && all["me"].is_null());
     }
