@@ -103,6 +103,7 @@ main{flex:1;min-height:0;display:flex}
 
 #empty{display:none;position:absolute;inset:0;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:20px;text-align:center}
 [data-people=no] #empty{display:flex}
+#unlock:not([hidden]){display:flex;gap:6px}#unlock input{width:300px;height:32px;padding:2px 8px 0;background:var(--plate);border:1px solid var(--frame);color:var(--ink);letter-spacing:0;color-scheme:dark}#unlock-said{color:var(--hot);max-width:460px;text-transform:none;letter-spacing:0}
 #empty p{max-width:460px;color:var(--dim);text-transform:none;letter-spacing:0;font-size:15px;line-height:1.45;white-space:pre-line}
 #demo{height:42px;padding:3px 18px 0;margin-top:8px;border-color:var(--frame);background:var(--btn);font-weight:600}
 #demo:hover{border-color:var(--ink)}
@@ -155,7 +156,7 @@ footer{display:flex;justify-content:space-between;gap:12px;flex:0 0 28px;align-i
 #nets button{position:relative;overflow:hidden;height:26px;padding:2px 9px 0;font-weight:600;color:var(--ink);border-color:var(--frame);background:var(--btn);text-transform:none}#nets button:hover{border-color:var(--ink)}
 #nets .cut{background:var(--hot);border-color:var(--hot);color:var(--on-hot);font-weight:700}#nets .transmit,#nets .connect{border-color:var(--main)}#nets .disconnect,#nets .more button:not(.cut){background:transparent;color:var(--dim);border-color:var(--line)}
 #nets .hold{touch-action:none}.hold u{position:absolute;inset:0 auto 0 0;width:0;background:var(--main)}.hold span{position:relative}#nets .hold span:hover{outline:0}#nets .held{color:var(--ink);border-color:var(--ink)}.held span{mix-blend-mode:difference;color:#fff}
-#nets input{width:190px;height:26px;padding:2px 8px 0;background:var(--plate);border:1px solid var(--frame);letter-spacing:0;user-select:text;color-scheme:dark}#nets output{color:var(--hot);max-width:460px}#nets output:empty{display:none}
+#nets output{color:var(--hot);max-width:460px}#nets output:empty{display:none}
 [data-view=all]{--columns:minmax(142px,1.3fr) 142px minmax(140px,1.3fr) 78px 126px 78px 54px minmax(150px,1.6fr) 126px}
 [data-view=all] #board{padding-top:0}
 [data-view=all] #people{display:flex;flex-direction:column;gap:3px;min-width:1160px}

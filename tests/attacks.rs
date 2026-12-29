@@ -329,16 +329,18 @@ async fn an_address_has_a_limit_and_strangers_get_nothing() {
 }
 
 #[tokio::test]
-async fn the_api_answers_only_with_the_token_and_only_to_this_computer() {
+async fn the_api_answers_only_with_the_passphrase_and_only_to_this_computer() {
     use versesquawk::api;
     let group = api::Group { net: Net::Tacnet, roster: Roster::default(), me: Some(([1; 32], Beacon { callsign: "Ada".into(), ..Beacon::default() })), server: "x:1".into(), connected: true, silent: 0, away: 0, session: None, lead: None };
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let board = api::Board::default();
     let _seat = board.seat(group);
-    let router = api::router(board.clone(), "secret", port);
+    let ((secret, hash), (new, new_hash)) = (versesquawk::control::passphrase(), versesquawk::control::passphrase());
+    let (renew, now) = tokio::sync::watch::channel(hash);
+    let router = api::router(board.clone(), now, port);
     tokio::spawn(async move { axum::serve(listener, router).await });
-    let ask = |method: &'static str, path: &'static str, host: String, more: &'static str| async move {
+    let ask = |method: &'static str, path: &'static str, host: String, more: String| async move {
         let mut socket = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
         socket.write_all(format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n{more}\r\n").as_bytes()).await.unwrap();
         let mut answer = String::new();
@@ -346,18 +348,24 @@ async fn the_api_answers_only_with_the_token_and_only_to_this_computer() {
         answer
     };
     let here = format!("127.0.0.1:{port}");
-    let good = "Authorization: Bearer secret\r\nOrigin: https://example.org\r\n";
-    let answer = ask("GET", "/v1/contacts", here.clone(), good).await;
+    let bring = |secret: &str| format!("Authorization: Bearer {secret}\r\nOrigin: https://example.org\r\n");
+    let good = bring(&secret);
+    let answer = ask("GET", "/v1/contacts", here.clone(), good.clone()).await;
     assert!(answer.starts_with("HTTP/1.1 200") && answer.contains(r#""callsign":"Ada""#), "{answer}");
     assert!(!answer.to_lowercase().contains("access-control-allow"));
-    for wrong in ["", "Authorization: Bearer \r\n", "Authorization: Bearer secre\r\n", "Authorization: Bearer secrets\r\n", "Authorization: secret\r\n"] {
+    let hashed: String = hash.iter().map(|b| format!("{b:02x}")).collect();
+    for wrong in [String::new(), bring(""), bring(&secret[..42]), bring(&format!("{}s", *secret)), bring(&new), bring(&hashed), format!("Authorization: {}\r\n", *secret)] {
         let answer = ask("GET", "/v1/contacts", here.clone(), wrong).await;
         assert!(answer.starts_with("HTTP/1.1 401") && !answer.contains("Ada"), "{answer}");
     }
-    let answer = ask("GET", "/v1/contacts", format!("evil.example.org:{port}"), good).await;
+    let answer = ask("GET", "/v1/contacts", format!("evil.example.org:{port}"), good.clone()).await;
     assert!(answer.starts_with("HTTP/1.1 421") && !answer.contains("Ada"), "{answer}");
-    assert!(ask("POST", "/v1/contacts", here.clone(), good).await.starts_with("HTTP/1.1 405"));
-    let page = ask("GET", "/", here, "").await;
+    assert!(ask("POST", "/v1/contacts", here.clone(), good.clone()).await.starts_with("HTTP/1.1 405"));
+    // A new passphrase counts at once.
+    renew.send_replace(new_hash);
+    assert!(ask("GET", "/v1/contacts", here.clone(), good).await.starts_with("HTTP/1.1 401"));
+    assert!(ask("GET", "/v1/telemetry", here.clone(), bring(&new)).await.starts_with("HTTP/1.1 200"));
+    let page = ask("GET", "/", here, String::new()).await;
     assert!(page.contains("content-security-policy: default-src 'none'") && !page.contains("Ada"));
 }
 

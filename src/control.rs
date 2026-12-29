@@ -17,7 +17,7 @@ use crate::codes::Key;
 use crate::crypto::random;
 use crate::model::Net;
 use crate::switch::{By, Refusal, Switch, What, TOO_LATE};
-use crate::vault;
+use crate::vault::Address;
 use axum::body::Bytes;
 use axum::extract::rejection::BytesRejection;
 use axum::extract::{DefaultBodyLimit, Path as Part, Request, State};
@@ -33,7 +33,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::convert::Infallible;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -56,7 +56,7 @@ pub enum Window {
     Pin(bool),
 }
 
-/// A new passphrase, and what is kept of it.
+/// A new passphrase of VerseSquawk's own, and what is kept of it. It opens the API, the control and the mirror.
 pub fn passphrase() -> (Zeroizing<String>, Key) {
     let text = Zeroizing::new(BASE64URL_NOPAD.encode(&*Zeroizing::new(random::<32>())));
     let hash = hash(text.as_bytes());
@@ -72,9 +72,14 @@ pub(crate) fn fits(given: &[u8], hash_of: &Key) -> bool {
     hash(given).ct_eq(hash_of).into()
 }
 
+/// Whether a request comes with it.
+pub(crate) fn brings(headers: &HeaderMap, hash_of: &Key) -> bool {
+    fits(headers.get(header::AUTHORIZATION).and_then(|v| v.as_bytes().strip_prefix(b"Bearer ")).unwrap_or_default(), hash_of)
+}
+
 /// It runs until this is dropped.
 pub struct Control {
-    file: PathBuf,
+    address: Option<Address>,
     hash: watch::Sender<Key>,
     runtime: Option<tokio::runtime::Runtime>,
 }
@@ -88,9 +93,9 @@ impl Control {
         let hash = watch::channel(hash).0;
         let desk = Desk { switch, board, window: Arc::new(window), hash: hash.subscribe(), port, budget: Arc::new(Mutex::new((REQUESTS, Instant::now()))), streams: Arc::default() };
         let router = router(desk);
-        vault::write_private(file, json!({ "url": format!("http://127.0.0.1:{port}/v1/control") }).to_string().as_bytes()).map_err(failed)?;
+        let address = Some(Address::write(file, &format!("http://127.0.0.1:{port}/v1/control")).map_err(failed)?);
         runtime.spawn(async move { axum::serve(listener, router).await });
-        Ok(Control { file: file.into(), hash, runtime: Some(runtime) })
+        Ok(Control { address, hash, runtime: Some(runtime) })
     }
 
     /// Another passphrase. Whoever has the old one is out at once, also from the streams.
@@ -101,8 +106,8 @@ impl Control {
 
 impl Drop for Control {
     fn drop(&mut self) {
+        self.address = None; // before the port is free for others
         if let Some(runtime) = self.runtime.take() { runtime.shutdown_timeout(Duration::from_secs(1)) }
-        let _ = std::fs::remove_file(&self.file);
     }
 }
 
@@ -168,7 +173,7 @@ impl Desk {
             return Err(Box::new(no(StatusCode::UNSUPPORTED_MEDIA_TYPE, "bad_request", "This needs Content-Type: application/json.")));
         }
         if !self.knows(headers) {
-            return Err(Box::new(no(StatusCode::UNAUTHORIZED, "unauthorized", "This needs the control passphrase from the window of VerseSquawk.")));
+            return Err(Box::new(no(StatusCode::UNAUTHORIZED, "unauthorized", "This needs VerseSquawk's own passphrase, from its settings.")));
         }
         if request.uri().path() != "/v1/control/cut" && !self.has_budget(Instant::now()) {
             return Err(Box::new(no(StatusCode::TOO_MANY_REQUESTS, "too_many", "These are too many requests. A cut still works.")));
@@ -177,8 +182,7 @@ impl Desk {
     }
 
     fn knows(&self, headers: &HeaderMap) -> bool {
-        let given = headers.get(header::AUTHORIZATION).and_then(|v| v.as_bytes().strip_prefix(b"Bearer ")).unwrap_or_default();
-        fits(given, &self.hash.borrow())
+        brings(headers, &self.hash.borrow())
     }
 
     fn has_budget(&self, now: Instant) -> bool {
@@ -311,6 +315,7 @@ async fn finish(State(desk): State<Desk>, Part(id): Part<String>, body: Result<B
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
     use crate::codes::Server;
     use crate::model::Choice;
     use crate::share::{Entry, Plan};

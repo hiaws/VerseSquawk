@@ -2,7 +2,7 @@
 
 A second window for VerseSquawk that shows everybody you receive, from one person to a hundred. It is a small program of its own, made to be shipped next to VerseSquawk, and also an example of what others can build with VerseSquawk's local API.
 
-It only reads. It opens no port, sends nothing to the internet, saves no settings, and changes nothing in VerseSquawk or the game. The one exception are the [buttons for your nets](#buttons-for-your-nets), which are not there until you turn them on in VerseSquawk.
+It only reads. It opens no port, sends nothing to the internet, saves nothing but [the passphrase](#the-passphrase), and changes nothing in VerseSquawk or the game. The one exception are the [buttons for your nets](#buttons-for-your-nets), which are not there until you turn them on in VerseSquawk.
 
 ## Start
 
@@ -18,6 +18,8 @@ It is also in every release of VerseSquawk, and `build.ps1` in the folder above 
 .\target\release\versesquawk-board.exe
 ```
 
+The first time, it asks for [the passphrase](#the-passphrase).
+
 Without VerseSquawk, with made-up contacts. The window says "Simulated" all the time:
 
 ```powershell
@@ -30,6 +32,12 @@ Without VerseSquawk, with made-up contacts. The window says "Simulated" all the 
 | `--home FOLDER` | VerseSquawk's folder, if you started VerseSquawk with `--home` too |
 
 You see others only while you transmit yourself. That is VerseSquawk's rule, not one of this window.
+
+## The passphrase
+
+VerseSquawk lets a program in only with its own passphrase. Make it in VerseSquawk, under *Settings > For developers*, and paste it here. It is shown there only once. If you make a new one, this window asks again.
+
+The Board saves it in the folder `VerseSquawk Board`, next to VerseSquawk's own, and Windows encrypts it for your Windows account. A program that runs under your account can still read it. *Forget passphrase*, in the view **Everything**, deletes it.
 
 ## What it shows
 
@@ -57,16 +65,13 @@ This view shows every value that the API has of the others, one strip for each c
 
 With buttons, you can connect, transmit, cut and disconnect from here, in the view **Everything**. They are not there by default.
 
-1. In VerseSquawk, open *Settings > For developers > Control from other programs*, turn it on, and copy the passphrase.
-2. Paste it at the top of the view **Everything**.
-3. To connect and transmit, allow it in VerseSquawk next to the terms of that net, after each start of VerseSquawk. To cut and disconnect always works.
+1. In VerseSquawk, open *Settings > For developers > Control from other programs* and turn it on. It uses the same passphrase.
+2. To connect and transmit, allow it in VerseSquawk next to the terms of that net, after each start of VerseSquawk. To cut and disconnect always works.
 
 *Cut* works at once. For the others, hold the button until it is full. If you cut in VerseSquawk itself, you have to allow it there again.
 
-The board saves the passphrase in the folder `VerseSquawk Board`, next to VerseSquawk's own, and Windows encrypts it for your Windows account. A program that runs under your account can still read it. *Remove buttons* deletes it.
-
 ## How it uses the API
 
-[src/api.rs](src/api.rs) is all of it: read the address and password from `api.json` in VerseSquawk's folder, then ask `/v1/contacts` once a second. It asks for `/v1/telemetry` only while a contact is open. The password stays in the program and is not given to the page. [src/control.rs](src/control.rs) is all of the buttons, and an example for a program that switches the nets. The page may load nothing from the network, and shows names of other players as plain text only.
+[src/api.rs](src/api.rs) is all of it: read the address from `api.json` in VerseSquawk's folder, then ask `/v1/contacts` once a second with the passphrase. It sends the passphrase only while that file is there, and only to this computer. It asks for `/v1/telemetry` only while a contact is open. The page gives the passphrase to the program and never gets it back. [src/key.rs](src/key.rs) keeps it. [src/control.rs](src/control.rs) is all of the buttons, and an example for a program that switches the nets. The page may load nothing from the network, and shows names of other players as plain text only.
 
 The Oxanium font is under the SIL Open Font License, see [oxanium-licence.txt](../src/window/oxanium-licence.txt). An unofficial fan project, not affiliated with Cloud Imperium Games.

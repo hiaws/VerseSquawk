@@ -5,6 +5,12 @@ main { max-width: 64rem; margin: 0 auto; padding: 3rem 1.5rem; }
 h1 { margin: 0; font-size: 1.75rem; font-weight: 600; }
 #state { margin: .25rem 0 2rem; color: var(--glow); }
 :focus-visible { outline: 2px solid var(--glow); outline-offset: 2px; }
+form[hidden] { display: none; }
+form { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; }
+form p { flex-basis: 100%; margin: 0; max-width: 44rem; color: var(--quiet); font-size: .875rem; }
+input, button { font: inherit; color: var(--ink); background: #16201d; border: 1px solid var(--line); padding: .35rem .75rem; }
+input { width: 22rem; max-width: 100%; }
+button { cursor: pointer; }
 table { width: 100%; border-collapse: collapse; }
 th { text-align: left; font-weight: 400; color: var(--quiet); }
 th, td { padding: .6rem 1rem .6rem 0; border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }

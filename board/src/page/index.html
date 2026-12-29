@@ -32,7 +32,7 @@
     <div id="titles" aria-hidden="true"><span>Callsign</span><span>Ship</span><span>Status</span><span>Health</span><span>Hull</span><span>Shields</span><span>Location</span><span>Heard</span></div>
     <div id="heads" aria-hidden="true"><span>Callsign<i>Handle, friend</i></span><span>Status<i>Seat, alert</i></span><span>Ship<i>Mode, warnings</i></span><span>Health<i>Hull</i></span><span>Shields</span><span>Hydrogen<i>Quantum</i></span><span>Decoys<i>Noise</i></span><span>Location<i>Travels to</i></span><span>Heard on<i>Last heard</i></span></div>
     <div id="people"></div>
-    <div id="empty"><h2></h2><p></p><button type="button" id="demo">Show a demo with 100 contacts</button></div>
+    <div id="empty"><h2></h2><p></p><form id="unlock" hidden><input id="key" type="password" aria-label="VerseSquawk's own passphrase" placeholder="VerseSquawk's own passphrase" autocomplete="off" spellcheck="false"><button type="submit">Use it</button></form><output id="unlock-said" hidden></output><button type="button" id="demo">Show a demo with 100 contacts</button></div>
   </section>
   <aside id="detail" aria-label="Contact" hidden>
     <div id="plate"><b id="d-name"></b><button type="button" id="d-close" class="small icon" aria-label="Close this contact"><svg viewBox="0 0 12 12"><path d="M1.5 1.5L10.5 10.5M10.5 1.5L1.5 10.5"/></svg></button></div>

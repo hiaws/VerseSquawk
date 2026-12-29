@@ -7,8 +7,14 @@
 <main>
   <header>
     <h1>VerseSquawk</h1>
-    <p id="state" role="status">Looking for your contacts.</p>
+    <p id="state" role="status">Your contacts are behind a passphrase.</p>
   </header>
+  <form id="ask" hidden>
+    <label for="key">VerseSquawk's own passphrase</label>
+    <input id="key" type="password" autocomplete="off" spellcheck="false">
+    <button type="submit">Show</button>
+    <p>You make it in VerseSquawk's settings, under For developers, or with <code>versesquawk-terminal passphrase</code>. This page forgets it when you close or reload it.</p>
+  </form>
   <p id="silent" hidden></p>
   <table id="list" hidden>
     <thead><tr><th>Callsign<th>Status<th>Ship<th>Location<th>Condition<th>Heard</thead>

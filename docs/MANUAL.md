@@ -294,7 +294,7 @@ Windows' setting for fewer animations makes the start a short fade.
 - **Dock** makes the window a strip, **Wide** puts the contacts and the log beside the controls, the needle keeps it above the game.
 
 The window uses Windows' WebView2. Its page is part of the program: it opens no port, may load nothing from the network,
-and never gets the API's password. The program decides what is sent, with the same code as the terminal client.
+and gets VerseSquawk's own passphrase only when you make a new one, to show it once. The program decides what is sent, with the same code as the terminal client.
 
 ## What it promises
 
@@ -344,19 +344,40 @@ game's telemetry only needs another port:
 - Switch it on in the window's settings, or run `versesquawk-terminal mirror`. It is off at every start.
 - **It has everything in it,** also your money and CrimeStat, which VerseSquawk sends to nobody, unless you choose it for a friend. That is why it asks
   for a passphrase, and why it is open to this computer only.
-- **VerseSquawk's own passphrase** is the one of "Control from other programs". It works here also while that is off. Make it
-  there, or in the settings below the mirror's switch. It is shown once. When the game makes a new passphrase, ours stays the
-  same: the streams end with `UNAVAILABLE`, and the next try works. A new one of ours ends the streams that came with the old
-  one with `UNAUTHENTICATED`. Whoever has it can read all of your telemetry while the mirror is on.
+- **[VerseSquawk's own passphrase](#versesquawks-own-passphrase)** works here too. When the game makes a new passphrase, ours
+  stays the same: the streams end with `UNAVAILABLE`, and the next try works. A new one of ours ends the streams that came with
+  the old one with `UNAUTHENTICATED`. Whoever has it can read all of your telemetry while the mirror is on.
 - Any number of programs share one connection to the game. If the game ends, they get `UNAVAILABLE`, as from the game.
 - Actions, such as the landing gear, are a switch of their own (`mirror --actions`). VerseSquawk presses nothing by itself.
 - It needs no server and no net. Nothing leaves your computer.
 
+## VerseSquawk's own passphrase
+
+One passphrase for all of your programs on this computer. It opens the API, the control and the mirror. The game's own
+passphrase opens the mirror only.
+
+- Make it in the window, under *Settings > For developers*, or with `versesquawk-terminal passphrase` while the window is
+  closed. The first click on something that needs one, such as the switch of the API, makes it as well.
+- **It is shown once.** VerseSquawk keeps only its hash, encrypted for your Windows user. If you have lost it, make a new one.
+- **A new one ends the old one at once**, everywhere: all programs that use it need the new one, and what they may do on your
+  nets ends. Programs with the game's passphrase stay on the mirror. What runs in a terminal keeps the old one until you
+  start it again.
+- **Whoever has it** can read who is there, cut your nets while the control is on, and read all of your telemetry while the
+  mirror is on, also your money. To connect and transmit, they still need your yes in the window.
+- Without a passphrase, the API and the control stay closed. The nets do not need one.
+- A backup of your friends does not contain it.
+
 ## The API on this computer
 
-While a net is connected, `%LOCALAPPDATA%\VerseSquawk\api.json` holds `url` and `token`. Read only, and every request needs
-`Authorization: Bearer <token>`. The token is a new one every time. Without a transmission there is nobody in it, not even
-you.
+It is open while a net is connected or the demo is on, if there is [a passphrase](#versesquawks-own-passphrase). Then
+`%LOCALAPPDATA%\VerseSquawk\api.json` holds the address as `url`, and no secret. Read only, and every request needs
+`Authorization: Bearer <passphrase>`. Without a transmission there is nobody in it, not even you.
+
+**Send the passphrase only while the file is there, and only to `127.0.0.1`.** At any other time, something else could listen
+on that port. A `401` means that there is a new passphrase.
+
+The address without a path is a simple page for your browser. It asks for the passphrase, and forgets it when you close or
+reload it. If the browser offers to save it, decline.
 
 In the window, *Settings > For developers* has a switch for the API, its port, an example to copy, and the demo. The port
 and the switch are kept. `--api-port` and `--no-api` count more, for that start.
@@ -463,8 +484,9 @@ in the window under *For developers*, or without a window with `versesquawk-term
 For a Stream Deck and the like: other programs on this computer can switch the nets. It is off by default, and never presses
 anything in the game. Not tested yet with the Stream Deck software itself.
 
-1. *Settings > For developers > Control from other programs*: switch it on. The window shows a passphrase once. Paste it into
-   the settings of the other program. VerseSquawk keeps only its hash, encrypted for your Windows user.
+1. *Settings > For developers > Control from other programs*: switch it on. If there is no
+   [passphrase](#versesquawks-own-passphrase) yet, the window makes one and shows it once. Paste it into the settings of the
+   other program.
 2. At the end of the terms of a net, hold **Hold to allow other programs** with the mouse. That is for this net and these
    terms, until you close VerseSquawk. *Hold to restore* can do it for all nets that it lists.
 3. From then on, the other program can connect and transmit there as often as you press its keys.
@@ -480,8 +502,8 @@ anything in the game. Not tested yet with the Stream Deck software itself.
 - A corner on the button of a net shows that other programs may switch it. While you are on air and in the settings, there
   is a *Cut* button at the top.
 - Only one VerseSquawk at a time has the control. A second one says so.
-- The [Board](../board/README.md) can be such a program. Its view *Everything* asks for the passphrase once the control is
-  on, and then has buttons for your nets. It keeps the passphrase encrypted for your Windows user.
+- The [Board](../board/README.md) can be such a program. It asks for the passphrase once, and its view *Everything* has
+  buttons for your nets while the control is on. It keeps the passphrase encrypted for your Windows user.
 
 | They can | It needs |
 |---|---|
@@ -499,7 +521,7 @@ keeps it. It protects you from websites, other users of the computer, and mistak
 
 `%LOCALAPPDATA%\VerseSquawk\control.json` holds `url`, and not the passphrase. It is there only while the control is open, so
 **send the passphrase only while the file is there**. Every request needs `Authorization: Bearer <passphrase>`, and every `POST`
-needs `Content-Type: application/json` and a body. The token of `api.json` does not work here, nor this passphrase there.
+needs `Content-Type: application/json` and a body. It is the same passphrase as for the API.
 
 ```
 GET  /v1/control                    how each net is
@@ -567,8 +589,9 @@ These builds have no window. Add it with `--features window`.
 - **A dishonest server** can hide that somebody has gone, or ignore that you take them out, so that they go on reading. Who
   shows no sign of life for about 8 minutes is named in the log. Then start a new squad. It can also hide wrong tries at the code from the
   squad. With the help of all others in a full squad, that makes about 1 in 6,800 instead of 1 in 210,000.
-- `api.json` holds the password of the local API. If you move it out of your own folder with `--home`, other users of the
-  computer may be able to read it.
+- If VerseSquawk crashes or is killed, `api.json` and `control.json` stay until its next start. A program that then sends the
+  passphrase to that address could give it to whatever listens there now, such as a program of another user of this computer.
+- One passphrase opens the API, the control and the mirror. A program that should only show contacts gets one that can do more.
 - The alerts for missiles, fire and damage were checked against recordings without a fight only.
 - If you use two nets on one server, it can tell from the address and the times that both are you.
 - The server sees *when* something changes. Many messages in a short time look like a fight.

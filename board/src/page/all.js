@@ -145,9 +145,8 @@ const desk = { on: false, locked: false, old: false, state: null, hold: null, te
 const STATES = { off: 'Off', connecting: 'Connecting', connected: 'Connected', on_air: 'On air', paused: 'On air, paused', waiting: 'Waits for the game', link_lost: 'Link lost' };
 const act = (what, more = {}) => tell('control', { act: { act: what, ...more } });
 function around_all() {
-  const nets = s.all?.nets ?? {}, own = desk.state?.nets, ids = own ? Object.keys(NETS) : Object.keys(nets).filter((id) => nets[id]), key = JSON.stringify([ids.map((id) => [id, nets[id], own?.[id]]), desk.on, desk.locked, desk.old, desk.text]);
-  const typing = desk.on && desk.locked && document.activeElement?.closest('#nets input');
-  feed(); if (desk.hold || typing || key === desk.key) return;
+  const nets = s.all?.nets ?? {}, own = desk.state?.nets, ids = own ? Object.keys(NETS) : Object.keys(nets).filter((id) => nets[id]), key = JSON.stringify([ids.map((id) => [id, nets[id], own?.[id]]), desk.on, desk.locked, desk.text, !!s.off]);
+  feed(); if (desk.hold || key === desk.key) return;
   desk.key = key;
   $('nets').replaceChildren(...ids.map((id) => {
     const n = nets[id], mine = own?.[id], live = mine ? mine.state === 'on_air' : n.connected && n.on_air, broken = mine ? mine.state === 'link_lost' : !n.connected;
@@ -155,7 +154,7 @@ function around_all() {
     return make('div', { className: broken ? 'broken' : live ? 'live' : '' }, make('b', { textContent: NETS[id] ?? id }),
       mine ? say(STATES[mine.state] ?? mine.state, `nets.${id}.state`, mine.state, 'State') : broken ? say('Link lost', `nets.${id}.connected`, false, 'Connected') : say(n.on_air ? 'On air' : 'Connected', `nets.${id}.on_air`, n.on_air, 'On air'),
       ...['silent', 'away', 'muted'].filter((key) => n?.[key]).map((key) => say(`${n[key]} ${key}`, `nets.${id}.${key}`, n[key], key[0].toUpperCase() + key.slice(1))), ...(n?.lead ? [say('You lead', `nets.${id}.lead`, true, 'You lead')] : []), ...(mine ? buttons(id, mine) : []));
-  }), ...(desk.on ? [more()] : []));
+  }), ...(!s.demo && !desk.locked && (desk.on || !s.off) ? [more()] : []));
 }
 function buttons(id, { state, grant }) {
   const all = [], may = grant === 'given';
@@ -178,27 +177,21 @@ function release(b) {
 }
 function more() {
   const e = make('div', { className: 'more' }), say = make('output', { textContent: desk.text });
-  if (desk.locked) {
-    const field = make('input', { type: 'password', placeholder: desk.old ? 'New control passphrase' : 'Control passphrase', autocomplete: 'off', spellcheck: false }), go = make('button', { type: 'button', textContent: 'Show the buttons' }); field.ariaLabel = 'Control passphrase from VerseSquawk';
-    go.onclick = () => { const passphrase = field.value; field.value = ''; go.focus(); act('unlock', { passphrase }); go.blur(); }; field.onkeydown = (k) => { if (k.key === 'Enter') go.click(); };
-    e.append(field, go);
-  } else {
-    if (Object.values(desk.state?.nets ?? {}).filter((n) => ['on_air', 'paused', 'waiting', 'link_lost'].includes(n.state)).length > 1) { const b = make('button', { type: 'button', className: 'cut', textContent: 'Cut all' }); b.onclick = () => act('cut'); e.append(b); }
-    const forget = make('button', { type: 'button', textContent: 'Remove buttons', title: 'Forgets the passphrase on this board' }); forget.onclick = () => act('forget'); e.append(forget);
-  }
-  e.append(say); return e;
+  if (Object.values(desk.state?.nets ?? {}).filter((n) => ['on_air', 'paused', 'waiting', 'link_lost'].includes(n.state)).length > 1) { const b = make('button', { type: 'button', className: 'cut', textContent: 'Cut all' }); b.onclick = () => act('cut'); e.append(b); }
+  const forget = make('button', { type: 'button', textContent: 'Forget passphrase', title: 'This window then shows nobody until you give it the passphrase again' }); forget.onclick = () => act('forget');
+  e.append(forget, say); return e;
 }
 const desked = {
   control(m) {
     const was = desk.on; Object.assign(desk, { on: m.on, locked: !!m.locked, old: !!m.old, state: m.state ?? null }); if (!m.on && desk.hold) { clearTimeout(desk.hold.timer); desk.hold = null; }
-    if (was !== m.on) draw(); else if (s.view === 'all') around_all();
+    if (was !== m.on || s.off) draw(); else if (s.view === 'all') around_all();
   },
   hold(m) {
     const { hold } = desk; if (m.text) { if (hold) release(hold.b); return desked.said(m); }
     if (!hold) return act('finish'); // the player has let go before VerseSquawk answered
     hold.b.firstChild.animate([{ width: '0%' }, { width: '100%' }], { duration: m.ready_ms, fill: 'forwards' }); hold.timer = setTimeout(() => release(hold.b), m.ready_ms + 60);
   },
-  said(m) { desk.text = m.text; clearTimeout(desk.quiet); desk.quiet = setTimeout(() => { desk.text = ''; if (s.view === 'all') around_all(); }, 9000); if (s.view === 'all') around_all(); }
+  said(m) { const say = (text) => { desk.text = text; if (s.off) draw(); else if (s.view === 'all') around_all(); }; clearTimeout(desk.quiet); desk.quiet = setTimeout(() => say(''), 9000); say(m.text); }
 };
 
 // ---- where a value is in the API

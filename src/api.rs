@@ -3,19 +3,20 @@
 //!
 //!   GET http://127.0.0.1:8480/v1/contacts    who is there, in short
 //!   GET http://127.0.0.1:8480/v1/telemetry   the same people in the shape of the game's own telemetry
-//!   Authorization: Bearer <token>
+//!   Authorization: Bearer <VerseSquawk's own passphrase>
 //!
-//! The address and the token are in the file api.json in the client's folder while it runs. The
-//! token keeps out websites, and other users of this computer.
+//! The address is in the file api.json in the client's folder while this is open, and the passphrase is not. It keeps
+//! out websites, and other users of this computer. Without one, the API does not open. See `control::passphrase`.
 use crate::codes::Key;
-use crate::crypto::{random, Session};
+use crate::control;
+use crate::crypto::Session;
 use crate::demo::{Cast, Demo};
 use crate::friends::Friend;
 use crate::model::{Beacon, Condition, Net, Status};
 use crate::names::{Likeness, Look, Taken};
 use crate::official::{self, About};
 use crate::roster::{Gift, Member, Roster};
-use crate::vault;
+use crate::vault::Address;
 use crate::wire::Also;
 use axum::extract::{Request, State};
 use axum::http::{header, HeaderMap, HeaderName, StatusCode};
@@ -25,11 +26,12 @@ use axum::{routing::get, Json, Router};
 use data_encoding::BASE64URL_NOPAD;
 use serde::{Serialize, Serializer};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs::File;
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
-use subtle::ConstantTimeEq;
+use tokio::sync::watch;
 
 pub const PORT: u16 = 8480;
 pub const NO_NAME: &str = "No name";
@@ -444,11 +446,33 @@ impl Board {
     }
 }
 
+/// The right to say where the API is. The window and the terminal client can run at the same time with one folder, and
+/// only one of them can have it. Windows gives the lock back even after a crash.
+pub struct Place {
+    file: PathBuf,
+    _held: File,
+}
+
+impl Place {
+    /// Also takes away the address that a crashed program has left: somebody else may listen there now.
+    pub fn take(home: &Path) -> Result<Place, String> {
+        let failed = |e: std::io::Error| format!("{}: {e}", home.display());
+        std::fs::create_dir_all(home).map_err(failed)?;
+        let held = File::create(home.join("api.lock")).map_err(failed)?;
+        if held.try_lock().is_err() { return Err("Another VerseSquawk that runs has the API.".into()) }
+        let file = home.join("api.json");
+        let _ = std::fs::remove_file(&file);
+        Ok(Place { file, _held: held })
+    }
+}
+
 /// The page and API while at least one net runs, see `open`.
 pub struct Local {
     pub url: String,
-    file: PathBuf,
+    address: Option<Address>,
+    hash: watch::Sender<Key>,
     runtime: Option<tokio::runtime::Runtime>,
+    _place: Place,
 }
 
 /// The port for the page and API, already open, so that a taken port is noticed before the player agrees.
@@ -460,36 +484,43 @@ pub fn open_door(port: Option<u16>) -> Result<Door, String> {
     Ok((port, listener.map_err(|e| format!("Port {port} cannot be used: {e}\nTry another one: for the window in its settings, under For developers, for the terminal with --api-port."))?))
 }
 
-pub fn open(file: &Path, (port, listener): Door, board: Board) -> Result<Local, String> {
+/// `hash` is that of the passphrase.
+pub fn open(place: Place, (port, listener): Door, hash: Key, board: Board) -> Result<Local, String> {
     let failed = |e: std::io::Error| format!("The page on this computer cannot be opened: {e}");
-    let token = BASE64URL_NOPAD.encode(&random::<24>());
     let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().map_err(failed)?;
     listener.set_nonblocking(true).map_err(failed)?;
     let listener = { let _inside = runtime.enter(); tokio::net::TcpListener::from_std(listener).map_err(failed)? };
-    let about = serde_json::json!({ "url": format!("http://127.0.0.1:{port}/v1/contacts"), "token": token });
-    vault::write_private(file, about.to_string().as_bytes()).map_err(failed)?;
-    let router = router(board, &token, port);
+    let hash = watch::channel(hash).0;
+    let router = router(board, hash.subscribe(), port);
+    let address = Some(Address::write(&place.file, &format!("http://127.0.0.1:{port}/v1/contacts")).map_err(failed)?);
     runtime.spawn(async move { axum::serve(listener, router).await });
-    Ok(Local { url: format!("http://127.0.0.1:{port}/#token={token}"), file: file.into(), runtime: Some(runtime) })
+    Ok(Local { url: format!("http://127.0.0.1:{port}/"), address, hash, runtime: Some(runtime), _place: place })
+}
+
+impl Local {
+    /// Another passphrase. The old one opens nothing any more.
+    pub fn renew(&self, hash: Key) {
+        self.hash.send_replace(hash);
+    }
 }
 
 impl Drop for Local {
     fn drop(&mut self) {
+        self.address = None; // before the port is free for others
         if let Some(runtime) = self.runtime.take() { runtime.shutdown_timeout(Duration::from_secs(1)) }
-        let _ = std::fs::remove_file(&self.file);
     }
 }
 
 #[derive(Clone)]
 struct Api {
     board: Board,
-    token: Arc<str>,
+    hash: watch::Receiver<Key>,
     port: u16,
 }
 
-pub fn router(board: Board, token: &str, port: u16) -> Router {
+pub fn router(board: Board, hash: watch::Receiver<Key>, port: u16) -> Router {
     let file = |kind: &'static str, text: &'static str| get(move || async move { ([(header::CONTENT_TYPE, kind)], text) });
-    let api = Api { board, token: token.into(), port };
+    let api = Api { board, hash, port };
     Router::new()
         .route("/", file("text/html; charset=utf-8", include_str!("viewer/index.html")))
         .route("/viewer.js", file("text/javascript; charset=utf-8", include_str!("viewer/viewer.js")))
@@ -510,8 +541,7 @@ async fn telemetry(State(api): State<Api>, headers: HeaderMap) -> Response {
 
 impl Api {
     fn allowed(&self, headers: &HeaderMap, answer: impl FnOnce(&Board) -> Response) -> Response {
-        let given = headers.get(header::AUTHORIZATION).and_then(|v| v.as_bytes().strip_prefix(b"Bearer ")).unwrap_or_default();
-        if bool::from(given.ct_eq(self.token.as_bytes())) { answer(&self.board) } else { StatusCode::UNAUTHORIZED.into_response() }
+        if control::brings(headers, &self.hash.borrow()) { answer(&self.board) } else { StatusCode::UNAUTHORIZED.into_response() }
     }
 }
 
@@ -549,6 +579,26 @@ mod tests {
 
     fn beacon(callsign: &str, handle: Option<&str>, ship: Option<&str>, status: Option<Status>) -> Beacon {
         Beacon { callsign: callsign.into(), handle: handle.map(Into::into), ship: ship.map(Into::into), status, ..Beacon::default() }
+    }
+
+    #[test]
+    fn the_address_is_there_only_while_the_api_is_open() {
+        let home = std::env::temp_dir().join(format!("versesquawk-api-{}", std::process::id()));
+        let file = home.join("api.json");
+        std::fs::create_dir_all(&home).unwrap();
+        // One that a crashed program has left. Whoever comes next takes it away, also without opening anything.
+        std::fs::write(&file, "old").unwrap();
+        drop(Place::take(&home).unwrap());
+        assert!(!file.exists());
+        let ((secret, hash), door) = (control::passphrase(), (0, TcpListener::bind("127.0.0.1:0").unwrap()));
+        let local = open(Place::take(&home).unwrap(), door, hash, Board::default()).unwrap();
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text == r#"{"url":"http://127.0.0.1:0/v1/contacts"}"# && !text.contains(&*secret) && !local.url.contains(&*secret), "{text}");
+        // Another program with this folder neither gets the place nor touches the file.
+        assert!(Place::take(&home).is_err() && file.exists());
+        drop(local);
+        assert!(!file.exists() && Place::take(&home).is_ok());
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]

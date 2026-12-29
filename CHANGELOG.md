@@ -6,7 +6,7 @@
   the page of IFF. More needs your hold, less counts at once. Without a choice of your own, friends get what they got before. A
   friend's values show next to yours when you point at one. **This needs the new server and the new version on both sides.**
 - **Control from other programs**, such as one for a Stream Deck: connect, transmit, cut and disconnect from a key. It is off by
-  default, has a passphrase of its own, and answers this computer only. After each start, you allow it in the window with one
+  default, needs VerseSquawk's own passphrase, and answers this computer only. After each start, you allow it in the window with one
   hold, for each net or together with *Hold to restore*. See the manual.
 - **The Board has a new view, *Everything*:** each value that the API has of everybody, sorted into friends, squad and strangers,
   with what has just changed. Point at a value to see where your own program finds it. If you turn on control from other
@@ -16,8 +16,12 @@
   not get, and when the next message goes out. *Advanced* is a wall with all instruments, each with who gets it. A dark one
   stays on your computer, and money, CrimeStat and contract are covered. *All values* has the full list. *Hide* and *Monitor*
   close and open it, also for the next start. The tab beside the terms is now *Log*.
-- **The mirror takes VerseSquawk's own passphrase too**, not only the game's. It is the one for control from other programs, and
-  you can make it below the mirror's switch. It goes on working when the game makes a new passphrase.
+- **One passphrase of VerseSquawk's own for all of your programs.** It opens the API, the control and the mirror. You make it
+  under *Settings > For developers*, or with `versesquawk-terminal passphrase`. It is shown once, and a new one ends the old one
+  everywhere. The mirror goes on taking the game's passphrase as well.
+- **If you use the API, you have to do something:** the password in `api.json` is gone, only the address is there. Make a
+  passphrase and paste it into your program. Until there is one, the API stays closed. Your nets do not need it. The page in
+  the browser and the Board ask for it too.
 - **VerseSquawk runs once.** If you start it again, the window that is already open comes to the front.
 - **Fixed:** the first click on the pin, which keeps the window above the game, could do nothing.
 - **Fixed:** a telemetry passphrase that you typed counts for the mirror too, also if the game's settings have another one.

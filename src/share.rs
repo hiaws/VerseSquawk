@@ -347,7 +347,7 @@ pub fn terms(plan: &Plan, api: Option<u16>, now: &Words, more: &[Term], send: &s
     ];
     if !plan.hands.is_empty() { all.insert(4, ("High risk: friends at your controls", hands(&plan.hands))) }
     if let Some(port) = api {
-        all.push(("On this PC", vec![format!("Programs of yours can read who is there at http://127.0.0.1:{port}"), "while this runs. They need a password that is new at every start.".into()]));
+        all.push(("On this PC", vec![format!("Programs of yours can read who is there at http://127.0.0.1:{port}"), "while this runs. They need VerseSquawk's own passphrase.".into()]));
     }
     all.extend(more.iter().cloned());
     all.push(("To transmit", vec![send.into()]));

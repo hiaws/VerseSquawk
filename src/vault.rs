@@ -7,6 +7,7 @@ use crate::model::{Choice, Net};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 use zeroize::{Zeroize, Zeroizing};
 
 /// What the client keeps: never a ship, a place, a group, or a player who is not a friend.
@@ -71,7 +72,8 @@ pub struct ControlChoice {
     pub on: bool,
     /// None is the usual one.
     pub port: Option<u16>,
-    /// The SHA-256 of the passphrase. The passphrase itself is shown once and not kept.
+    /// The SHA-256 of VerseSquawk's own passphrase, for the API and the mirror as well. The passphrase itself is
+    /// shown once and not kept.
     pub hash: Option<Key>,
 }
 
@@ -143,6 +145,34 @@ pub fn write_private(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     std::io::Write::write_all(&mut options.open(file)?, bytes)
+}
+
+/// A file with the address of what other programs here can ask, while it is open. They send their passphrase there, so
+/// the file must not be left behind: later, another program could listen at that address.
+pub struct Address(PathBuf);
+
+static ADDRESSES: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+impl Address {
+    pub fn write(file: &Path, url: &str) -> std::io::Result<Address> {
+        let mut all = ADDRESSES.lock().unwrap_or_else(PoisonError::into_inner);
+        write_private(file, serde_json::json!({ "url": url }).to_string().as_bytes())?;
+        all.push(file.into());
+        Ok(Address(file.into()))
+    }
+}
+
+impl Drop for Address {
+    fn drop(&mut self) {
+        let mut all = ADDRESSES.lock().unwrap_or_else(PoisonError::into_inner);
+        all.retain(|file| *file != self.0);
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// For a program that ends without dropping everything.
+pub fn remove_addresses() {
+    for file in ADDRESSES.lock().unwrap_or_else(PoisonError::into_inner).drain(..) { let _ = std::fs::remove_file(file); }
 }
 
 /// The folder for the settings of `name`. On Windows, only this user can read it. A folder from

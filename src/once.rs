@@ -33,6 +33,16 @@ pub fn claim(home: &Path, patience: Duration) -> Claim {
     }
 }
 
+/// The place, if it is free, without asking for it. None if somebody has it.
+pub fn hold(home: &Path) -> Option<Only> {
+    let Ok(file) = std::fs::create_dir_all(home).and_then(|()| File::create(home.join("open.lock"))) else { return Some(Only(None)) };
+    match file.try_lock() {
+        Ok(()) => Some(Only(Some(file))),
+        Err(TryLockError::Error(_)) => Some(Only(None)),
+        Err(TryLockError::WouldBlock) => None,
+    }
+}
+
 /// Waits for others who start the program again. `show` says whether the window will show itself.
 pub fn listen(home: &Path, show: impl Fn() -> bool + Send + 'static) {
     let bell = Bell::new(home);
@@ -137,6 +147,7 @@ mod tests {
         let Claim::Mine(first) = claim(&home, short) else { panic!("the place is free") };
         assert!(matches!(claim(&other, short), Claim::Mine(_)), "another folder has a place of its own");
         assert!(matches!(claim(&home, short), Claim::Silent), "nobody listens yet");
+        assert!(hold(&home).is_none() && hold(&base.join("three")).is_some());
         if cfg!(windows) {
             let (asked, closing) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
             let (count, gone) = (asked.clone(), closing.clone());

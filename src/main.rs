@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use tokio::sync::{mpsc, watch};
 use versesquawk::backup::{self, Backup};
 use versesquawk::codes::{fingerprint_text, read_short, Code, Server};
-use versesquawk::api::{self, Board};
+use versesquawk::api::{self, Board, Place};
 use versesquawk::comms::{self, Controls, Event};
 use versesquawk::drawers::ITEMS;
 use versesquawk::friends::{befriend, Identity};
@@ -14,7 +14,7 @@ use versesquawk::mirror::Mirror;
 use versesquawk::share::{self, Entry, Orders, Plan, Trust};
 use versesquawk::sighting::{attend, Ending, Game, Typed};
 use versesquawk::vault::{self, Profile};
-use versesquawk::{update, FRIENDS};
+use versesquawk::{control, once, update, FRIENDS};
 use zeroize::Zeroizing;
 
 const USAGE: &str = "usage:
@@ -31,6 +31,7 @@ const USAGE: &str = "usage:
   versesquawk-terminal mirror                    pass your own telemetry on to programs on this computer
   versesquawk-terminal mirror --actions          the same, and let them press actions in the game
   versesquawk-terminal demo                      made-up players in the API, to try your own program with
+  versesquawk-terminal passphrase                make VerseSquawk's passphrase, for programs that use the API or the mirror
   versesquawk-terminal update                    get the newest version from GitHub
   versesquawk-terminal licences                  show the licences of all that is built in
 
@@ -111,7 +112,8 @@ fn run(args: Vec<String>) -> Result<(), String> {
         ["servers", "forget", address] => forget_server(&file, address),
         ["mirror"] => mirror(&o, &file, false),
         ["mirror", "--actions"] => mirror(&o, &file, true),
-        ["demo"] => demo(&o, &home),
+        ["demo"] => demo(&o, &home, &file),
+        ["passphrase"] => new_passphrase(&home, &file),
         _ => Err(USAGE.into()),
     }
 }
@@ -132,16 +134,36 @@ fn mirror(o: &Options, file: &Path, actions: bool) -> Result<(), String> {
     Ok(())
 }
 
+const NO_PASSPHRASE: &str = "VerseSquawk has no passphrase of its own yet. Make one with: versesquawk-terminal passphrase";
+
+/// It is shown here once. After that, only its hash is there.
+fn new_passphrase(home: &Path, file: &Path) -> Result<(), String> {
+    // The window has the settings in its memory. It would go on with the old one, and write that back.
+    let Some(_only) = once::hold(home) else { return Err("The window of VerseSquawk is open. Make a new passphrase there, in its settings under For developers, or close it first.".into()) };
+    let _place = Place::take(home)?;
+    let mut profile = profile(file)?;
+    if profile.control.hash.is_some() && !yes("There is a passphrase already. A new one ends it, and every program that uses it needs the new one. Make a new one?")? {
+        return Err("Nothing was changed.".into());
+    }
+    let (text, hash) = control::passphrase();
+    profile.control.hash = Some(hash);
+    vault::save(file, &profile)?;
+    println!("VerseSquawk's own passphrase, shown only now:\n\n{}\n", *text);
+    println!("It opens the API, the mirror, which has all of your telemetry, also your money, and the control of the window, if you switch that on.");
+    println!("Give it only to programs on this computer that you trust. A mirror that runs already keeps the old one until you start it again.");
+    Ok(())
+}
+
 /// The API with made-up players, for whoever writes a program that reads it, until Ctrl+C.
-fn demo(o: &Options, home: &Path) -> Result<(), String> {
+fn demo(o: &Options, home: &Path, file: &Path) -> Result<(), String> {
+    let place = Place::take(home)?;
+    let hash = vault::load(file)?.and_then(|profile: Profile| profile.control.hash).ok_or(NO_PASSPHRASE)?;
     let board = Board::default();
     board.demo(Some(versesquawk::demo::Cast::default()), std::time::Instant::now());
-    std::fs::create_dir_all(home).map_err(|e| format!("{}: {e}", home.display()))?;
-    let file = home.join("api.json");
-    let local = api::open(&file, api::open_door(o.api_port)?, board)?;
+    let local = api::open(place, api::open_door(o.api_port)?, hash, board)?;
     println!("The API answers with made-up players. Nothing is sent, and nobody real is in it.");
     println!("Look at them in a browser: {}", local.url);
-    println!("Address and password for your program: {}", file.display());
+    println!("Your program finds the address in {}. It needs VerseSquawk's own passphrase.", home.join("api.json").display());
     println!("Ctrl+C stops it.");
     tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?.block_on(stop());
     Ok(())
@@ -430,13 +452,20 @@ fn share_with_group(o: &Options, home: &Path, file: &Path) -> Result<(), String>
     let callsign = ask(&format!("\nCallsign, the name to show. It does not have to be your account name.{optional}: "))?.trim().to_string();
     let choice = ask_choice(net, &callsign)?;
     let plan = Plan::new(net, server, entry, callsign, choice, &profile)?;
-    let door = (!o.no_api).then(|| api::open_door(o.api_port)).transpose()?;
+    // The place is taken in any case: that takes away what a crashed program has left. Sharing works without the API too.
+    let mut door = None;
+    match (Place::take(home), profile.control.hash) {
+        _ if o.no_api => {}
+        (Err(why), _) => println!("\nThe API stays closed. {why}"),
+        (_, None) => println!("\nThe API stays closed. {NO_PASSPHRASE}"),
+        (Ok(place), Some(hash)) => door = Some((place, api::open_door(o.api_port)?, hash)),
+    }
     let game = find_game(o)?;
     let first = share::now_words(&game, &plan);
     if net == Net::Stations && share::shard(&game).is_none() {
         return Err(share::SHARD_HINT.into());
     }
-    show_terms(&share::terms(&plan, door.as_ref().map(|(port, _)| *port), &first, &[], "Here it starts as soon as you agree.", "Press Ctrl+C or close this window. You are asked again next time."));
+    show_terms(&share::terms(&plan, door.as_ref().map(|(_, (port, _), _)| *port), &first, &[], "Here it starts as soon as you agree.", "Press Ctrl+C or close this window. You are asked again next time."));
     if ask("Type SHARE to start. Anything else ends this: ")? != "SHARE" {
         return Err("Nothing was shared.".into());
     }
@@ -459,9 +488,9 @@ fn share_with_group(o: &Options, home: &Path, file: &Path) -> Result<(), String>
     let (_acts, none) = mpsc::unbounded_channel();
     let board = Board::default();
     board.hide_callsigns(o.hide_callsigns);
-    let local = door.map(|door| api::open(&home.join("api.json"), door, board.clone())).transpose()?;
+    let local = door.map(|(place, door, hash)| api::open(place, door, hash, board.clone())).transpose()?;
     if let Some(local) = &local {
-        println!("\nWho is there, on this computer only:\n\n{}\n", local.url);
+        println!("\nWho is there, on this computer only:\n\n{}\n\nThe page asks for VerseSquawk's own passphrase.\n", local.url);
     }
     let (_friends, news) = watch::channel(profile.friends.clone());
     let server = plan.server.clone();

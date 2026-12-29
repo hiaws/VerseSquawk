@@ -32,13 +32,10 @@
   <div class="row"><h2>Settings</h2><button type="button" id="from-settings" class="small">Go back</button></div>
   <div class="part">
     <h3>Mirror of your own telemetry</h3>
-    <p>For overlays and tools on this computer that are made for the game's telemetry. They connect here instead, with the same passphrase or with VerseSquawk's own, and get everything exactly as the game sends it. That includes your money and CrimeStat, which VerseSquawk sends to nobody, unless you choose it for a friend.</p>
+    <p>For overlays and tools on this computer that are made for the game's telemetry. They connect here instead, with the same passphrase, and get everything exactly as the game sends it. That includes your money and CrimeStat, which VerseSquawk sends to nobody, unless you choose it for a friend.</p>
     <div class="switches"><button type="button" id="mirror"></button><button type="button" id="mirror-actions"></button></div>
     <p id="mirror-state" role="status"></p>
-    <div id="mirror-pass" class="pass" hidden>
-      <div class="row"><input id="mirror-secret" readonly aria-label="VerseSquawk's passphrase"><button type="button" id="mirror-copy" class="small">Copy</button><button type="button" id="mirror-new" class="small">New passphrase</button></div>
-      <p id="mirror-note" class="quiet"></p>
-    </div>
+    <div class="row own"><p id="mirror-note" class="quiet"></p><button type="button" class="small to-key"></button></div>
     <p class="quiet">Off at every start. The second switch lets these programs press actions in the game, such as the landing gear.<span id="never"> VerseSquawk itself never does.</span></p>
   </div>
   <div class="part">
@@ -64,6 +61,13 @@
   </details>
   <details id="licences"><summary>Licences</summary><pre tabindex="0"></pre></details>
   <details id="dev"><summary>For developers<span id="dev-state"></span></summary>
+    <div class="part" id="key">
+      <h3>Passphrase for your programs</h3>
+      <p>VerseSquawk's own, one for everything: programs on this computer need it for the API and the control here, and it opens the mirror too.</p>
+      <div class="row pass"><input id="key-secret" readonly aria-label="VerseSquawk's own passphrase"><button type="button" id="key-copy" class="small">Copy</button><span id="key-state" role="status"></span><button type="button" id="key-new" class="small"></button></div>
+      <p id="key-note" class="quiet"></p>
+      <p class="quiet">Whoever has it can also cut your nets while the control is on, and read all of your telemetry while the mirror is on, also your money. Give it only to programs that you trust.</p>
+    </div>
     <div class="part">
       <h3>API on this computer</h3>
       <p>Your own programs can read who is there, on all nets. It is read only, answers this computer only, and is open while a net is connected or the demo is on.</p>
@@ -75,9 +79,8 @@
       <p>For a Stream Deck and the like, on this computer only. They can always cut, disconnect and bring up the window. To connect and transmit, they need your yes at the end of the terms of a net, after each start of VerseSquawk. They never press anything in the game.</p>
       <div class="switches"><button type="button" id="control"></button><label for="control-port">Port</label><input id="control-port" inputmode="numeric" maxlength="5" autocomplete="off" spellcheck="false"><button type="button" id="control-set">Use port</button></div>
       <p id="control-state" role="status"></p>
-      <div id="control-pass" class="pass" hidden>
-        <div class="row"><input id="control-secret" readonly aria-label="Control passphrase"><button type="button" id="control-copy" class="small">Copy</button><button type="button" id="control-new" class="small">New passphrase</button></div>
-        <p id="control-note" class="quiet"></p>
+      <div class="row own"><p class="quiet">They need VerseSquawk's own passphrase.</p><button type="button" class="small to-key"></button></div>
+      <div id="control-more" hidden>
         <div id="lent"></div>
         <p class="quiet">The address is in <code id="control-file"></code> while this is open. All requests are in MANUAL.md, under "Control from other programs".</p>
       </div>
@@ -92,8 +95,8 @@
     </div>
     <div class="part" id="docs">
       <h3>How to read it</h3>
-      <p>Address and password are in this file while the API is open. The password is a new one every time, so read the file again after a <code>401</code>.</p>
-      <div class="row"><input id="api-file" readonly aria-label="File with address and password"><button type="button" id="copy-file" class="small">Copy path</button></div>
+      <p>The address is in this file while the API is open. Send the passphrase only while the file is there, and only to <code>127.0.0.1</code>. A <code>401</code> means that there is a new passphrase.</p>
+      <div class="row"><input id="api-file" readonly aria-label="File with the address"><button type="button" id="copy-file" class="small">Copy path</button></div>
       <p>An example for PowerShell:</p>
       <div class="row"><pre id="example" tabindex="0"></pre><button type="button" id="copy-example" class="small">Copy</button></div>
       <dl>

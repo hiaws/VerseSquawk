@@ -1,6 +1,6 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
-const token = new URLSearchParams(location.hash.slice(1)).get("token") || "";
+let key = ""; // VerseSquawk's own passphrase, only here, and only until the page is closed
 
 function cell(row, text, quiet) {
   const td = row.insertCell();
@@ -66,17 +66,34 @@ function hide(message) {
   $("state").textContent = message;
 }
 
+// Without a passphrase there is nothing to ask for.
+function lock(message) {
+  key = "";
+  hide(message);
+  $("ask").hidden = false;
+  $("key").focus();
+}
+
 async function look() {
   try {
-    const answer = await fetch("/v1/contacts", { headers: { Authorization: "Bearer " + token } });
-    if (answer.status === 401) return hide("Open the link that the client shows. It is new at every start.");
+    const answer = await fetch("/v1/contacts", { headers: { Authorization: "Bearer " + key } });
+    if (answer.status === 401) return lock("VerseSquawk does not take this passphrase. It may have a new one.");
     if (!answer.ok) throw new Error(answer.status);
     draw(await answer.json());
   } catch {
-    hide("The client is not running, so nothing is shared.");
+    hide("VerseSquawk is not running, or its API is closed.");
   }
   setTimeout(look, 1000);
 }
 
-addEventListener("hashchange", () => location.reload());
-look();
+$("ask").onsubmit = (event) => {
+  event.preventDefault();
+  key = $("key").value.trim();
+  $("key").value = "";
+  // Anything else cannot be a passphrase, and might not even fit into a request.
+  if (!/^[\w-]{43}$/.test(key)) return lock("This is not a passphrase of VerseSquawk. Copy it as a whole.");
+  $("ask").hidden = true;
+  $("state").textContent = "Looking for your contacts.";
+  look();
+};
+lock("Your contacts are behind a passphrase.");

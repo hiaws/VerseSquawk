@@ -35,7 +35,7 @@ use versesquawk::share::{self, Entry, Plan, Trust};
 use versesquawk::sighting::{attend, Ending, Game, Typed};
 use versesquawk::switch::{By, Said, Switch, What};
 use versesquawk::vault::{self, ControlChoice, Part, Profile};
-use versesquawk::api::{self, Board, Local};
+use versesquawk::api::{self, Board, Door, Local, Place};
 use versesquawk::demo::Cast;
 use versesquawk::{update, FRIENDS};
 use wry::http::{header, Request, Response};
@@ -336,14 +336,16 @@ fn main() {
         Ok(Options { home: Some(home), .. }) => Ok(home.clone()),
         _ => vault::home("VerseSquawk", "Transponder"),
     };
-    // Tests need several side by side, so this is not for programs that are built for debugging.
+    // Tests need several side by side, so programs that are built for debugging go on also without the place.
     let mut only = None;
-    if let (Ok(home), false) = (&home, cfg!(debug_assertions)) {
-        match once::claim(home, Duration::from_secs(8)) {
+    match &home {
+        Ok(home) if cfg!(debug_assertions) => only = once::hold(home),
+        Ok(home) => match once::claim(home, Duration::from_secs(8)) {
             Claim::Mine(place) => only = Some(place),
             Claim::Shown => return,
             Claim::Silent => return already(),
-        }
+        },
+        Err(_) => {}
     }
     let events = EventLoopBuilder::<ToWindow>::with_user_event().build();
     let size = fitting(events.primary_monitor(), CONSOLE.0, CONSOLE.1);
@@ -423,7 +425,7 @@ fn main() {
             Happened::UserEvent(ToWindow::Ended) => *flow = ControlFlow::Exit,
             Happened::UserEvent(ToWindow::Renew(program)) => { renewed = Some(program); close(flow) }
             Happened::LoopDestroyed => {
-                if let Some(file) = lock(&ADDRESS).take() { let _ = std::fs::remove_file(file); }
+                vault::remove_addresses(); // the desk is not dropped
                 drop(only.take()); // else the new one would find the place taken
                 if let Some(program) = renewed.take() { let _ = std::process::Command::new(program).args(std::env::args_os().skip(1)).spawn(); }
             }
@@ -713,8 +715,6 @@ fn serve(request: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
 /// How many modules run or are about to, or have left a place in a squad to be given up, and whether the window waits for them to close.
 static RUNS: AtomicUsize = AtomicUsize::new(0);
 static CLOSING: AtomicBool = AtomicBool::new(false);
-/// The file with the address of the control, while it is open. The program can close without waiting for the desk.
-static ADDRESS: Mutex<Option<PathBuf>> = Mutex::new(None);
 /// To the module in the squad.
 static ACTS: Mutex<Option<mpsc::UnboundedSender<Act>>> = Mutex::new(None);
 /// To the module on IFF, for presses.
@@ -803,6 +803,7 @@ impl Desk {
     }
 
     fn work(mut self, inbox: Receiver<Job>) {
+        drop(Place::take(&self.home)); // takes away the address of the API that a crashed program has left
         std::thread::spawn({
             let (watched, page, board) = (self.watched.clone(), self.page.clone(), self.board.clone());
             move || watch_game(&watched, &page, &board)
@@ -819,7 +820,7 @@ impl Desk {
                 Job::Triggered { deed, press, by, outcome } => { self.triggered(&deed, press, by, outcome); continue }
                 Job::Over { id } => { self.over(id); continue }
                 Job::Silent => { self.nobody_asks(|_| true, Outcome::No); continue }
-                Job::Control => { let problem = self.start_control().err(); self.show_control(problem, None); continue }
+                Job::Control => { let problem = self.start_control().err(); self.show_control(problem); continue }
             };
             let mut net = self.joining;
             let result = match (&self.broken, ask) {
@@ -876,13 +877,14 @@ impl Desk {
         self.show_friends(None);
         self.show_mirror(None);
         self.show_api(None);
+        self.say(json!({ "is": "key", "known": self.profile.control.hash.is_some() }));
         let problem = self.start_control().err();
         if problem.is_some() {
             // After an update, the old program may still have to close.
             let jobs = self.jobs.clone();
             std::thread::spawn(move || { std::thread::sleep(Duration::from_secs(2)); jobs.send(Job::Control) });
         }
-        self.show_control(problem, None);
+        self.show_control(problem);
         for net in Net::ALL { if self.seats[net as usize].recall { let _ = self.offer(net); } }
     }
 
@@ -951,8 +953,14 @@ impl Desk {
         on.then(|| self.options.api_port.or(saved.port).unwrap_or(api::PORT))
     }
 
+    /// The same, but None also without a passphrase: then nobody could ask, so the API stays closed.
+    fn api_door(&self) -> Option<u16> {
+        self.api_port().filter(|_| self.profile.control.hash.is_some())
+    }
+
     /// Another port, or no API at all. It counts at once and is kept.
     fn set_api(&mut self, on: bool, port: u16) {
+        if on && !self.has_passphrase() { return }
         let mut problem = None;
         let (before, open) = (self.api_port(), self.local.is_some());
         if on && self.profile.control.on && port == self.control_port() {
@@ -962,7 +970,7 @@ impl Desk {
             match api::open_door(Some(port)) {
                 Ok(door) if open => {
                     self.local = None;
-                    match api::open(&self.home.join("api.json"), door, self.board.clone()) { Ok(local) => self.local = Some(local), Err(why) => problem = Some(why) }
+                    problem = Place::take(&self.home).and_then(|place| self.open_at(place, door)).err();
                 }
                 Ok(_) => {}
                 Err(why) => problem = Some(why.lines().next().unwrap_or_default().to_string()),
@@ -983,6 +991,7 @@ impl Desk {
 
     /// It needs no net and no server, and is off at every start.
     fn demo(&mut self, cast: Option<Cast>) {
+        if cast.is_some() && self.api_port().is_some() && !self.has_passphrase() { return }
         self.board.demo(cast, Instant::now());
         let problem = match cast {
             Some(_) if self.api_port().is_none() => Some("Switch the API on first.".into()),
@@ -1012,11 +1021,10 @@ impl Desk {
         if !self.board.has_demo() && self.seats.iter().all(|seat| seat.running.is_none()) { self.local = None }
     }
 
-    /// The page gets to know where the password is, and not the password.
     fn show_api(&self, problem: Option<String>) {
-        let port = self.api_port();
+        let port = self.api_door();
         let set = self.options.api_port.or(self.profile.api.port).unwrap_or(api::PORT);
-        self.say(json!({ "is": "api", "on": port.is_some(), "port": port.unwrap_or(set), "usual": api::PORT, "open": self.local.is_some(), "demo": self.board.has_demo(), "file": self.home.join("api.json").display().to_string(), "problem": problem }));
+        self.say(json!({ "is": "api", "on": port.is_some(), "port": port.unwrap_or(set), "usual": api::PORT, "open": self.local.is_some(), "off": self.api_port().is_none(), "demo": self.board.has_demo(), "file": self.home.join("api.json").display().to_string(), "problem": problem }));
     }
 
     fn control_port(&self) -> u16 {
@@ -1040,22 +1048,16 @@ impl Desk {
         let control = Control::open(&file, door, hash, self.switch.clone(), self.board.clone(), move |wish| drop(page.send_event(ToWindow::Wish(wish))))?;
         self.control = Some((control, held));
         self.switch.open(true);
-        *lock(&ADDRESS) = Some(file);
         Ok(())
     }
 
     /// Off, on, or on another port. It is kept, but what other programs may do is not.
     fn set_control(&mut self, on: bool, port: u16) {
+        if on && !self.has_passphrase() { return }
         let old = self.profile.control.clone();
-        let (mut secret, mut new) = (None, ControlChoice { on, port: Some(port).filter(|port| *port != control::PORT), hash: old.hash });
-        if on && new.hash.is_none() {
-            let (text, hash) = control::passphrase();
-            (secret, new.hash) = (Some(text), Some(hash));
-        }
-        self.profile.control = new;
+        self.profile.control = ControlChoice { on, port: Some(port).filter(|port| *port != control::PORT), hash: old.hash };
         self.control = None;
         self.switch.open(false);
-        *lock(&ADDRESS) = None;
         if !on { self.switch.revoke_all() }
         let result = match () {
             _ if on && self.api_port() == Some(port) => Err("The API uses this port.".into()),
@@ -1064,30 +1066,43 @@ impl Desk {
         let result = result.and_then(|()| vault::save(&self.home.join("profile"), &self.profile));
         if result.is_err() {
             // What ran before goes on.
-            (self.profile.control, self.control, secret) = (old, None, None);
+            (self.profile.control, self.control) = (old, None);
             let _ = self.start_control();
         }
-        self.show_control(result.err(), secret);
+        self.show_control(result.err());
     }
 
-    /// A new passphrase. With the old one goes all that other programs were allowed to do.
+    /// Whether there is a passphrase now. For what needs one, the first one is made here, by the player's click.
+    fn has_passphrase(&mut self) -> bool {
+        if self.profile.control.hash.is_none() { self.rekey() }
+        self.profile.control.hash.is_some()
+    }
+
+    /// A new passphrase of VerseSquawk's own, for the API, the control and the mirror. It counts only after it is saved.
+    /// With the old one goes all that other programs were allowed to do. The page gets it once, to show it. After that,
+    /// nobody has it here.
     fn rekey(&mut self) {
         let (text, hash) = control::passphrase();
         let old = self.profile.control.hash.replace(hash);
         if let Err(why) = vault::save(&self.home.join("profile"), &self.profile) {
             self.profile.control.hash = old;
-            return self.show_control(Some(why), None);
+            return self.say(json!({ "is": "key", "known": old.is_some(), "problem": why }));
         }
         self.switch.revoke_all();
         if let Some((control, _)) = &self.control { control.renew(hash) }
-        self.show_control(None, Some(text));
+        if let Some(local) = &self.local { local.renew(hash) }
+        if let Some(mirror) = &lock(&self.watched).mirror { mirror.renew(Some(hash)) }
+        self.say(json!({ "is": "key", "known": true, "secret": text.as_str() }));
+        if old.is_none() {
+            // The API can open now.
+            let problem = if self.seats.iter().any(|seat| seat.running.is_some()) { self.open_local().err() } else { None };
+            self.show_api(problem);
+            for net in Net::ALL { let _ = self.offer(net); } // the terms name the port
+        }
     }
 
-    /// The page gets a new passphrase once, to show it. After that, nobody has it here. The mirror takes it too.
-    fn show_control(&self, problem: Option<String>, secret: Option<Zeroizing<String>>) {
-        let own = self.profile.control.hash;
-        if let Some(mirror) = &lock(&self.watched).mirror { mirror.renew(own) }
-        self.say(json!({ "is": "control", "known": own.is_some(), "on": self.profile.control.on, "open": self.control.is_some(), "port": self.control_port(), "file": self.home.join("control.json").display().to_string(), "problem": problem, "secret": secret.as_ref().map(|text| text.as_str()) }));
+    fn show_control(&self, problem: Option<String>) {
+        self.say(json!({ "is": "control", "on": self.profile.control.on, "open": self.control.is_some(), "port": self.control_port(), "file": self.home.join("control.json").display().to_string(), "problem": problem }));
     }
 
     fn callsigns(&mut self, on: bool) {
@@ -1540,7 +1555,7 @@ impl Desk {
     /// Shows the terms for the next connection. Earlier ones cannot be agreed to any more. The game does not
     /// have to run for it: whoever is connected waits for it.
     fn offer(&mut self, net: Net) -> Result<(), String> {
-        let (api, lets, dev) = (self.api_port(), self.lets(), self.dev);
+        let (api, lets, dev) = (self.api_door(), self.lets(), self.dev);
         self.switch.withdraw(net);
         let seat = &mut self.seats[net as usize];
         seat.open = None;
@@ -1580,17 +1595,28 @@ impl Desk {
         }
     }
 
-    /// The page and API for this computer.
+    /// The page and API for this computer, if they are on and there is a passphrase.
     fn open_local(&mut self) -> Result<(), String> {
-        if let (None, Some(port)) = (&self.local, self.api_port()) {
-            self.local = Some(api::open(&self.home.join("api.json"), api::open_door(Some(port))?, self.board.clone())?);
+        if let (None, Some(port)) = (&self.local, self.api_door()) {
+            let place = Place::take(&self.home)?; // first, because its reason is the better one
+            self.open_at(place, api::open_door(Some(port))?)?;
             self.show_api(None);
         }
         Ok(())
     }
 
+    fn open_at(&mut self, place: Place, door: Door) -> Result<(), String> {
+        let Some(hash) = self.profile.control.hash else { return Ok(()) };
+        self.local = Some(api::open(place, door, hash, self.board.clone())?);
+        Ok(())
+    }
+
     fn start(&mut self, plan: Plan, game: watch::Receiver<Game>, terms: u64, den: Option<(Server, Den)>) -> Result<(), (String, Option<(Server, Den)>)> {
-        if let Err(why) = self.open_local() { return Err((why, den)) }
+        if let Err(why) = self.open_local() {
+            // The terminal client can have the API. That is no reason to stay off the net.
+            if Place::take(&self.home).is_ok() { return Err((why, den)) }
+            self.show_api(Some(why));
+        }
         let (page, jobs, net) = (self.page.clone(), self.jobs.clone(), plan.net);
         let been = Arc::new(AtomicBool::new(false));
         let came_in = been.clone();
@@ -1729,7 +1755,7 @@ fn friends(profile: &Profile, problem: Option<String>) -> Value {
     json!({ "is": "friends", "possible": FRIENDS, "names": names, "gives": gives, "code": code, "problem": problem })
 }
 
-/// What the page gets to know of it. The password of the API is not among it.
+/// What the page gets to know of it. The passphrase for the API is not among it.
 fn message(event: Event, net: Net) -> Option<Value> {
     Some(match event {
         Event::Ready => json!({ "is": "ready" }),

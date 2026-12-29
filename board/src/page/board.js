@@ -91,13 +91,15 @@ function draw() {
   empty(all, list); around(); detail();
 }
 function empty(all, list) {
+  const locked = ['locked', 'old'].includes(s.off) || !!s.off && desk.locked; $('unlock').hidden = !locked; $('unlock-said').hidden = !locked || !desk.text; put($('unlock-said'), desk.text);
   if (list.length) return;
   const nets = Object.values(s.all?.nets ?? {}).filter(Boolean), [head, text] =
     s.problem ? ['This cannot work', s.problem]
     : s.off === 'strange' ? ['VerseSquawk answers strangely', 'This window and VerseSquawk may be of different versions. Update both.']
     : s.off === 'waiting' ? ['Looking for VerseSquawk', '']
+    : locked ? [s.off === 'old' || desk.old ? 'VerseSquawk has a new passphrase' : 'VerseSquawk asks for its passphrase', 'You find it in VerseSquawk, in the settings under For developers.\nIt is shown only when it is made. If you do not have it any more, make a new one there.']
     : s.off && desk.state ? ['No net is connected', 'Connect to a net, and transmit.']
-    : s.off ? ['VerseSquawk is not running', 'Start it and transmit. This window finds it by itself.']
+    : s.off ? ['VerseSquawk is not there', 'Start it and transmit. This window finds it by itself.\nVerseSquawk also needs a passphrase of its own, and its API switched on: both are in its settings, under For developers.']
     : all.length ? ['Nobody matches', s.find ? 'Nobody here fits what you search for.' : `Nobody is under "${FILTERS[s.filter].name}" right now.`]
     : !nets.length ? ['No net is connected', 'Connect to a net in VerseSquawk, and transmit.']
     : !nets.some((n) => n.on_air) ? ['You are not transmitting', 'You see the others only while they can see you.\nHold the button in VerseSquawk to transmit.']
@@ -174,6 +176,7 @@ $('pin').onclick = () => { const on = $('pin').ariaPressed !== 'true'; $('pin').
 for (const [on, held] of [['pointerenter', true], ['pointerleave', false]]) $('feed').addEventListener(on, () => { news.held = held; if (!held) feed(); });
 $('board').onscroll = () => tip(null);
 $('demo').onclick = () => demo(100);
+$('unlock').onsubmit = (e) => { e.preventDefault(); const passphrase = $('key').value; $('key').value = ''; if (passphrase) act('unlock', { passphrase }); };
 $('simulated').onclick = () => demo(0);
 oncontextmenu = (e) => { if (!e.target.closest('input,#d-facts,#d-values')) e.preventDefault(); };
 ondragover = ondrop = (e) => e.preventDefault();

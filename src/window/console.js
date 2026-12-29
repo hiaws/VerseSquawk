@@ -40,7 +40,7 @@ const modules = { stations: module({ callsign: false, handle: false, ship: false
 // `s` is what the window shows, with the module of the net that is in front.
 const s = {
   net: 'tacnet', away: false, screen: 'setup', tab: 'terms', size: 'console', hit: 0, wipe: 0, spin: 0, turn: 0, power: 0, gain: .82, surge: 0, lit: '', now: null, cls: undefined,
-  members: [], silent: 0, gone: 0, tuned: 0, muted: 0, lead: false, nocallsigns: false, told: false, ally: null, servers: [], possible: false, friends: [], gives: new Map(), names: {}, newest: true, code: false, full: false, monitor: true, fold: false, peek: false, only: false, rows: [], watching: false, variety: 'mixed', mirror: false, actions: false, watch: true, from: 'setup',
+  members: [], silent: 0, gone: 0, tuned: 0, muted: 0, lead: false, nocallsigns: false, told: false, ally: null, servers: [], possible: false, friends: [], gives: new Map(), names: {}, newest: true, code: false, full: false, monitor: true, fold: false, peek: false, only: false, rows: [], watching: false, variety: 'mixed', mirror: false, actions: false, known: false, watch: true, from: 'setup',
   applied: '', refused: '', parting: false, off: 0 // the squad code that the program has, why it did not take it, and how far the switch is held to end it
 };
 for (const key of Object.keys(modules.tacnet)) Object.defineProperty(s, key, { get: () => modules[s.net][key], set: (v) => { modules[s.net][key] = v; } });
@@ -170,8 +170,8 @@ $('group-code').onclick = () => { s.code = !s.code; show(); };
 const covered = (code) => s.code ? code : code.slice(0, 6) + '••••';
 // What cannot be taken back asks for a second click.
 function twice(button, sure, act) {
-  const said = button.textContent; let asked = 0;
-  button.onclick = (e) => { e.preventDefault(); if (button.form && !button.form.reportValidity()) return; clearTimeout(asked); if (asked) { asked = 0; button.textContent = said; act(); } else { button.textContent = sure; asked = setTimeout(() => { asked = 0; button.textContent = said; }, 3000); } };
+  let said = '', asked = 0;
+  button.onclick = (e) => { e.preventDefault(); if (button.form && !button.form.reportValidity()) return; clearTimeout(asked); if (asked) { asked = 0; button.textContent = said; act(); } else { said = button.textContent; button.textContent = sure; asked = setTimeout(() => { asked = 0; button.textContent = said; }, 3000); } };
 }
 twice($('new-code'), 'Really new?', () => tell('newcode'));
 $('copy-mine').onclick = () => copy($('copy-mine'), $('mine').value);
@@ -234,12 +234,11 @@ $('control').onclick = () => { if (s.control) tell('control', { on: !s.control.o
 $('control-port').oninput = () => { $('control-port').value = $('control-port').value.replace(/\D/g, ''); switches(); };
 $('control-port').onkeydown = (e) => { if (e.key === 'Enter' && !$('control-set').disabled) $('control-set').click(); };
 $('control-set').onclick = () => tell('control', { on: true, port: listed('control-port') });
-twice($('control-new'), 'Really new?', () => tell('rekey'));
-$('control-copy').onclick = () => copy($('control-copy'), $('control-secret').value);
-// The same passphrase opens the mirror. Only if there is one already, a new one costs something.
-twice($('mirror-new'), 'Really new?', () => tell('rekey'));
-{ const sure = $('mirror-new').onclick; $('mirror-new').onclick = (e) => s.control?.known ? sure(e) : tell('rekey'); }
-$('mirror-copy').onclick = () => copy($('mirror-copy'), $('mirror-secret').value);
+// One passphrase for the API, the control and the mirror. Only if there is one already, a new one costs something.
+twice($('key-new'), 'Really new?', () => tell('rekey'));
+{ const sure = $('key-new').onclick; $('key-new').onclick = (e) => s.known ? sure(e) : tell('rekey'); }
+$('key-copy').onclick = () => copy($('key-copy'), $('key-secret').value);
+for (const b of document.querySelectorAll('.to-key')) b.onclick = () => { $('dev').open = true; $('key').scrollIntoView({ block: 'start', behavior: 'smooth' }); if (s.known) $('key-new').focus({ preventScroll: true }); else tell('rekey'); };
 $('copy-file').onclick = () => copy($('copy-file'), s.api.file);
 $('copy-example').onclick = () => copy($('copy-example'), $('example').textContent);
 $('licences').ontoggle = async () => { const text = $('licences').lastChild; if ($('licences').open && !text.textContent) text.textContent = await (await fetch('/licences.txt')).text(); };
@@ -250,18 +249,19 @@ $('news-no').onclick = () => tell('update', { yes: false });
 function switches() {
   const api = s.api; if (api) {
     for (const [id, on, text] of [['api', api.on, `API: ${api.on ? 'on' : 'off'}`], ['demo', api.demo, `Demo: ${api.demo ? 'on' : 'off'}`]]) { $(id).ariaPressed = on; $(id).textContent = text; }
-    $('demo').disabled = $('board').disabled = !api.on; $('api-set').disabled = !api.on || !listed() || listed() === api.port; $('dev-state').textContent = api.demo ? 'Demo is on' : '';
-    $('api-state').textContent = api.problem ?? (!api.on ? 'No program can read anything.' : api.open ? `Open at http://127.0.0.1:${api.port}${api.demo ? ', with made-up players' : ''}.` : `Opens at http://127.0.0.1:${api.port} with the first net or the demo.`); $('api-state').className = api.problem ? 'bad' : '';
+    $('demo').disabled = $('board').disabled = api.off; $('api-set').disabled = !api.on || !listed() || listed() === api.port; $('dev-state').textContent = api.demo ? 'Demo is on' : '';
+    $('api-state').textContent = api.problem ?? (!api.on && !api.off ? 'Closed, because there is no passphrase yet. Switch it on to make one.' : !api.on ? 'No program can read anything.' : api.open ? `Open at http://127.0.0.1:${api.port}${api.demo ? ', with made-up players' : ''}.` : `Opens at http://127.0.0.1:${api.port} with the first net or the demo.`); $('api-state').className = api.problem ? 'bad' : '';
   }
   const c = s.control, allowed = Object.keys(modules).filter((id) => modules[id].grant !== 'none'); if (c) {
     $('control').ariaPressed = c.on; $('control').textContent = `Control: ${c.on ? 'on' : 'off'}`; $('control-set').disabled = !c.on || !listed('control-port') || listed('control-port') === c.port;
     $('control-state').textContent = c.problem ?? (!c.on ? 'No program can switch anything.' : c.open ? `Open at http://127.0.0.1:${c.port}.` : 'Not open.'); $('control-state').className = c.problem ? 'bad' : '';
-    $('control-pass').hidden = !c.on; $('control-secret').hidden = $('control-copy').hidden = !$('control-secret').value;
-    const secret = $('mirror-secret').value = $('control-secret').value; $('mirror-secret').hidden = $('mirror-copy').hidden = !secret; $('mirror-pass').hidden = !s.mirror;
-    $('mirror-note').textContent = secret ? 'Shown only now. It opens the mirror like the game\'s passphrase, and stays the same when the game makes a new one.' : c.known ? 'VerseSquawk\'s passphrase works here too. It is the one for "Control from other programs", and is not shown again. A new one ends the old one everywhere.' : 'If you do not want to give a program the game\'s passphrase, make one of VerseSquawk\'s.';
-    $('control-note').textContent = $('control-secret').value ? 'Shown only now. Paste it into the settings of the other program.' : 'The passphrase is not shown again. If you have lost it, make a new one. The old one then stops working.';
+    $('control-more').hidden = !c.on;
     $('lent').replaceChildren(...!c.on ? [] : !allowed.length ? [make('p', { className: 'quiet', textContent: 'They may not connect or transmit on any net yet. You allow it at the end of the terms of each net.' })] : allowed.map((id) => make('div', { className: 'row' }, make('span', { textContent: `${NETS[id].short}: ${modules[id].grant === 'given' ? 'may connect and transmit' : 'paused, because you cut or disconnected'}` }), ...(modules[id].grant === 'paused' ? [make('button', { type: 'button', className: 'small', textContent: 'Allow again', onclick: () => tell('allow', { net: id }) })] : []), make('button', { type: 'button', className: 'small', textContent: 'Take back', onclick: () => tell('takeback', { net: id }) }))));
   }
+  const secret = $('key-secret').value; for (const id of ['key-secret', 'key-copy']) $(id).hidden = !secret; $('key-state').hidden = !!secret;
+  $('key-state').textContent = s.keyProblem ?? (s.known ? 'There is one.' : 'There is none yet.'); $('key-state').className = s.keyProblem ? 'bad' : ''; if ($('key-new').textContent !== 'Really new?') $('key-new').textContent = s.known ? 'New passphrase' : 'Make one';
+  $('key-note').textContent = secret ? 'Shown only now, until you leave the settings. Paste it into your programs.' : s.known ? 'It is not shown again. If you have lost it, make a new one. Then all programs that use it need the new one, and what they may do on your nets ends.' : 'Without one, the API and the control stay closed.';
+  $('mirror-note').textContent = s.known ? "The game's passphrase works here, and VerseSquawk's own too." : "The game's passphrase works here. You can also make one of VerseSquawk's own."; for (const b of document.querySelectorAll('.to-key')) b.textContent = s.known ? 'Show where' : 'Make one';
   const set = (id, on, text) => { $(id).ariaPressed = on; $(id).textContent = text; };
   for (const b of $('variety').children) b.ariaPressed = b.dataset.variety === s.variety;
   set('mirror', s.mirror, `Mirror: ${s.mirror ? 'on' : 'off'}`); set('mirror-actions', s.mirror && s.actions, `Actions in the game: ${s.mirror && s.actions ? 'allowed' : 'refused'}`); $('mirror-actions').disabled = !s.mirror;
@@ -289,7 +289,7 @@ for (const back of document.querySelectorAll('.back')) back.onclick = () => { te
 function screen(name) {
   const other = all.some((m) => m.up || m.terms !== null); $('to-console').hidden = !other;
   if (name === 'setup' && !other && s.screen !== 'settings') { s.now = null; s.cls = undefined; paint(NEUTRAL); $('maker').textContent = 'On foot'; $('craft').textContent = 'No ship detected'; $('pass').hidden = true; $('who').textContent = ''; }
-  if (name !== 'settings') { $('control-secret').value = ''; switches(); }
+  if (name !== 'settings') { $('key-secret').value = ''; switches(); }
   s.screen = body.dataset.screen = name; $('dock').disabled = name !== 'console'; if (name !== 'console' && s.size === 'dock') size(s.undocked); fit(); show(); }
 
 // The nets, and what the player chose for the one in front.
@@ -535,7 +535,7 @@ const heard = {
   api(m) {
     if (!m.problem || !s.api) $('api-port').value = m.port;
     s.api = m; $('api-file').value = m.file;
-    $('example').textContent = `$api = Get-Content '${m.file.replaceAll("'", "''")}' | ConvertFrom-Json\n$all = Invoke-RestMethod $api.url -Headers @{ Authorization = "Bearer $($api.token)" }\n$all.contacts | Format-Table callsign, ship, status, lost`; switches();
+    $('example').textContent = `$key = [pscredential]::new('me', (Read-Host 'VerseSquawk passphrase' -AsSecureString)).GetNetworkCredential().Password\n$api = Get-Content '${m.file.replaceAll("'", "''")}' | ConvertFrom-Json\n$all = Invoke-RestMethod $api.url -Headers @{ Authorization = "Bearer $key" }\n$all.contacts | Format-Table callsign, ship, status, lost`; switches();
   },
   mirror(m) { s.mirror = m.on; s.port = m.port; s.mirrorProblem = m.problem; if (!m.on) s.actions = false; $('mirror-state').textContent = m.problem ?? ''; $('mirror-state').className = m.problem ? 'bad' : ''; switches(); },
   listeners(m) { s.listeners = m.count; switches(); },
@@ -589,7 +589,11 @@ const heard = {
     for (const [id, grant] of Object.entries(m.nets)) { const paused = grant === 'paused' && modules[id].grant !== 'paused'; modules[id].grant = grant; if (paused) heard.outside({ text: `${NETS[id].short}: paused for other programs, until you allow it again.` }); }
     switches(); show();
   },
-  control(m) { if (!m.problem || !s.control) $('control-port').value = m.port; s.control = m; if (m.secret) $('control-secret').value = m.secret; else if (!m.on) $('control-secret').value = ''; m.secret = null; $('control-file').textContent = m.file; switches(); show(); if (s.recall) recalled(); },
+  key(m) {
+    s.known = m.known; s.keyProblem = m.problem; if (m.secret) { $('key-secret').value = m.secret; m.secret = null; }
+    switches(); if ($('key-secret').value && s.screen === 'settings') { $('dev').open = true; $('key').scrollIntoView({ block: 'nearest', behavior: 'smooth' }); $('key-copy').focus({ preventScroll: true }); }
+  },
+  control(m) { if (!m.problem || !s.control) $('control-port').value = m.port; s.control = m; $('control-file').textContent = m.file; switches(); show(); if (s.recall) recalled(); },
   // It comes up without the keyboard, and a button that had it before must not get a key that is meant for the game.
   window(m) {
     const now = { dock: s.size === 'dock', pin: $('pin').ariaPressed === 'true' }[m.do];
@@ -689,7 +693,7 @@ function show() {
   members(); circle(); board(); bay(); watching(); marks(); panels(); frame(); wake();
 }
 // Whether other programs may connect and transmit with the terms that are shown here.
-const LENDS = 'Until you close VerseSquawk, also after a disconnect, every program that has your control passphrase can connect and transmit with these terms. You hear it whenever one goes on air, also with the sound off here.';
+const LENDS = "Until you close VerseSquawk, also after a disconnect, every program that has VerseSquawk's own passphrase can connect and transmit with these terms. You hear it whenever one goes on air, also with the sound off here.";
 const deaf = () => !Sound.takes.slam;
 function lending() {
   const open = s.control?.open && !lonely() && (s.up || s.terms !== null), g = s.grant; $('lend').hidden = !open; $('lend-pause').hidden = !open || g !== 'paused'; if (!open) return;

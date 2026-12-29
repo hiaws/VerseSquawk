@@ -2,10 +2,11 @@
 //! computer, as any other program could, and shares no code with it but the font and colours. It only
 //! reads, unless the player has turned on control by other programs in VerseSquawk, see `control`.
 //!
-//! The page inside gets what the API says, but not its password, and may load nothing from the network.
+//! The page inside gets what the API says, but not the passphrase for it, and may load nothing from the network.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod api;
 mod control;
+mod key;
 
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -151,9 +152,10 @@ fn main() {
                     let _ = news.send_event(ToWindow::Page(start.clone()));
                     if let Some((home, watched, pressed)) = reader.take() {
                         let (news, tell) = (news.clone(), news.clone());
-                        let control = control::Control::new(&home);
+                        let key = std::sync::Arc::new(key::Key::new(&home));
+                        let control = control::Control::new(&home, key.clone());
                         std::thread::spawn(move || control.run(&pressed, |message| message.is_null() || tell.send_event(ToWindow::Page(message)).is_ok()));
-                        std::thread::spawn(move || read(&api::Api::new(home.join("api.json")), &watched, &news));
+                        std::thread::spawn(move || read(&api::Api::new(&home, key), &watched, &news));
                     }
                 }
                 Ask::Watch { id } => drop(watch.send(id)),
