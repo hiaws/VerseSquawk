@@ -21,7 +21,7 @@ function want(name, to) {
   if (!giving()) { adv.wanted.delete(name); return pass(name, to, true); } // the player agrees to it with the next start
   const now = given(name), then = to ?? standard(), left = [...now].filter((at) => then.has(at));
   if (left.length < then.size) { adv.wanted.set(name, to); if (left.length < now.size) pass(name, new Set(left)); }
-  else { adv.wanted.delete(name); if (left.length < now.size || !to && custom(name)) pass(name, to); }
+  else { adv.wanted.delete(name); if (left.length < now.size || !to === custom(name)) pass(name, to); }
   render();
 }
 // Controls that wait for their own hold only go with that.

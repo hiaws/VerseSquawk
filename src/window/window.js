@@ -347,9 +347,12 @@ function deeds(m, net) {
   if (net === 'stations') all.push([DUO[step] ?? (step && step !== 'over' ? 'Joining the squad' : 'Form a squad'), () => openDuo(m.id, m.name), m.lost && 'No signal right now.']);
   if (net === 'iff' && !m.group) all.push(['Invite to squad', () => sheet('code-sheet'), !(s.door && runs(tac)) && 'Start or join a squad first.']);
   if (net !== 'iff' && !m.friend && s.possible) all.push(net === 'tacnet' ? ['Add friend', () => tell('ally', { id: m.id }), m.lost ? 'No signal right now.' : s.ally ? 'One friend request at a time.' : tac.state !== 'live' && 'Your uplink to the squad is not on.'] : ['Add friend', () => { $('add').onclick(); $('their-name').value = m.name.slice(0, 24); }]);
+  if (m.friend_name) all.push(['Custom values', () => tune(m)]);
   return [...all, ['Show what they send', () => showOne(m, net)]];
 }
 function showOne(m, net) { adv.open = `${net} ${net === 'iff' ? m.friend_name ?? m.id : m.id}`; adv.group = ''; screen('people'); adv.known.get(adv.open)?.e.scrollIntoView({ block: 'nearest' }); }
+// What this friend alone gets, in Advanced. It only leads there and changes nothing.
+function tune(m) { showOne(m, 'iff'); const give = adv.known.get(adv.open)?.give; give?.scrollIntoView({ block: 'start' }); give?.querySelector('[data-id=own]')?.focus({ preventScroll: true }); }
 function openMenu(id, net, from) { closeMenu(); s.menu = { id, net, from, key: '' }; from.ariaExpanded = true; $('menu').hidden = false; Sound.play('relay', .4); drawMenu(); $('menu').querySelector('button:not(:disabled)')?.focus({ preventScroll: true }); }
 function drawMenu() {
   const { id, net, from, key } = s.menu ?? {}, menu = $('menu'); if (!from) return; const m = inColumn(net).find((one) => one.id === id); if (!m || !from.isConnected || s.screen !== 'home' || s.sheets.length) return closeMenu();

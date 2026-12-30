@@ -19,7 +19,7 @@
 - ***Incoming* shows who is there,** in three columns. Who needs help is red and comes first. *Less detail* makes it shorter, *Advanced* shows everything,
   and what one friend gets is there as well.
 - **Your in-game name always goes to friends and squad.** There is no switch for it any more. Strangers never get it.
-- **Click a name** for its menu: form a squad, add a friend, or see everything they send.
+- **Click a name** for its menu: form a squad, add a friend, see everything they send, or choose what this friend alone gets from you.
 - **A squad with a stranger.** They see your in-game name first, you see theirs once they accept, and they get the code
   automatically. Both hold a button for it. If somebody declines, the other is not notified. Whoever
   is asked and has a squad already can keep it and invite the other one instead.

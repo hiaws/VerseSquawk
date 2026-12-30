@@ -127,7 +127,7 @@ Your callsign is on the left under *Incoming*, with your status below it. Click 
 
 ### A squad with a stranger
 
-Click a name for its menu: *Form a squad*, *Add friend* or *Show what they send*. *Form a squad* opens a sheet that says what they see, and what the squad gets.
+Click a name for its menu: *Form a squad*, *Add friend* or *Show what they send*. For a friend, *Custom values* leads to what this friend alone gets from you. *Form a squad* opens a sheet that says what they see, and what the squad gets.
 
 1. **You hold *Hold to ask*.** They see your in-game name now, whether they accept or not. If you are in no squad, a new one starts.
 2. **They see *Answer squad request*** under your callsign, with a sound. No window jumps up. A click shows them your in-game name, and says that you and
