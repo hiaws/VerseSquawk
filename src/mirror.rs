@@ -1,11 +1,11 @@
 //! The player's own telemetry once more, for programs on this computer. It is the same service as the
 //! game's (gRPC, sc.game.telemetry.v1.GameTelemetryService), with the same passphrase, so a program that
-//! reads the game can read this without a change: only the port is another one. VerseSquawk's own passphrase
+//! reads the game can read this without a change: only the port is another one. The API key
 //! opens it as well. That one stays the same when the game makes a new one.
 //!
 //! Every frame is passed on byte by byte, as the game made it. That is more than VerseSquawk itself
 //! ever sends, or shows outside the advanced monitor: money, CrimeStat and all the rest. So it is off until the player switches it
-//! on, answers only this computer, and only who knows one of the two passphrases.
+//! on, answers only this computer, and only who knows the passphrase or the key.
 //!
 //! However many programs listen, the game has one connection to serve. Actions press something in the
 //! game, so they are passed on only if the player has allowed it as well.
@@ -67,7 +67,7 @@ impl From<Ending> for End {
 struct Inner {
     find: Find,
     known: Mutex<Option<Source>>,
-    /// The hash of VerseSquawk's own passphrase, if there is one.
+    /// The hash of the API key, if there is one.
     own: watch::Sender<Option<Key>>,
     wrong: Mutex<(u32, Option<Instant>)>,
     feed: Mutex<Option<broadcast::Sender<Piece>>>,

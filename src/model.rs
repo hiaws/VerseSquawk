@@ -180,6 +180,120 @@ pub struct Condition {
     pub craft: Option<Craft>,
 }
 
+/// How the player wants to play now, with whom.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Call {
+    Solo,
+    Lfg,
+    Lfm,
+    CanHelp,
+    NeedsHelp,
+    Busy,
+}
+
+/// What they do, or want to do. In four groups, each of which begins with the one that says no more than its name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Activity {
+    Missions,
+    Bounties,
+    Mercenary,
+    HeavyMission,
+    ContestedZone,
+    Pvp,
+    Industry,
+    Mining,
+    Salvage,
+    Hauling,
+    Trading,
+    Crafting,
+    Support,
+    Medical,
+    Escort,
+    Transport,
+    Refuel,
+    Crew,
+    FreeTime,
+    Exploring,
+    Racing,
+    Event,
+    Learning,
+    Roleplay,
+}
+
+impl Call {
+    pub const ALL: [Call; 6] = [Call::Solo, Call::Lfg, Call::Lfm, Call::CanHelp, Call::NeedsHelp, Call::Busy];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Call::Solo => "Solo",
+            Call::Lfg => "Looking for group",
+            Call::Lfm => "Looking for more",
+            Call::CanHelp => "Can help",
+            Call::NeedsHelp => "Needs help",
+            Call::Busy => "Busy",
+        }
+    }
+}
+
+impl Activity {
+    pub const ALL: [Activity; 24] = [
+        Activity::Missions, Activity::Bounties, Activity::Mercenary, Activity::HeavyMission, Activity::ContestedZone, Activity::Pvp,
+        Activity::Industry, Activity::Mining, Activity::Salvage, Activity::Hauling, Activity::Trading, Activity::Crafting,
+        Activity::Support, Activity::Medical, Activity::Escort, Activity::Transport, Activity::Refuel, Activity::Crew,
+        Activity::FreeTime, Activity::Exploring, Activity::Racing, Activity::Event, Activity::Learning, Activity::Roleplay,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Activity::Missions => "Missions",
+            Activity::Bounties => "Bounties",
+            Activity::Mercenary => "Mercenary",
+            Activity::HeavyMission => "Heavy mission",
+            Activity::ContestedZone => "Contested zone",
+            Activity::Pvp => "PvP",
+            Activity::Industry => "Industry",
+            Activity::Mining => "Mining",
+            Activity::Salvage => "Salvage",
+            Activity::Hauling => "Hauling",
+            Activity::Trading => "Trading",
+            Activity::Crafting => "Crafting",
+            Activity::Support => "Support",
+            Activity::Medical => "Medical",
+            Activity::Escort => "Escort",
+            Activity::Transport => "Transport",
+            Activity::Refuel => "Refuel, repair",
+            Activity::Crew => "Ship crew",
+            Activity::FreeTime => "Free time",
+            Activity::Exploring => "Exploring",
+            Activity::Racing => "Racing",
+            Activity::Event => "Event",
+            Activity::Learning => "Learning",
+            Activity::Roleplay => "Roleplay",
+        }
+    }
+}
+
+/// The status that the player sets by hand. Only words from these two lists, so nobody can send a text with it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Intent {
+    pub call: Option<Call>,
+    pub activity: Option<Activity>,
+}
+
+impl Intent {
+    /// None if it says nothing.
+    pub fn some(self) -> Option<Intent> {
+        Some(self).filter(|of| of.call.is_some() || of.activity.is_some())
+    }
+
+    pub fn text(self) -> String {
+        [self.call.map(Call::name), self.activity.map(Activity::name)].into_iter().flatten().collect::<Vec<_>>().join(": ")
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Beacon {
@@ -196,6 +310,8 @@ pub struct Beacon {
     pub status: Option<Status>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub condition: Option<Condition>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub intent: Option<Intent>,
 }
 
 impl Beacon {
@@ -209,6 +325,7 @@ impl Beacon {
             ship: text(self.ship, MAX_SHIP),
             place: text(self.place, MAX_PLACE),
             status: self.status,
+            intent: self.intent.and_then(Intent::some),
             condition: self.condition.map(|c| Condition {
                 hp: percent(c.hp),
                 craft: c.craft.map(|mut craft| {
@@ -288,7 +405,7 @@ impl Words {
 
     /// What is new since `before`, which was sent so many seconds ago.
     pub fn news(&self, before: &Words, ago: u32) -> News {
-        let urgent = |words: &Words| (words.main().status, words.main().condition.as_ref().map(|c| (c.role, c.alert)));
+        let urgent = |words: &Words| (words.main().status, words.main().condition.as_ref().map(|c| (c.role, c.alert)), words.main().intent);
         if urgent(self) != urgent(before) {
             return News::Urgent;
         }
@@ -390,6 +507,8 @@ pub struct Choice {
     /// All values of the groups Flight and Weapons. Only for friends, as is the next one.
     pub flight: bool,
     pub money: bool,
+    /// The status that the player sets by hand, see `Intent`. While none is set, nothing of it is sent.
+    pub intent: bool,
     /// Whether friends recognise the player and get the handle. Always so, in a build with friends.
     pub friends: bool,
 }
@@ -401,13 +520,13 @@ impl Choice {
             Net::Tacnet => Choice { callsign: true, flight: false, money: false, friends: crate::FRIENDS, ..self },
             Net::Iff => Choice { callsign: true, friends: true, ..self },
             // Nothing else goes to strangers, whatever was asked for.
-            Net::Stations => Choice { callsign: true, place: self.place, ..Choice::default() },
+            Net::Stations => Choice { callsign: true, place: self.place, intent: self.intent, ..Choice::default() },
         }
     }
 
     /// Where somebody begins who uses the program for the first time.
     pub fn first(net: Net) -> Choice {
-        let most = Choice { handle: true, ship: true, condition: true, place: true, flight: true, ..Choice::default() };
+        let most = Choice { handle: true, ship: true, condition: true, place: true, flight: true, intent: true, ..Choice::default() };
         match net {
             Net::Tacnet => Choice { handle: false, ..most },
             Net::Iff => most,
@@ -424,9 +543,9 @@ impl Choice {
         }.on(net)
     }
 
-    fn all(self) -> [bool; 8] {
-        let Choice { callsign, handle, ship, condition, place, flight, money, friends } = self;
-        [callsign, handle, ship, condition, place, flight, money, friends]
+    fn all(self) -> [bool; 9] {
+        let Choice { callsign, handle, ship, condition, place, flight, money, intent, friends } = self;
+        [callsign, handle, ship, condition, place, flight, money, intent, friends]
     }
 
     /// Whether it sends nothing that the other one does not.
@@ -438,7 +557,7 @@ impl Choice {
     pub fn and(self, other: Choice) -> Choice {
         Choice {
             callsign: self.callsign && other.callsign, handle: self.handle && other.handle, ship: self.ship && other.ship, condition: self.condition && other.condition,
-            place: self.place && other.place, flight: self.flight && other.flight, money: self.money && other.money, friends: self.friends && other.friends,
+            place: self.place && other.place, flight: self.flight && other.flight, money: self.money && other.money, intent: self.intent && other.intent, friends: self.friends && other.friends,
         }
     }
 
@@ -459,6 +578,7 @@ impl Beacon {
             handle: self.handle.filter(|_| choice.handle),
             ship: self.ship.filter(|_| ship),
             place: self.place.filter(|_| place),
+            intent: self.intent.filter(|_| choice.intent),
             status: match (ship, condition) {
                 (true, true) => self.status,
                 (true, false) => about,
@@ -479,6 +599,17 @@ impl Beacon {
 mod tests {
     use super::*;
 
+    /// The window has the same lists with the same words, each with its icon.
+    #[test]
+    fn the_window_knows_every_status() {
+        let page = include_str!("window/status.js");
+        let word = |value: serde_json::Value| value.as_str().unwrap().to_string();
+        let all = Call::ALL.iter().map(|call| (word(serde_json::to_value(call).unwrap()), call.name())).chain(Activity::ALL.iter().map(|what| (word(serde_json::to_value(what).unwrap()), what.name())));
+        for (word, name) in all {
+            assert!(page.contains(&format!("{word}: '{name}'")) && page.contains(&format!("{word}: 'M")), "{word}");
+        }
+    }
+
     fn words(shield: u8, eta_s: Option<u32>, status: Status) -> Words {
         let craft = Craft { shields: vec![shield], hull: Some(80), eta_s, ..Craft::default() };
         Words { all: Beacon { status: Some(status), condition: Some(Condition { craft: Some(craft), ..Condition::default() }), ..Beacon::default() }, ..Words::default() }
@@ -487,7 +618,7 @@ mod tests {
     #[test]
     fn a_choice_knows_whether_it_is_less() {
         for net in Net::ALL {
-            let (first, all) = (Choice::first(net), Choice { callsign: true, handle: true, ship: true, condition: true, place: true, flight: true, money: true, friends: true }.on(net));
+            let (first, all) = (Choice::first(net), Choice { callsign: true, handle: true, ship: true, condition: true, place: true, flight: true, money: true, intent: true, friends: true }.on(net));
             assert!(first.callsign && first.on(net) == first && first.is_within(all) && !all.is_within(first));
             assert_eq!((first.and(all), all.and(first), Choice::default().and(all)), (first, first, Choice::default()));
         }
@@ -532,6 +663,9 @@ mod tests {
         assert_eq!(news(words(50, None, Status::Quantum), 0), News::Something);
         assert_eq!(news(words(60, Some(100), Status::Quantum), 0), News::Something);
         assert_eq!(news(words(50, Some(100), Status::Dead), 0), News::Urgent);
+        let mut called = words(50, Some(100), Status::Quantum);
+        called.all.intent = Some(Intent { call: Some(Call::Lfg), activity: None });
+        assert_eq!(news(called, 0), News::Urgent, "the player has just set it");
     }
 
     #[test]

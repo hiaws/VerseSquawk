@@ -14,13 +14,30 @@
   and what one friend gets is there as well. Your in-game name can now be left out for one friend, too.
 - **A start takes 1.2 seconds,** and Stop is one click.
 - **The sound starts at a quarter of its volume,** and has a slider.
-- **The window can be any size.**
+- **Your status.** Say how you want to play and what: *Looking for group: Mining*, *Can help: Medical*. You pick it from a list and a wheel,
+  so nobody can send texts with it. Friends and squad get it, strangers only if you switch that on. If you made your choices with 0.7.0, it is
+  off until you switch it on. The API has it as `intent`, and another program can set it.
+- **Full screen,** which shows more people and more about each of them, with the table always beside them. *Dock* leaves only the big button. In between, the window has a smallest size now.
+- **What to do next** stands out: a checklist while the uplink is off, and a frame around what is missing or waits for you.
+- ***Home* and *Settings*** are side by side at the top, and small signs show how each connection is.
 - **Other programs** may start what you have started once with the mouse, if you have switched that on. There is no second hold for it any more.
+- **The API is always open** while the window is, also without the uplink, and has its place on the main page, with its key. *New key*
+  ends the old one at once. The switch for it is gone: if you had it off, it opens again, but only with a key. The passphrase from
+  0.7.0 is called *API key* now and goes on working.
+- **The API's port is 2952 now,** ten more than the game's own telemetry. It was 8480. A program that reads the address from `api.json` finds it by
+  itself. In others, change the port, or set 8480 under *Settings > Other programs*. A port you chose yourself stays.
+- **No sound any more** when you get into a ship or change it. The colours still follow.
+- **For an AI:** a program such as Claude can ask who is there and who needs help, through a built-in MCP server. It only reads. An AI
+  usually sends what it reads to the company behind it, so what you agree to says now that programs of the others can do that too.
+- **Several servers at once,** up to 5. Give each a name that only you see, such as *Steven's Org Server*. A list at the top chooses which one you
+  look at, and what is on always stands beside it. Each has its own squad and its own choices. A friend who is on two of them is one contact in
+  the API. An invite to another server does not end your squad any more. In the API, `servers` is new, and all the rest is as it was.
+- **A port that is taken** does not keep you off air any more. The main page says so.
 - **Gone:** the monitor, the wall of instruments, the scope, the log and the Board. If you updated, `versesquawk-board.exe` is still in
   your folder. You can delete it. The demo now shows its made-up players in the window.
 
 It understands 0.7.0, and 0.7.0 understands it. Friends with 0.7.0 do not see the condition, flight and money that they get without a
-choice of their own.
+choice of their own. Nobody with 0.7.0 sees your status.
 
 ## 0.7.0
 

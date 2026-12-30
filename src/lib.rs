@@ -17,6 +17,7 @@ mod hpack;
 mod http2;
 pub mod knock;
 pub mod link;
+pub mod mcp;
 pub mod mirror;
 pub mod model;
 mod names;

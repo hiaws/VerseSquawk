@@ -6,7 +6,7 @@ use crate::codes::{fingerprint_text, Address, Name, Server};
 use crate::knock::Secret;
 use crate::drawers::{self, Set, GROUPS, ITEMS};
 use crate::hands::{Right, Rights};
-use crate::model::{Beacon, Choice, Net, Words};
+use crate::model::{Beacon, Choice, Intent, Net, Words};
 use crate::sighting::{words, Ending, Game, Guard, Source};
 use crate::vault::Profile;
 use crate::{game, names, FRIENDS, REMOTE_SERVERS};
@@ -139,8 +139,8 @@ pub fn first_words(game: &watch::Receiver<Game>) -> Result<(), Ending> {
 }
 
 /// What a message would say now.
-pub fn now_words(game: &watch::Receiver<Game>, plan: &Plan) -> Words {
-    let say = |seen| words(seen, plan.net, &plan.callsign, plan.choice);
+pub fn now_words(game: &watch::Receiver<Game>, plan: &Plan, intent: Option<Intent>) -> Words {
+    let say = |seen| words(seen, plan.net, &plan.callsign, plan.choice, intent);
     match &*game.borrow() {
         Game::Playing(seen, at) if at.elapsed() < GAME_SILENT => say(Some(seen)),
         _ => say(None),
@@ -152,7 +152,7 @@ pub fn now_words(game: &watch::Receiver<Game>, plan: &Plan) -> Words {
 pub fn now_all(game: &watch::Receiver<Game>) -> (Beacon, Vec<Option<String>>) {
     let all = Choice { handle: true, ship: true, condition: true, place: true, ..Choice::default() };
     let (beacon, frame) = match &*game.borrow() {
-        Game::Playing(seen, at) if at.elapsed() < GAME_SILENT => (words(Some(seen), Net::Iff, "", all).friends, Some(seen.frame())),
+        Game::Playing(seen, at) if at.elapsed() < GAME_SILENT => (words(Some(seen), Net::Iff, "", all, None).friends, Some(seen.frame())),
         _ => (None, None),
     };
     (beacon.unwrap_or_default(), drawers::read(frame.as_deref()))
@@ -208,6 +208,7 @@ fn how(choice: &Choice) -> Vec<String> {
     lines
 }
 
+const STATUS: [&str; 2] = ["the status that you set yourself, such as Looking for group: Mining.", "        While you set none, there is none"];
 const BRIDGE: &str = "        while you also use All stations: which contact there is you,";
 const BRIDGE_MORE: &str = "        so that you are not shown twice";
 
@@ -260,6 +261,8 @@ pub fn terms(plan: &Plan, api: Option<u16>, now: &Words, more: &[Term], send: &s
             sent.extend(how(choice));
             sent.push(mark(choice.ship, "whether you are on foot, in EVA, seated, driving, landed, flying"));
             sent.push("        or in quantum travel".into());
+            sent.push(mark(choice.intent, STATUS[0]));
+            sent.push(STATUS[1].into());
             sent.push(mark(choice.handle, "your in-game handle, for everybody"));
             sent.push(BRIDGE.into());
             sent.push(BRIDGE_MORE.into());
@@ -284,6 +287,8 @@ pub fn terms(plan: &Plan, api: Option<u16>, now: &Words, more: &[Term], send: &s
                 mark(choice.flight, "everything in the groups Flight and Weapons, such as your speed,"),
                 "        heading, guns and decoys".into(),
                 mark(choice.money, "your money and your CrimeStat"),
+                mark(choice.intent, STATUS[0]),
+                STATUS[1].into(),
                 BRIDGE.into(),
                 BRIDGE_MORE.into(),
             ], plan.drawers.iter().flat_map(|(name, set)| drawer(name, set)).collect(), match plan.drawers.is_empty() {
@@ -298,10 +303,12 @@ pub fn terms(plan: &Plan, api: Option<u16>, now: &Words, more: &[Term], send: &s
                 always(&format!("your callsign: {}", plan.callsign)),
                 mark(choice.place, "your location, as the star map names it. Strangers can"),
                 "        use it to find and hunt you".into(),
+                mark(choice.intent, STATUS[0]),
+                STATUS[1].into(),
                 always("a key that is good for this transmission only, so that others"),
                 "        can seal what they say for you. It shows that you listen".into(),
             ],
-            "Your in-game handle, ship, status and condition. ",
+            "Your in-game handle, your ship, what you do in it and your condition. ",
         ),
     };
     let server = match net {
@@ -325,7 +332,7 @@ pub fn terms(plan: &Plan, api: Option<u16>, now: &Words, more: &[Term], send: &s
             all
         }
     };
-    let mut kept = lines(&["Nothing on a disk. The others forget you as soon as you stop. If only", "your signal is lost, they see your last message for 5 more minutes.", "Their screens can still be recorded."]);
+    let mut kept = lines(&["Nothing on a disk. The others forget you as soon as you stop. If only", "your signal is lost, they see your last message for 5 more minutes.", "Their screens can still be recorded, and programs of theirs can read", "what they see. An AI among those may send it to the company behind it."]);
     if *net == Net::Tacnet {
         kept.extend(lines(&["The server keeps your place in the squad for 5 minutes if the", "connection is lost, in memory only. Then you are out."]));
     }
@@ -360,7 +367,7 @@ pub fn terms(plan: &Plan, api: Option<u16>, now: &Words, more: &[Term], send: &s
     ];
     if !plan.hands.is_empty() { all.insert(4, ("High risk: friends at your controls", hands(&plan.hands))) }
     if let Some(port) = api {
-        all.push(("On this PC", vec![format!("Programs of yours can read who is there at http://127.0.0.1:{port}"), "while this runs. They need VerseSquawk's own passphrase.".into()]));
+        all.push(("On this PC", vec![format!("Programs of yours can read who is there at http://127.0.0.1:{port}"), "while this runs. They need the API key.".into()]));
     }
     all.extend(more.iter().cloned());
     all.push(("To transmit", vec![send.into()]));
@@ -385,6 +392,8 @@ pub struct Orders {
     count: u64,
     /// What the modules for these terms send now, if it is something else than at their start.
     gives: Option<(u64, Choice)>,
+    /// The status that the player has set, for all modules whose terms have it.
+    pub intent: Option<Intent>,
 }
 
 impl Orders {

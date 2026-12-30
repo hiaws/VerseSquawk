@@ -20,9 +20,12 @@ VerseSquawk reads Star Citizen's own telemetry and shows your friends and your s
 - **Join a squad with a short code.** Read out something like `K7M2Q-83TF`, and they are in. They need the server's code too, but only once.
 - **Find your friends.** Friends see each other on any server they share, without a squad code. For each one you can choose something else, up to everything the game says about you.
 - **Know what you send.** Green means that somebody can see it now. *Read all* has the exact list.
+- **Say what you are up to.** *Looking for group: Mining*, *Can help: Medical*. You choose from a list, and who sees it. Nobody can write texts with it.
 - **Change it while it runs.** What you switch off stops at once. What you switch on waits for one click on *Refresh uplink*.
 - **Pick up where you left off.** At the next start, one hold brings back what you last had on air.
-- **Build on it.** A read-only API on your own computer offers your contacts in the shape of the game's telemetry. A demo mode fills it with as many made-up players as you like, so you can test an overlay alone. A mirror passes on your own telemetry unchanged, so tools made for the game work with it as they are.
+- **Be on several servers.** Up to 5 at once, such as your org's and a friend's. Each gets a name from you, a squad and choices of its own.
+- **Ask your AI.** "Who in my squad needs help?" An AI program on your computer, such as Claude, can read who is there through a built-in MCP server. It only reads. It usually sends what it reads to the company behind it, so connecting one is up to you.
+- **Build on it.** A read-only API, always open on your own computer, offers your contacts in the shape of the game's telemetry. A demo mode fills it with as many made-up players as you like, so you can test an overlay alone. A mirror passes on your own telemetry unchanged, so tools made for the game work with it as they are.
 - **Switch it from elsewhere.** If you allow it, other programs on your computer, such as one for a Stream Deck, can start and stop what you have started once yourself.
 - **Stay up to date.** Client and server tell you about a new version, and install it when you say so.
 
@@ -32,9 +35,9 @@ From the game it reads only the telemetry, the passphrase for it from the game's
 
 | | Who they are | Always sent | You choose |
 |---|---|---|---|
-| **Friends** | Only people who added each other | Callsign | Name, ship, condition, place, flight and weapons, money and record. For each friend also something else |
-| **Squad** | Everyone who came in with the squad code, up to 32 people | Callsign. Your name, sealed for friends | Name, ship, condition, place |
-| **Strangers** | Everyone with VerseSquawk on your shard and server, up to 100 people | Callsign | Place |
+| **Friends** | Only people who added each other | Callsign | Name, ship, condition, place, status, flight and weapons, money and record. For each friend also something else |
+| **Squad** | Everyone who came in with the squad code, up to 32 people | Callsign. Your name, sealed for friends | Name, ship, condition, place, status |
+| **Strangers** | Everyone with VerseSquawk on your shard and server, up to 100 people | Callsign | Place, status |
 
 For strangers, VerseSquawk looks up your shard in the game's log. In the menu you are on none, and they follow once you enter the game world. The shard's ID never leaves your computer. On another shard, strangers see you only after another click.
 

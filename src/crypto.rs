@@ -305,13 +305,13 @@ fn private(net: Net) -> usize {
 
 /// The order is the format, see docs/MESSAGES.md.
 fn in_bits(choice: Choice) -> u8 {
-    let Choice { handle, place, ship, condition, flight, money, .. } = choice;
-    [handle, place, ship, condition, flight, money].into_iter().enumerate().map(|(at, on)| u8::from(on) << at).sum()
+    let Choice { handle, place, ship, condition, flight, money, intent, .. } = choice;
+    [handle, place, ship, condition, flight, money, intent].into_iter().enumerate().map(|(at, on)| u8::from(on) << at).sum()
 }
 
 fn from_bits(bits: u8) -> Choice {
     let on = |at: u8| bits & 1 << at != 0;
-    Choice { handle: on(0), place: on(1), ship: on(2), condition: on(3), flight: on(4), money: on(5), ..Choice::default() }
+    Choice { handle: on(0), place: on(1), ship: on(2), condition: on(3), flight: on(4), money: on(5), intent: on(6), ..Choice::default() }
 }
 
 /// The key to what a player sends only to friends. It is new with every new set of marks. That to a drawer
@@ -350,8 +350,10 @@ impl FriendKey {
 
     pub fn open(&self, from: &Key, number: u64, sealed: &[u8]) -> Option<(Beacon, Option<Also>, Choice)> {
         let body = self.cipher().decrypt(&FriendKey::nonce(number).into(), Payload { msg: sealed, aad: from }).ok()?;
-        let standard = from_bits(body.last().copied().unwrap_or(0));
-        let (beacon, also) = wire::read(&body)?;
+        let (standard, rest) = body.split_last()?;
+        let standard = from_bits(*standard);
+        // That byte is no part of the beacon, which can fill all of the rest.
+        let (beacon, also) = wire::read(rest)?;
         Some((beacon, also, standard))
     }
 
@@ -385,7 +387,7 @@ mod tests {
     use super::*;
     use crate::model::Status;
 
-    const SHIP: Choice = Choice { callsign: false, handle: true, ship: true, condition: true, place: false, flight: false, money: true, friends: false };
+    const SHIP: Choice = Choice { callsign: false, handle: true, ship: true, condition: true, place: false, flight: false, money: true, intent: true, friends: false };
     use crate::wire::tests::longest;
 
     fn message(callsign: &str, ship: Option<String>) -> Message {

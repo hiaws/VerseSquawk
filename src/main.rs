@@ -4,12 +4,13 @@ use std::path::{Path, PathBuf};
 use tokio::sync::{mpsc, watch};
 use versesquawk::backup::{self, Backup};
 use versesquawk::codes::{fingerprint_text, read_short, Code, Server};
-use versesquawk::api::{self, Board, Place};
+use versesquawk::api::{self, Board, Place, World};
 use versesquawk::comms::{self, Controls, Event};
 use versesquawk::drawers::ITEMS;
 use versesquawk::friends::{befriend, Identity};
 use versesquawk::model::{Choice, Net};
 use versesquawk::knock::Secret;
+use versesquawk::mcp;
 use versesquawk::mirror::Mirror;
 use versesquawk::share::{self, Entry, Orders, Plan, Trust};
 use versesquawk::sighting::{attend, Ending, Game, Typed};
@@ -31,14 +32,15 @@ const USAGE: &str = "usage:
   versesquawk-terminal mirror                    pass your own telemetry on to programs on this computer
   versesquawk-terminal mirror --actions          the same, and let them press actions in the game
   versesquawk-terminal demo                      made-up players in the API, to try your own program with
-  versesquawk-terminal passphrase                make VerseSquawk's passphrase, for programs that use the API or the mirror
+  versesquawk-terminal key                       make a new API key, for programs that use the API or the mirror
+  versesquawk-terminal mcp                       for an AI program that starts it: who is there, read only
   versesquawk-terminal update                    get the newest version from GitHub
   versesquawk-terminal licences                  show the licences of all that is built in
 
 options:
   --game FOLDER      the game's folder, such as D:\\StarCitizen\\LIVE
   --game-port 2942   the port of the game's telemetry
-  --api-port 8480    the port of the group's page and API on this computer
+  --api-port 2952    the port of the group's page and API on this computer
   --no-api           without them
   --hide-callsigns   do not show what strangers on All stations call themselves
   --mirror-port 2943 the port of the mirror
@@ -113,7 +115,8 @@ fn run(args: Vec<String>) -> Result<(), String> {
         ["mirror"] => mirror(&o, &file, false),
         ["mirror", "--actions"] => mirror(&o, &file, true),
         ["demo"] => demo(&o, &home, &file),
-        ["passphrase"] => new_passphrase(&home, &file),
+        ["key"] | ["passphrase"] => new_key(&home, &file),
+        ["mcp"] => mcp::serve(&home, std::env::var(mcp::KEY).ok().as_deref(), std::io::stdin().lock(), std::io::stdout().lock()).map_err(|e| e.to_string()),
         _ => Err(USAGE.into()),
     }
 }
@@ -126,7 +129,7 @@ fn mirror(o: &Options, file: &Path, actions: bool) -> Result<(), String> {
     }
     let own = vault::load(file)?.and_then(|profile: Profile| profile.control.hash);
     let mirror = Mirror::open(o.mirror_port, actions, own, Box::new(move || share::source(port, folder.as_deref()).ok()))?;
-    println!("Your telemetry is at 127.0.0.1:{}, for programs on this computer that have the game's passphrase{}.", mirror.port, if own.is_some() { " or VerseSquawk's" } else { "" });
+    println!("Your telemetry is at 127.0.0.1:{}, for programs on this computer that have the game's passphrase{}.", mirror.port, if own.is_some() { " or the API key" } else { "" });
     println!("It is the game's own service, byte by byte, with everything in it, also your money and CrimeStat.");
     println!("{}", if actions { "These programs can also press actions in the game." } else { "Actions in the game are refused. To allow them: versesquawk-terminal mirror --actions" });
     println!("Ctrl+C stops it.");
@@ -134,21 +137,21 @@ fn mirror(o: &Options, file: &Path, actions: bool) -> Result<(), String> {
     Ok(())
 }
 
-const NO_PASSPHRASE: &str = "VerseSquawk has no passphrase of its own yet. Make one with: versesquawk-terminal passphrase";
+const NO_KEY: &str = "There is no API key yet. Make one with: versesquawk-terminal key";
 
 /// It is shown here once. After that, only its hash is there.
-fn new_passphrase(home: &Path, file: &Path) -> Result<(), String> {
+fn new_key(home: &Path, file: &Path) -> Result<(), String> {
     // The window has the settings in its memory. It would go on with the old one, and write that back.
-    let Some(_only) = once::hold(home) else { return Err("The window of VerseSquawk is open. Make a new passphrase there, in its settings under For developers, or close it first.".into()) };
+    let Some(_only) = once::hold(home) else { return Err("The window of VerseSquawk is open. Make a new key there, on its main page, or close it first.".into()) };
     let _place = Place::take(home)?;
     let mut profile = profile(file)?;
-    if profile.control.hash.is_some() && !yes("There is a passphrase already. A new one ends it, and every program that uses it needs the new one. Make a new one?")? {
+    if profile.control.hash.is_some() && !yes("There is a key already. A new one ends it, and every program that uses it needs the new one. Make a new one?")? {
         return Err("Nothing was changed.".into());
     }
     let (text, hash) = control::passphrase();
     profile.control.hash = Some(hash);
     vault::save(file, &profile)?;
-    println!("VerseSquawk's own passphrase, shown only now:\n\n{}\n", *text);
+    println!("The API key, shown only now:\n\n{}\n", *text);
     println!("It opens the API, the mirror, which has all of your telemetry, also your money, and the control of the window, if you switch that on.");
     println!("Give it only to programs on this computer that you trust. A mirror that runs already keeps the old one until you start it again.");
     Ok(())
@@ -157,13 +160,13 @@ fn new_passphrase(home: &Path, file: &Path) -> Result<(), String> {
 /// The API with made-up players, for whoever writes a program that reads it, until Ctrl+C.
 fn demo(o: &Options, home: &Path, file: &Path) -> Result<(), String> {
     let place = Place::take(home)?;
-    let hash = vault::load(file)?.and_then(|profile: Profile| profile.control.hash).ok_or(NO_PASSPHRASE)?;
-    let board = Board::default();
+    let hash = vault::load(file)?.and_then(|profile: Profile| profile.control.hash).ok_or(NO_KEY)?;
+    let board = World::default();
     board.demo(Some(versesquawk::demo::Cast::default()), std::time::Instant::now());
     let local = api::open(place, api::open_door(o.api_port)?, hash, board)?;
     println!("The API answers with made-up players. Nothing is sent, and nobody real is in it.");
     println!("Look at them in a browser: {}", local.url);
-    println!("Your program finds the address in {}. It needs VerseSquawk's own passphrase.", home.join("api.json").display());
+    println!("Your program finds the address in {}. It needs the API key.", home.join("api.json").display());
     println!("Ctrl+C stops it.");
     tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?.block_on(stop());
     Ok(())
@@ -455,11 +458,11 @@ fn share_with_group(o: &Options, home: &Path, file: &Path) -> Result<(), String>
     match (Place::take(home), profile.control.hash) {
         _ if o.no_api => {}
         (Err(why), _) => println!("\nThe API stays closed. {why}"),
-        (_, None) => println!("\nThe API stays closed. {NO_PASSPHRASE}"),
+        (_, None) => println!("\nThe API stays closed. {NO_KEY}"),
         (Ok(place), Some(hash)) => door = Some((place, api::open_door(o.api_port)?, hash)),
     }
     let game = find_game(o)?;
-    let first = share::now_words(&game, &plan);
+    let first = share::now_words(&game, &plan, None);
     if net == Net::Stations && share::shard(&game).is_none() {
         return Err(share::SHARD_HINT.into());
     }
@@ -486,9 +489,9 @@ fn share_with_group(o: &Options, home: &Path, file: &Path) -> Result<(), String>
     let (_acts, none) = mpsc::unbounded_channel();
     let board = Board::default();
     board.hide_callsigns(o.hide_callsigns);
-    let local = door.map(|(place, door, hash)| api::open(place, door, hash, board.clone())).transpose()?;
+    let local = door.map(|(place, door, hash)| api::open(place, door, hash, World::of(board.clone(), &plan.server.address))).transpose()?;
     if let Some(local) = &local {
-        println!("\nWho is there, on this computer only:\n\n{}\n\nThe page asks for VerseSquawk's own passphrase.\n", local.url);
+        println!("\nWho is there, on this computer only:\n\n{}\n\nThe page asks for the API key.\n", local.url);
     }
     let (_friends, news) = watch::channel(profile.friends.clone());
     let server = plan.server.clone();

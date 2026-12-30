@@ -11,7 +11,7 @@ const Sound = {
     // The slider is behind it. What has to be heard goes around the mute, but not around the slider.
     this.loud = this.ctx.createGain(); this.loud.gain.value = this.level; this.loud.connect(this.ctx.destination);
     this.out.connect(lid); lid.connect(this.loud); this.mute(!this.on);
-    await Promise.all(['spinup', 'charge', 'slam', 'cut', 'release', 'relay', 'relay2', 'switch', 'here', 'restore'].map(async (name) => {
+    await Promise.all(['spinup', 'charge', 'slam', 'cut', 'release', 'relay', 'relay2', 'here', 'restore'].map(async (name) => {
       this.takes[name] = await this.ctx.decodeAudioData(await (await fetch(`/sounds/${name}.mp3`)).arrayBuffer());
     }));
   },

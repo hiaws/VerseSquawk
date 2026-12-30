@@ -12,11 +12,11 @@
 //! The address is in control.json in the client's folder while this runs, and the passphrase is not. The client
 //! itself keeps only its hash. None of this stops a program that runs as the player: that one can read the
 //! passphrase where the other program keeps it. It stops websites, other users of the computer, and mistakes.
-use crate::api::{Board, Door};
+use crate::api::{Door, Site, World};
 use crate::codes::Key;
 use crate::crypto::random;
-use crate::model::Net;
-use crate::switch::{By, Refusal, Switch, What, TOO_LATE};
+use crate::model::{Intent, Net};
+use crate::switch::{By, Refusal, Switch, What, TOO_LATE, FULL, OVER};
 use crate::vault::Address;
 use axum::body::Bytes;
 use axum::extract::rejection::BytesRejection;
@@ -54,6 +54,8 @@ pub enum Window {
     Show,
     Dock(bool),
     Pin(bool),
+    /// Another status, which the window then shows.
+    Status(Option<Intent>),
 }
 
 /// A new passphrase of VerseSquawk's own, and what is kept of it. It opens the API, the control and the mirror.
@@ -85,13 +87,13 @@ pub struct Control {
 }
 
 impl Control {
-    pub fn open(file: &Path, (port, listener): Door, hash: Key, switch: Switch, board: Board, window: impl Fn(Window) + Send + Sync + 'static) -> Result<Control, String> {
+    pub fn open(file: &Path, (port, listener): Door, hash: Key, world: World, window: impl Fn(Window) + Send + Sync + 'static) -> Result<Control, String> {
         let failed = |e: std::io::Error| format!("The control for other programs cannot be opened: {e}");
         let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().map_err(failed)?;
         listener.set_nonblocking(true).map_err(failed)?;
         let listener = { let _inside = runtime.enter(); tokio::net::TcpListener::from_std(listener).map_err(failed)? };
         let hash = watch::channel(hash).0;
-        let desk = Desk { switch, board, window: Arc::new(window), hash: hash.subscribe(), port, budget: Arc::new(Mutex::new((REQUESTS, Instant::now()))), streams: Arc::default() };
+        let desk = Desk { world, window: Arc::new(window), hash: hash.subscribe(), port, budget: Arc::new(Mutex::new((REQUESTS, Instant::now()))), streams: Arc::default() };
         let router = router(desk);
         let address = Some(Address::write(file, &format!("http://127.0.0.1:{port}/v1/control")).map_err(failed)?);
         runtime.spawn(async move { axum::serve(listener, router).await });
@@ -113,8 +115,7 @@ impl Drop for Control {
 
 #[derive(Clone)]
 struct Desk {
-    switch: Switch,
-    board: Board,
+    world: World,
     window: Arc<dyn Fn(Window) + Send + Sync>,
     hash: watch::Receiver<Key>,
     port: u16,
@@ -129,6 +130,7 @@ fn router(desk: Desk) -> Router {
         .route("/v1/control/events", get(events))
         .route("/v1/control/cut", post(cut))
         .route("/v1/control/window", post(window))
+        .route("/v1/control/status", post(status))
         .route("/v1/control/hold", post(begin))
         .route("/v1/control/hold/{id}/finish", post(finish))
         .fallback(|| async { no(StatusCode::NOT_FOUND, "not_found", "There is nothing here.") })
@@ -173,7 +175,7 @@ impl Desk {
             return Err(Box::new(no(StatusCode::UNSUPPORTED_MEDIA_TYPE, "bad_request", "This needs Content-Type: application/json.")));
         }
         if !self.knows(headers) {
-            return Err(Box::new(no(StatusCode::UNAUTHORIZED, "unauthorized", "This needs VerseSquawk's own passphrase, from its settings.")));
+            return Err(Box::new(no(StatusCode::UNAUTHORIZED, "unauthorized", "This needs the API key, from the main page of VerseSquawk.")));
         }
         if request.uri().path() != "/v1/control/cut" && !self.has_budget(Instant::now()) {
             return Err(Box::new(no(StatusCode::TOO_MANY_REQUESTS, "too_many", "These are too many requests. A cut still works.")));
@@ -193,14 +195,35 @@ impl Desk {
         left >= 1.0
     }
 
+    /// The server that the window shows, and below it all of them.
     fn state(&self) -> Value {
-        let mut state = self.switch.show();
-        for net in Net::ALL {
-            let on_air = state["nets"][net.key()]["state"] == "on_air";
-            state["nets"][net.key()]["heard_by"] = json!(on_air.then(|| self.board.heard_by(net)));
-        }
+        let mut state = self.world.here().map(|site| of_one(&site)).unwrap_or_default();
+        let all: Vec<Value> = self.world.sites().iter().map(|(_, site)| {
+            let mut one = of_one(site);
+            one["address"] = json!(site.address);
+            one.as_object_mut().map(|one| one.remove("version"));
+            one
+        }).collect();
+        state["servers"] = json!(all);
+        state["intent"] = json!(self.world.intent());
         state
     }
+
+    /// The named server, or the one that the window shows.
+    fn switch(&self, name: Option<&str>) -> Result<Switch, Box<Response>> {
+        let site = match name { None => self.world.here(), Some(_) => self.world.site(name) };
+        site.and_then(|site| site.switch).ok_or_else(|| Box::new(no(StatusCode::BAD_REQUEST, "bad_request", "There is no server with this name or address.")))
+    }
+}
+
+fn of_one(site: &Site) -> Value {
+    let mut state = site.switch.as_ref().map(Switch::show).unwrap_or_default();
+    for net in Net::ALL {
+        let on_air = state["nets"][net.key()]["state"] == "on_air";
+        state["nets"][net.key()]["heard_by"] = json!(on_air.then(|| site.board.heard_by(net)));
+    }
+    state["server"] = json!((!site.gone).then_some(&site.name));
+    state
 }
 
 fn read<T: DeserializeOwned>(body: Result<Bytes, BytesRejection>) -> Result<T, Box<Response>> {
@@ -224,7 +247,7 @@ impl Drop for Seat {
 async fn events(State(desk): State<Desk>, headers: HeaderMap) -> Response {
     let seat = Seat(desk.streams.clone());
     if desk.streams.fetch_add(1, Ordering::SeqCst) >= STREAMS { return no(StatusCode::TOO_MANY_REQUESTS, "too_many", "There are too many event streams already.") }
-    let (mut changes, mut hash) = (desk.switch.changes(), desk.hash.clone());
+    let (mut changes, mut hash) = (desk.world.changed.subscribe(), desk.hash.clone());
     changes.mark_changed(); // the first one comes at once
     hash.borrow_and_update();
     if !desk.knows(&headers) { return no(StatusCode::UNAUTHORIZED, "unauthorized", "The passphrase is another one now.") }
@@ -248,12 +271,19 @@ async fn events(State(desk): State<Desk>, headers: HeaderMap) -> Response {
 #[serde(deny_unknown_fields)]
 struct Cut {
     net: Option<Net>,
+    server: Option<String>,
 }
 
-/// Always works, and with no net named it is for all.
+/// Always works. With no net named it is for all, and with no server named, too.
 async fn cut(State(desk): State<Desk>, body: Result<Bytes, BytesRejection>) -> Response {
-    let Cut { net } = match read(body) { Ok(cut) => cut, Err(why) => return *why };
-    for net in Net::ALL.into_iter().filter(|of| net.is_none_or(|net| net == *of)) { desk.switch.cut(net, By::Other) }
+    let Cut { net, server } = match read(body) { Ok(cut) => cut, Err(why) => return *why };
+    let switches: Vec<Switch> = match server {
+        Some(name) => match desk.switch(Some(&name)) { Ok(switch) => vec![switch], Err(why) => return *why },
+        None => desk.world.switches(),
+    };
+    for switch in switches {
+        for net in Net::ALL.into_iter().filter(|of| net.is_none_or(|net| net == *of)) { switch.cut(net, By::Other) }
+    }
     Json(json!({ "ok": true })).into_response()
 }
 
@@ -271,25 +301,36 @@ async fn window(State(desk): State<Desk>, body: Result<Bytes, BytesRejection>) -
     Json(json!({ "ok": true })).into_response()
 }
 
+/// Only words from the lists, and only those get it to whom the player gives their status. Nothing in it means no status.
+async fn status(State(desk): State<Desk>, body: Result<Bytes, BytesRejection>) -> Response {
+    let intent: Intent = match read(body) { Ok(intent) => intent, Err(why) => return *why };
+    desk.world.intend(intent);
+    (desk.window)(Window::Status(intent.some()));
+    Json(json!({ "ok": true })).into_response()
+}
+
 /// A net has to be named. To disconnect, it can be "all".
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Begin {
     net: String,
+    server: Option<String>,
     #[serde(rename = "do")]
     what: What,
 }
 
 async fn begin(State(desk): State<Desk>, body: Result<Bytes, BytesRejection>) -> Response {
-    let Begin { net, what } = match read(body) { Ok(begin) => begin, Err(why) => return *why };
+    let Begin { net, server, what } = match read(body) { Ok(begin) => begin, Err(why) => return *why };
     let net = match (Net::ALL.into_iter().find(|one| one.key() == net), what) {
         (Some(net), _) => Some(net),
         (None, What::Disconnect) if net == "all" => None,
         _ => return no(StatusCode::BAD_REQUEST, "bad_request", "The nets are tacnet, iff and stations. Only to disconnect, there is also all."),
     };
-    match desk.switch.begin(net, what, Instant::now()) {
+    let switch = match desk.switch(server.as_deref()) { Ok(switch) => switch, Err(why) => return *why };
+    if what == What::Connect && !desk.world.has_room(&switch) { return refused(FULL) }
+    match switch.begin(net, what, Instant::now()) {
         Ok((id, needs)) => {
-            let (switch, hold) = (desk.switch, id.clone());
+            let hold = id.clone();
             tokio::spawn(async move {
                 tokio::time::sleep(TOO_LATE).await;
                 switch.expire(&hold);
@@ -306,7 +347,13 @@ struct Finish {}
 
 async fn finish(State(desk): State<Desk>, Part(id): Part<String>, body: Result<Bytes, BytesRejection>) -> Response {
     let Finish {} = match read(body) { Ok(finish) => finish, Err(why) => return *why };
-    match desk.switch.finish(&id, Instant::now()) {
+    // Only the server whose hold it is knows the number.
+    let mut last = Err(OVER);
+    for switch in desk.world.switches() {
+        last = switch.finish(&id, Instant::now());
+        if !matches!(last, Err(OVER)) { break }
+    }
+    match last {
         Ok(()) => Json(json!({ "ok": true })).into_response(),
         Err(why) => refused(why),
     }
@@ -317,7 +364,7 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
     use crate::codes::Server;
-    use crate::model::Choice;
+    use crate::model::{Activity, Call, Choice};
     use crate::share::{Entry, Plan};
     use crate::switch::Said;
     use crate::vault::Profile;
@@ -348,7 +395,7 @@ mod tests {
             let switch = Switch::new(move |what| tell.lock().unwrap().push(what), || true);
             switch.open(true);
             let (pass, hash) = passphrase();
-            let control = Control::open(&file, (port, listener), hash, switch.clone(), Board::default(), move |wish| to.lock().unwrap().push(wish)).unwrap();
+            let control = Control::open(&file, (port, listener), hash, World::one(switch.clone()), move |wish| to.lock().unwrap().push(wish)).unwrap();
             Bench { control: Some(control), switch, wishes, said, pass: pass.to_string(), port, file }
         }
 
@@ -405,6 +452,39 @@ mod tests {
     }
 
     #[test]
+    fn a_server_can_be_named_and_a_cut_is_for_all_of_them() {
+        let (tell, listener) = (|_| (), TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap());
+        let world = World::default();
+        let switches = ["Org", "Public"].map(|name| {
+            let switch = Switch::beside(world.changed.clone(), tell, || true);
+            switch.open(true);
+            world.add(Site { name: name.into(), address: format!("https://{name}.invalid"), board: Default::default(), switch: Some(switch.clone()), gone: false });
+            let server = Server { address: format!("https://{name}.invalid"), fingerprint: [1; 32], pass: None };
+            let terms = switch.offer(&Plan::new(Net::Tacnet, server, Entry::New, "Ada".into(), Choice::default(), &Profile::default()).unwrap());
+            assert!(switch.agree(Net::Tacnet, terms, By::Window));
+            switch
+        });
+        let folder = std::env::temp_dir().join(format!("versesquawk-control-two-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let ((pass, hash), port, file) = (passphrase(), listener.local_addr().unwrap().port(), folder.join("control.json"));
+        let mut b = Bench { control: Some(Control::open(&file, (port, listener), hash, world.clone(), |_| ()).unwrap()), switch: switches[0].clone(), wishes: Arc::default(), said: Arc::default(), pass: pass.to_string(), port, file };
+        let on = || switches.each_ref().map(Switch::is_on);
+        let state = b.raw("GET", "", &b.auth(), "").1;
+        assert_eq!((&state["server"], &state["servers"][1]["server"], &state["servers"][1]["nets"]["tacnet"]["state"]), (&"Org".into(), &"Public".into(), &"connecting".into()));
+        assert_eq!(b.post("/hold", r#"{"net":"tacnet","do":"disconnect","server":"Nowhere"}"#).0, 400);
+        let hold = b.post("/hold", r#"{"net":"tacnet","do":"disconnect","server":"Public"}"#).1["hold"].as_str().unwrap().to_string();
+        std::thread::sleep(crate::switch::HOLD_OFF + Duration::from_millis(50));
+        assert_eq!(b.post(&format!("/hold/{hold}/finish"), "{}").0, 200);
+        switches[1].ended(Net::Tacnet);
+        assert_eq!(on(), [true, false]);
+        world.show(1);
+        assert_eq!(b.raw("GET", "", &b.auth(), "").1["server"], "Public");
+        assert_eq!(b.post("/cut", "{}").0, 200, "for the one that the window does not show, too");
+        assert!(!switches[0].is_sending(Net::Tacnet));
+        b.control = None;
+    }
+
+    #[test]
     fn what_is_not_understood_does_nothing() {
         let b = Bench::new("words");
         for (path, body) in [
@@ -415,6 +495,18 @@ mod tests {
             assert_eq!((status, &answer["error"]), (400, &"bad_request".into()), "{path} {body}");
         }
         assert!(b.wishes.lock().unwrap().is_empty() && b.said.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_status_comes_from_the_list_or_not_at_all() {
+        let b = Bench::new("status");
+        for body in ["{\"call\":\"anything\"}", "{\"activity\":\"my own words\"}", "{\"call\":\"Solo\"}", "{\"text\":\"hello\"}"] {
+            assert_eq!(b.post("/status", body).0, 400, "{body}");
+        }
+        assert!(b.wishes.lock().unwrap().is_empty());
+        for body in ["{\"call\":\"lfm\",\"activity\":\"heavy_mission\"}", "{\"activity\":\"pvp\"}", "{}"] { assert_eq!(b.post("/status", body).0, 200, "{body}") }
+        let both = Intent { call: Some(Call::Lfm), activity: Some(Activity::HeavyMission) };
+        assert_eq!(*b.wishes.lock().unwrap(), [Window::Status(Some(both)), Window::Status(Some(Intent { call: None, activity: Some(Activity::Pvp) })), Window::Status(None)]);
     }
 
     #[test]

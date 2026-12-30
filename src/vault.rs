@@ -33,9 +33,12 @@ pub struct Profile {
     /// What the player is called, for the window.
     #[serde(default)]
     pub callsign: Option<String>,
-    /// What everybody gets, as it was last in the window. Nothing goes out by that before the player agrees.
+    /// What everybody on a server gets, as it was last in the window. Nothing goes out by that before the player agrees.
     #[serde(default)]
-    pub wants: Vec<(Net, Choice)>,
+    pub choices: BTreeMap<String, Vec<(Net, Choice)>>,
+    /// What the player calls their servers. It stays on this computer.
+    #[serde(default)]
+    pub names: BTreeMap<String, String>,
     /// How loud the window is, from 0 to 100, and whether it is silent.
     #[serde(default = "quiet")]
     pub sound: u8,
@@ -96,6 +99,7 @@ impl From<OldPart> for Part {
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct ApiChoice {
+    /// Not used any more, but 0.7.0 cannot read a profile without it.
     pub off: bool,
     /// None is the usual one.
     pub port: Option<u16>,
@@ -106,7 +110,7 @@ pub struct ControlChoice {
     pub on: bool,
     /// None is the usual one.
     pub port: Option<u16>,
-    /// The SHA-256 of VerseSquawk's own passphrase, for the API and the mirror as well. The passphrase itself is
+    /// The SHA-256 of the API key, which is for the control and the mirror as well. The key itself is
     /// shown once and not kept.
     pub hash: Option<Key>,
 }
@@ -119,7 +123,7 @@ impl Drop for Profile {
 
 impl Default for Profile {
     fn default() -> Profile {
-        Profile { secret: crate::FRIENDS.then(random), friends: Vec::new(), servers: BTreeMap::new(), passes: BTreeMap::new(), last: None, api: ApiChoice::default(), control: ControlChoice::default(), callsign: None, wants: Vec::new(), sound: quiet(), muted: false, less: false, no_callsigns: false, recall: Vec::new(), risk: false }
+        Profile { secret: crate::FRIENDS.then(random), friends: Vec::new(), servers: BTreeMap::new(), passes: BTreeMap::new(), last: None, api: ApiChoice::default(), control: ControlChoice::default(), callsign: None, choices: BTreeMap::new(), names: BTreeMap::new(), sound: quiet(), muted: false, less: false, no_callsigns: false, recall: Vec::new(), risk: false }
     }
 }
 
@@ -137,21 +141,55 @@ impl Profile {
     /// False if the player did not trust it.
     pub fn forget(&mut self, address: &str) -> bool {
         self.passes.remove(address);
+        self.names.remove(address);
+        self.choices.remove(address);
+        self.recall.retain(|part| part.server != address);
+        if self.last.as_deref() == Some(address) { self.last = None }
         self.servers.remove(address).is_some()
     }
 
-    /// What the player wants to send on this net: as last time, or as everybody begins.
-    pub fn wants(&self, net: Net) -> Choice {
-        let last = || self.recall.iter().find(|part| part.net == net).map(|part| part.choice);
-        self.wants.iter().find(|(of, _)| *of == net).map(|(_, choice)| *choice).or_else(last).unwrap_or_else(|| Choice::first(net)).on(net)
+    /// What the player calls this server, or its address.
+    pub fn name(&self, address: &str) -> String {
+        self.names.get(address).cloned().unwrap_or_else(|| crate::api::plain(address).into())
+    }
+
+    /// Another name, or none for the address again. No two servers may have the same, so that nobody mixes them up.
+    pub fn rename(&mut self, address: &str, name: &str) -> Result<(), String> {
+        let name = crate::model::tidy(name, 32);
+        if name.is_empty() || name == crate::api::plain(address) {
+            self.names.remove(address);
+            return Ok(());
+        }
+        let same = |other: &str| other.to_lowercase() == name.to_lowercase();
+        if self.servers.keys().any(|other| other != address && (same(&self.name(other)) || same(crate::api::plain(other)) || same(other))) {
+            return Err("Another server has this name already.".into());
+        }
+        self.names.insert(address.into(), name);
+        Ok(())
+    }
+
+    /// What the player wants to send to these people on this server: as last time, or as everybody begins.
+    pub fn wants(&self, address: &str, net: Net) -> Choice {
+        let kept = self.choices.get(address).and_then(|all| all.iter().find(|(of, _)| *of == net)).map(|(_, choice)| *choice);
+        let last = || self.recall.iter().find(|part| part.net == net && part.server == address).map(|part| part.choice);
+        kept.or_else(last).unwrap_or_else(|| Choice::first(net)).on(net)
     }
 
     /// False if it was so already.
-    pub fn want(&mut self, net: Net, choice: Choice) -> bool {
-        if self.wants.iter().any(|(of, known)| *of == net && *known == choice) { return false }
-        self.wants.retain(|(of, _)| *of != net);
-        self.wants.push((net, choice));
+    pub fn want(&mut self, address: &str, net: Net, choice: Choice) -> bool {
+        let all = self.choices.entry(address.into()).or_default();
+        if all.iter().any(|(of, known)| *of == net && *known == choice) { return false }
+        all.retain(|(of, _)| *of != net);
+        all.push((net, choice));
         true
+    }
+
+    /// A new server begins as every other one, but without what the player has switched off on the one before.
+    pub fn begin(&mut self, address: &str, before: Option<&str>) {
+        for net in Net::ALL {
+            let like = before.map_or(Choice::first(net), |before| self.wants(before, net));
+            self.want(address, net, Choice::first(net).and(like));
+        }
     }
 
     /// A new permanent id. The friends go, because none of them would recognise it.
@@ -355,5 +393,25 @@ mod tests {
         assert!(profile.friends.is_empty() && profile.secret.is_some() == crate::FRIENDS);
         assert!(profile.secret != back.secret || !crate::FRIENDS);
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn every_server_has_its_name_and_its_choice() {
+        let mut p = Profile::default();
+        let (one, two) = ("https://one.invalid", "https://two.invalid");
+        for address in [one, two] { p.trust(&Server { address: address.into(), fingerprint: [1; 32], pass: None }); }
+        assert_eq!(p.name(one), "one.invalid");
+        p.rename(one, "  Steven's Org Server ").unwrap();
+        assert_eq!(p.name(one), "Steven's Org Server");
+        for taken in ["steven's org server", "one.invalid", one] { assert!(p.rename(two, taken).is_err(), "{taken}"); }
+        // What was switched off on the one before is off on a new one, and nothing more goes out than at every start.
+        let less = Choice { place: false, money: true, ..Choice::first(Net::Iff) };
+        p.want(one, Net::Iff, less);
+        p.begin(two, Some(one));
+        assert_eq!((p.wants(one, Net::Iff), p.wants(two, Net::Iff)), (less, Choice { money: false, ..less }));
+        p.want(two, Net::Iff, Choice::first(Net::Iff));
+        assert_eq!(p.wants(one, Net::Iff), less);
+        assert!(p.forget(one) && p.name(one) == "one.invalid" && p.wants(one, Net::Iff) == Choice::first(Net::Iff));
+        assert_eq!(p.last.as_deref(), Some(two));
     }
 }

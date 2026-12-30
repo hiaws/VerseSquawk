@@ -1,7 +1,7 @@
 //! Every player on the net in the shape of the game's own telemetry, so that a program which reads
 //! that can read this:
 //!
-//!   GET http://127.0.0.1:8480/v1/telemetry
+//!   GET http://127.0.0.1:2952/v1/telemetry
 //!   { "<temporary id>": { "vehicle": { "state": { "name": "Drake Cutlass Black", ...
 //!
 //! The names are those of TelemetryStreamResponse in the Star Citizen SDK 5.0.4. What a player does
@@ -125,6 +125,8 @@ pub fn frame(beacon: &Beacon, about: &About) -> Value {
         "age_s": about.age_s,
         "lost": about.lost,
         "status": beacon.status,
+        // What the player has set by hand, not the game.
+        "intent": beacon.intent,
         // Neither is an official state: the game has no value for "in combat".
         "alert": condition.and_then(|c| c.alert),
         "warnings": condition.and_then(|c| c.craft.as_ref()).map(|craft| &craft.warnings),
@@ -150,6 +152,7 @@ mod tests {
         let full = Beacon {
             callsign: "Ada".into(), handle: Some("Ada_L".into()), ship: Some("Drake Cutlass Black".into()), place: Some("Stanton > Hurston".into()), status: Some(Status::Flying),
             condition: Some(Condition { hp: Some(87), role: Some(Role::Pilot), alert: None, craft: Some(craft) }),
+            intent: None,
         };
         let f = frame(&full, &ABOUT);
         for (path, value) in [

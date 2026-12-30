@@ -1,6 +1,6 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
-let key = ""; // VerseSquawk's own passphrase, only here, and only until the page is closed
+let key = ""; // the API key, only here, and only until the page is closed
 
 function cell(row, text, quiet) {
   const td = row.insertCell();
@@ -23,11 +23,14 @@ function condition(c) {
   ].filter(Boolean).join(", ");
 }
 
+// What they have set themselves. Only words from a fixed list.
+const intent = (of) => of && [of.call, of.activity].filter(Boolean).map((word) => ({ lfg: "looking for group", lfm: "looking for more" })[word] ?? word.replaceAll("_", " ")).join(": ");
+
 function line(body, who, notes, heard) {
   const row = body.insertRow();
   const name = cell(row, who.callsign, "no callsign");
   // The handle is what the other program says.
-  for (const note of [...notes, who.handle && "says they are " + who.handle].filter(Boolean)) {
+  for (const note of [...notes, who.handle && "says they are " + who.handle, intent(who.intent)].filter(Boolean)) {
     const small = document.createElement("span");
     small.className = "friend";
     small.textContent = " " + note;

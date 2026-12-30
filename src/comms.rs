@@ -920,7 +920,7 @@ impl Module {
     async fn transmit(&mut self, link: &mut Line, on_air: &mut OnAir) -> Result<bool, String> {
         let Some(open) = link else { return Ok(true) };
         let (net, choice) = (self.plan.net, self.plan.choice);
-        let words = now_words(&self.game, &self.plan);
+        let words = now_words(&self.game, &self.plan, self.orders.borrow().intent);
         let mut words = words.steady(Some(&on_air.shown));
         let id = on_air.session.id();
         let also = self.here().filter(|_| net != Net::Stations).and_then(|room| self.board.vouch(&room, &id));
@@ -1001,7 +1001,8 @@ impl Module {
         let id = on_air.session.id();
         let Some(key) = self.ear.circle.as_ref().and_then(|circle| circle.drawer_to(&friend.id, &room, &id)) else { return Ok(true) };
         let (beacon, values) = now_all(&self.game);
-        let beacon = set.only(beacon);
+        // The player sets the status for all friends, so it is no part of what one of them gets.
+        let beacon = Beacon { intent: on_air.shown.friends.as_ref().and_then(|words| words.intent), ..set.only(beacon) };
         let also = self.board.vouch(&room, &id);
         let body = Zeroizing::new(drawers::write(&Given::new(set, &beacon, values), &self.plan.callsign, also.as_ref(), &lets)?);
         on_air.number += 1;
@@ -1713,6 +1714,7 @@ fn mine(words: &Words) -> Beacon {
         place: all.place.or(friends.place),
         status: all.status.or(friends.status),
         condition: all.condition.or(friends.condition),
+        intent: all.intent.or(friends.intent),
     }
 }
 

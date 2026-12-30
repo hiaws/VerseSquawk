@@ -3,7 +3,7 @@
 //! Nothing is sent or received. What they do depends only on the time since the demo began.
 use crate::api::{lock, Board, Group, Seat};
 use crate::codes::Key;
-use crate::model::{Alert, Beacon, Condition, Craft, Mode, Net, Role, Status, System};
+use crate::model::{Activity, Alert, Beacon, Call, Condition, Craft, Intent, Mode, Net, Role, Status, System};
 use crate::roster::{Member, Roster};
 use serde::Deserialize;
 use std::time::{Duration, Instant};
@@ -63,7 +63,7 @@ fn slide(t: u64, start: u64, end: u64, from: i64, to: i64) -> u8 {
 }
 
 fn somebody(name: &str, ship: Option<&str>, place: Option<&str>, status: Status, condition: Condition) -> Beacon {
-    Beacon { callsign: format!("Demo {name}"), handle: None, ship: ship.map(Into::into), place: place.map(Into::into), status: Some(status), condition: Some(condition) }
+    Beacon { callsign: format!("Demo {name}"), handle: None, ship: ship.map(Into::into), place: place.map(Into::into), status: Some(status), condition: Some(condition), intent: None }
 }
 
 fn craft(hull: u8, shields: &[u8], mode: Mode) -> Craft {
@@ -114,6 +114,11 @@ const NAMES: [&str; 15] = ["Anchor", "Birch", "Cobalt", "Drift", "Echo", "Flint"
 const SHIPS: [&str; 6] = ["Aegis Gladius", "Anvil Arrow", "RSI Constellation Andromeda", "Crusader C1 Spirit", "MISC Prospector", "Origin 325a"];
 const PLACES: [&str; 5] = ["Stanton > Crusader > Orison", "Stanton > ArcCorp > Area18", "Stanton > Hurston > Lorville", "Pyro > Ruin Station", "Stanton > microTech > New Babbage"];
 
+const INTENTS: [Option<(Option<Call>, Option<Activity>)>; 7] = [
+    Some((Some(Call::Lfg), Some(Activity::Mining))), None, Some((Some(Call::Lfm), Some(Activity::HeavyMission))), Some((None, Some(Activity::Hauling))),
+    None, Some((Some(Call::CanHelp), Some(Activity::Medical))), Some((Some(Call::Solo), None)),
+];
+
 /// For those who have no part of their own.
 fn name(who: usize) -> String {
     let round = who / NAMES.len();
@@ -133,6 +138,7 @@ fn act(variety: Variety, t: u64, who: usize, name: &str) -> Beacon {
         _ => traveller(at, name),
     };
     if beacon.ship.is_some() { beacon.ship = Some(ship.into()) }
+    beacon.intent = INTENTS[who % INTENTS.len()].map(|(call, activity)| Intent { call, activity });
     beacon
 }
 
@@ -232,13 +238,14 @@ impl Demo {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::World;
     use serde_json::Value;
     use std::collections::BTreeSet;
 
     #[test]
     fn the_demo_shows_every_case_and_marks_everybody() {
         let start = Instant::now();
-        let board = Board::default();
+        let board = World::default();
         board.demo(Some(Cast::default()), start);
         let (mut seen, mut ids) = (BTreeSet::new(), BTreeSet::new());
         for t in 0..620 {
@@ -275,7 +282,7 @@ mod tests {
         let start = Instant::now();
         for (friends, squad, strangers) in [(0, 0, 0), (4, 0, 0), (0, 3, 0), (0, 0, 9), (3, 5, 2), (30, 30, 30)] {
             for variety in [Variety::Calm, Variety::Mixed, Variety::Battle] {
-                let board = Board::default();
+                let board = World::default();
                 board.demo(Some(Cast { friends, squad, strangers, variety }), start);
                 let (mut statuses, mut names) = (BTreeSet::new(), BTreeSet::new());
                 for t in 0..100 {
@@ -299,16 +306,17 @@ mod tests {
             }
         }
         // More than fit are not there.
-        let board = Board::default();
+        let board = World::default();
         board.demo(Some(Cast { friends: 255, squad: 255, strangers: 255, variety: Variety::Calm }), start);
         assert_eq!(board.contacts_json(start)["contacts"].as_array().unwrap().len(), 90);
     }
 
     #[test]
     fn the_demo_never_touches_what_is_real() {
-        let board = Board::default();
+        let real = Board::default();
+        let board = World::of(real.clone(), "x");
         board.demo(Some(Cast::default()), Instant::now());
-        assert!(board.snapshot()["contacts"].as_array().unwrap().is_empty() && board.vouch(&[0; 32], &[0; 32]).is_none() && board.has_demo());
+        assert!(real.snapshot()["contacts"].as_array().unwrap().is_empty() && real.vouch(&[0; 32], &[0; 32]).is_none() && board.has_demo());
         board.demo(None, Instant::now());
         let all = board.contacts_json(Instant::now());
         assert!(all["demo"] == false && all["contacts"].as_array().unwrap().is_empty() && all["me"].is_null());

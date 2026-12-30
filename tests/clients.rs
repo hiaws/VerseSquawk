@@ -15,7 +15,7 @@ use versesquawk::drawers::{self, Set, PLACE};
 use versesquawk::friends::{Friend, Identity};
 use versesquawk::knock::{Knocking, Place, Secret};
 use versesquawk::link::{Failure, Link};
-use versesquawk::model::{Beacon, Choice, Net};
+use versesquawk::model::{Activity, Beacon, Call, Choice, Intent, Net};
 use versesquawk::relay::{kind, serve, Certificate, Rules};
 use versesquawk::share::{Entry, Orders, Plan};
 use versesquawk::sighting::{Ending, Game, Sighting};
@@ -357,6 +357,44 @@ fn a_choice_changes_while_the_player_transmits() {
     a.orders.send_modify(|orders| orders.give(1, with));
     until("it again", || bob.sees()[0].2 == Some(40));
     assert_eq!(a.count(|event| matches!(event, Event::Cut | Event::Lost | Event::Ready)), 0, "it was on air all the time");
+}
+
+/// It goes to everybody who gets it at once, needs no new agreement, and is gone as soon as the player takes it away.
+#[test]
+fn a_status_reaches_whom_the_player_gives_it() {
+    let at = server();
+    let (ada, bob) = (Player::new("Ada"), Player::new("Bob"));
+    (ada.game(100.0, "made_up_1"), bob.game(100.0, "made_up_1"));
+    let status = || bob.board.snapshot()["contacts"].as_array().unwrap().iter().find(|c| c["callsign"] == "Ada").map(|c| c["intent"].clone()).unwrap_or_default();
+    let mining = Some(Intent { call: Some(Call::Lfg), activity: Some(Activity::Mining) });
+    let try_out = |a: &mut Module, choice: Choice| {
+        until("Ada", || bob.names() == "Ada");
+        // Set, but this net does not get it.
+        a.orders.send_modify(|orders| orders.intent = mining);
+        sleep(Duration::from_millis(1500));
+        assert!(status().is_null());
+        a.orders.send_modify(|orders| orders.give(1, Choice { intent: true, ..choice }));
+        until("the status", || status() == serde_json::json!({ "call": "lfg", "activity": "mining" }));
+        a.orders.send_modify(|orders| orders.intent = Some(Intent { call: Some(Call::Busy), activity: None }));
+        let took = until("another", || status() == serde_json::json!({ "call": "busy", "activity": null }));
+        assert!(took < Duration::from_millis(2500), "{took:?}");
+        a.orders.send_modify(|orders| orders.intent = None);
+        until("none", || status().is_null() && bob.names() == "Ada");
+        assert_eq!(a.count(|event| matches!(event, Event::Cut | Event::Lost)), 0);
+    };
+    let mut a = ada.start(Net::Tacnet, &at.server, Entry::New, None);
+    let (code, _) = a.door();
+    let mut b = bob.start(Net::Tacnet, &at.server, by_code(&code), None);
+    b.door();
+    (a.transmit(), b.transmit());
+    try_out(&mut a, Choice { place: true, ship: true, condition: true, ..Choice::default() });
+    (a.disconnect().0.unwrap(), b.disconnect().0.unwrap());
+    let (mut a, mut b) = (ada.start(Net::Stations, &at.server, Entry::New, None), bob.start(Net::Stations, &at.server, Entry::New, None));
+    for module in [&mut a, &mut b] {
+        module.wait("ready", |event| (*event == Event::Shard("ready")).then_some(()));
+        module.transmit();
+    }
+    try_out(&mut a, Choice { place: true, ..Choice::default() });
 }
 
 /// What has no room in the state comes in a message for all friends.

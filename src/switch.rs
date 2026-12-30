@@ -9,7 +9,7 @@ use crate::comms::Event;
 use crate::crypto::random;
 use crate::drawers::Set;
 use crate::hands::Rights;
-use crate::model::{Choice, Net};
+use crate::model::{Choice, Intent, Net};
 use crate::share::{Entry, Orders, Plan};
 use data_encoding::BASE64URL_NOPAD;
 use serde::{Deserialize, Serialize};
@@ -90,8 +90,9 @@ const TERMS_CHANGED: Refusal = Refusal("terms_changed", "The terms have changed 
 const NOT_CONNECTED: Refusal = Refusal("not_connected", "This net is not connected.");
 const ALREADY: Refusal = Refusal("already", "This net is already in that state, or on its way there.");
 const TOO_EARLY: Refusal = Refusal("too_early", "The hold was too short. Nothing happened.");
-const OVER: Refusal = Refusal("too_late", "This hold is over. Nothing happened.");
+pub const OVER: Refusal = Refusal("too_late", "This hold is over. Nothing happened.");
 const CALLED_OFF: Refusal = Refusal("called_off", "The net was cut during the hold. Nothing happened.");
+pub const FULL: Refusal = Refusal("too_many", "Uplinks to 5 servers are on already. One of them has to stop first.");
 const BUSY: Refusal = Refusal("busy", "Another hold is going on, here or in the window.");
 const NO_GAME: Refusal = Refusal("no_game", "The game does not run, or sends no telemetry.");
 const NO_SHARD: Refusal = Refusal("no_shard", "The player is on no shard, or VerseSquawk still tunes in to it.");
@@ -205,8 +206,13 @@ pub struct Switch(Arc<Inner>);
 impl Switch {
     /// `tell` must not wait for anything, and neither may call back into this. `game` says whether the game is there.
     pub fn new(tell: impl Fn(Said) + Send + Sync + 'static, game: impl Fn() -> bool + Send + Sync + 'static) -> Switch {
+        Switch::beside(watch::channel(0).0, tell, game)
+    }
+
+    /// One of several, for each server one. `changed` counts the changes of all of them.
+    pub fn beside(changed: watch::Sender<u64>, tell: impl Fn(Said) + Send + Sync + 'static, game: impl Fn() -> bool + Send + Sync + 'static) -> Switch {
         let orders = Net::ALL.map(|_| watch::channel(Orders::default()).0);
-        Switch(Arc::new(Inner { orders, state: Mutex::default(), changed: watch::channel(0).0, tell: Box::new(tell), game: Box::new(game) }))
+        Switch(Arc::new(Inner { orders, state: Mutex::default(), changed, tell: Box::new(tell), game: Box::new(game) }))
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -232,6 +238,11 @@ impl Switch {
     }
 
     /// Something that programs can read has changed.
+    #[cfg(test)]
+    pub(crate) fn counter(&self) -> watch::Sender<u64> {
+        self.0.changed.clone()
+    }
+
     fn touch(&self) {
         self.0.changed.send_modify(|count| *count += 1);
     }
@@ -250,6 +261,11 @@ impl Switch {
 
     fn order(&self, net: Net, change: impl FnOnce(&mut Orders)) {
         self.0.orders[net as usize].send_modify(change);
+    }
+
+    /// Not a part of what the player agrees to: that is only whether it goes out at all.
+    pub fn intend(&self, intent: Option<Intent>) {
+        for net in Net::ALL { self.order(net, |orders| orders.intent = intent) }
     }
 
     /// For programs: how each net is, what they may do, and which hold goes on.
@@ -528,6 +544,11 @@ impl Switch {
         state.open = on;
         self.let_go(&mut state);
         self.done(&mut state);
+    }
+
+    /// Whether anything runs here, or is about to.
+    pub fn is_on(&self) -> bool {
+        self.lock().lines.iter().any(|line| line.state() != "off")
     }
 
     /// Whether another program has put this net on air.

@@ -13,10 +13,12 @@ const custom = (name) => !!s.gives.get(name), given = (name) => s.gives.get(name
 const wanted = (name) => adv.wanted.has(name) ? adv.wanted.get(name) ?? standard() : given(name);
 const waits = (name) => { const now = given(name); return [...wanted(name)].filter((at) => !now.has(at)); };
 
+// What one friend gets is the same on all servers, so it counts as soon as one of them runs.
+const giving = () => places().some((one) => runs(one.cols.iff));
 // `to` is the whole choice, or null for the same as all friends.
 function want(name, to) {
   Sound.play('relay', .45);
-  if (!runs(cols.iff)) { adv.wanted.delete(name); return pass(name, to, true); } // the player agrees to it with the next start
+  if (!giving()) { adv.wanted.delete(name); return pass(name, to, true); } // the player agrees to it with the next start
   const now = given(name), then = to ?? standard(), left = [...now].filter((at) => then.has(at));
   if (left.length < then.size) { adv.wanted.set(name, to); if (left.length < now.size) pass(name, new Set(left)); }
   else { adv.wanted.delete(name); if (left.length < now.size || !to && custom(name)) pass(name, to); }
@@ -42,7 +44,7 @@ function nice(text, at) {
 }
 function facts(m, net) {
   const c = m.condition ?? {}, k = c.craft ?? {}, some = (name, v, unit = '') => v === undefined || v === null || v === '' ? [] : [[name, v + unit]], sides = ['front', 'back', 'left', 'right'];
-  return [...some('Name in the game', m.handle ?? (net === 'stations' ? 'Never sent' : 'Not sent')), ...some('Callsign', m.callsign !== m.name ? m.callsign : ''), ...some('Health', c.hp), ...some('Seat', c.role && c.role !== 'unknown' ? start(c.role) : ''), ...some('Hull', k.hull),
+  return [...some('Name in the game', m.handle ?? (net === 'stations' ? 'Never sent' : 'Not sent')), ...some('Callsign', m.callsign !== m.name ? m.callsign : ''), ...some('Status they set', intentText(plain(m.intent))), ...some('Health', c.hp), ...some('Seat', c.role && c.role !== 'unknown' ? start(c.role) : ''), ...some('Hull', k.hull),
     ...(k.shields?.length ? [['Shields', k.shields.length > 1 ? k.shields.map((n, i) => `${sides[i]} ${n}`).join(', ') : k.shields[0]]] : []), ...some('Hydrogen', k.hydrogen, ' %'), ...some('Quantum fuel', k.quantum, ' %'), ...some('Mode', k.mode), ...some('Decoys', k.decoys), ...some('Noise', k.noise),
     ...(k.warnings?.length ? [['Warning lights', k.warnings.join(', ')]] : []), ...some('Jumps to', k.destination && k.destination + (k.eta_s ? `, in ${span(k.eta_s)}` : '')), ...some('Heard', m.absent ? '' : age(m) < 3 ? 'Just now' : `${ago(age(m))} ago`)];
 }
@@ -73,7 +75,7 @@ function person(id, net) {
 function drawPerson(r) {
   const { m, net } = r, open = adv.open === r.id, why = trouble(m), k = m.condition?.craft, c = m.condition, what = [m.ship, m.status].filter(Boolean).join(', ');
   r.e.className = 'body' + (open ? ' open' : '') + (why ? ' alert' : '') + (m.lost || m.absent ? ' lost' : ''); write(r.name, m.name); write(r.flip, open ? 'Less' : 'More'); r.flip.ariaExpanded = open; r.flip.ariaLabel = `${r.flip.textContent} about ${m.name}`; r.more.hidden = !open;
-  const lines = m.absent ? [on() ? 'Not here now' : ''] : [m.lost && `No signal for ${ago(age(m))}`, start([what, near(m.place)].filter(Boolean).join('. ')) || (m.lost ? '' : 'Sends only the callsign'), m.note].filter(Boolean), bars = m.lost || !c ? [] : [k?.hull !== undefined && ['Hull', k.hull], k?.shields?.length && ['Shields', mean(k.shields)], c.hp !== undefined && k?.hull === undefined && ['Health', c.hp]].filter(Boolean);
+  const lines = m.absent ? [on() ? 'Not here now' : ''] : [m.lost && `No signal for ${ago(age(m))}`, intentText(plain(m.intent)), start([what, near(m.place)].filter(Boolean).join('. ')) || (m.lost ? '' : 'Sends only the callsign'), m.note].filter(Boolean), bars = m.lost || !c ? [] : [k?.hull !== undefined && ['Hull', k.hull], k?.shields?.length && ['Shields', mean(k.shields)], c.hp !== undefined && k?.hull === undefined && ['Health', c.hp]].filter(Boolean);
   const key = JSON.stringify([why, lines, bars, net === 'iff' && riskText(m.friend_name)]); if (key !== r.key) { r.key = key; r.says.replaceChildren(...(why ? [make('strong', { textContent: why })] : []), ...lines.map((textContent) => make('p', { textContent })), ...(net === 'iff' && riskText(m.friend_name) ? [make('p', { textContent: riskText(m.friend_name), className: 'bad' })] : [])); r.bars.replaceChildren(...bars.map(([label, n]) => make('span', {}, label, meter(n), make('b', { textContent: n })))); }
   if (!open) return;
   const all = facts(m, net), text = JSON.stringify(all); if (text !== r.said) { r.said = text; r.facts.replaceChildren(...(m.absent ? [] : all).map(([name, v]) => make('div', {}, make('small', { textContent: name }), make('b', { textContent: v })))); }
@@ -96,7 +98,7 @@ function acts(r) {
 function drawFriend(r) {
   const name = r.m.friend_name, gift = adv.theirs.get(name), back = gift ? gift.set.map((at) => [adv.items[at].label, nice(gift.values[at], at)]).filter(([, v]) => v) : [];
   const text = JSON.stringify(back); if (text !== r.gifted) { r.gifted = text; r.gift.replaceChildren(...(back.length ? [heading(`What ${name} gives you`, make('span', { textContent: `${gift.set.length} values` })), make('div', { className: 'given' }, ...back.map(([label, v]) => make('span', {}, make('small', { textContent: label }), make('b', { textContent: v }))))] : [])); }
-  const now = given(name), then = wanted(name), more = waits(name), up = runs(cols.iff), key = JSON.stringify([[...now], [...then], adv.group, up, adv.wanted.has(name), custom(name), moreRights(name)]); if (key === r.giving) { drawHands(r, name); return; } r.giving = key;
+  const now = given(name), then = wanted(name), more = waits(name), up = giving(), key = JSON.stringify([[...now], [...then], adv.group, up, adv.wanted.has(name), custom(name), moreRights(name)]); if (key === r.giving) { drawHands(r, name); return; } r.giving = key;
   const same = !custom(name) && !adv.wanted.get(name), focus = document.activeElement?.dataset?.id, pick = (label, yes, act, id) => { const b = button(label, act, { ariaPressed: yes }); b.dataset.id = id; return b; };
   const groups = adv.groups.flatMap((g) => {
     const n = g.values.filter(([at]) => then.has(at)).length, state = n === g.values.length ? 'All' : !n ? 'None' : 'Some', open = adv.group === g.key, toggle = () => { adv.group = open ? '' : g.key; Sound.play('relay', .4); render(); };

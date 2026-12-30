@@ -49,11 +49,13 @@ A message always carries the newest state. Changes that came up while waiting go
 | **Key**, on All stations | the sender's key, sealed for each listener who needs it | 24 bytes, and 88 for each listener. Everybody gets only their own, 80 bytes |
 
 - The state is binary, not JSON. Texts are cut to: callsign 48 bytes, ship 64, location 128, destination 64, handle 32. All of it together, with the proof that two nets belong to one player, fits into the 576.
+- At the end of what the state says are two bytes for the status that the player has set: how they want to play, and what. 0 is nothing, else it is the place in the list `Call` or
+  `Activity` in `src/model.rs`, from 1. A number that a program does not know counts as nothing. So no text can be sent with it. 0.7.0 ignores both.
 - The friend marks go out when a transmission starts, when somebody else starts one, when the link is back, and when the friends change. Never with every state, and at most every 3 s.
 - On IFF and All stations the server keeps the last state and marks of everybody, still sealed, and gives them to who comes later.
 - All stations has no friend marks.
 - The last byte of the friends' part of the state on IFF says what all friends get, one bit each: 1 handle, 2 place, 4 ship, 8 condition,
-  16 flight and weapons, 32 money and record. Up to 0.7.0, programs know only the first three, and ignore the rest.
+  16 flight and weapons, 32 money and record, 64 the status that they have set. Up to 0.7.0, programs know only the first three, and ignore the rest.
 - If that is condition, flight or money, a message with the values follows each state, in the shape of a drawer, but sealed for all friends
   who have no choice of their own. If only its own values are new, such as the speed, it goes out every 4 s. Nobody gets it if every
   friend has a choice of their own.

@@ -1,6 +1,6 @@
 # Manual
 
-What is not in the [README](../README.md): friends, squad and strangers in detail, a server for others, the mirror and the API.
+What is not in the [README](../README.md): friends, squad and strangers in detail, several servers at once, a server for others, the mirror and the API.
 
 ## Try it
 
@@ -47,9 +47,9 @@ own keys and its own temporary id.
 
 | In the window | In the terminal and the API | Who gets it | Always sent | You choose |
 |---|---|---|---|---|
-| **Friends** | IFF, `iff` | Only people who added you and whom you added | Callsign | Name, ship, condition, place, flight and weapons, money and record. For each friend also something else, see "What friends may see" |
-| **Squad** | Tacnet, `tacnet` | Everyone who was let in with the squad code or the invite, up to 32 people | Callsign | Name, ship, condition, place |
-| **Strangers** | All stations, `stations` | Everyone on the same shard and server, up to 100 people | Callsign | Place |
+| **Friends** | IFF, `iff` | Only people who added you and whom you added | Callsign | Name, ship, condition, place, status, flight and weapons, money and record. For each friend also something else, see "What friends may see" |
+| **Squad** | Tacnet, `tacnet` | Everyone who was let in with the squad code or the invite, up to 32 people | Callsign | Name, ship, condition, place, status |
+| **Strangers** | All stations, `stations` | Everyone on the same shard and server, up to 100 people | Callsign | Place, status |
 
 - **Name** is your in-game handle. If it is off for the squad, it still goes along sealed for the friends in it. Nobody else
   can open it or see who your friends are. It is what the other player's program says, and nobody checks it. A friend is one because
@@ -59,10 +59,33 @@ own keys and its own temporary id.
   seat, hull, shields, fuel, mode, countermeasures and warning lights. If it is off, nobody there sees that you need help. The
   game has no value for "in combat", so the alerts are what it does show.
 - **Place** is where you are, as the star map names it, and with ship and condition also where a quantum jump goes.
+- **Status** is what you set yourself: how you want to play, and what. See "Your status".
 - **Flight and weapons** and **Money and record** are for friends only. The first is all values of these two groups, the
   second your balance and your CrimeStat.
 - Somebody whom you hear in several ways is one contact. Between squad and friends this works for friends only. Your squad and
   your friends also learn which of the callsigns among the strangers is you. The terms say so.
+
+### Your status
+
+Your callsign is on the left under *Who is there*, with your status below it. Click it to say one or both of these:
+
+- **How you want to play:** Solo, Looking for group, Looking for more, Can help, Needs help, Busy.
+- **What you do,** on a wheel. Four groups are inside, and what belongs to the chosen one is around them. A group alone is enough, too.
+
+| Group | In it |
+|---|---|
+| **Missions** | Bounties, Mercenary, Heavy mission, Contested zone, PvP |
+| **Industry** | Mining, Salvage, Hauling, Trading, Crafting |
+| **Support** | Medical, Escort, Transport, Refuel and repair, Ship crew |
+| **Free time** | Exploring, Racing, Event, Learning, Roleplay |
+
+- What you choose counts at once, and *None* in the middle takes it away. A click elsewhere or Esc closes the menu.
+- *Goes to* chooses who gets it. That is the same as the row *Status* in the table. At first, friends and squad do, and strangers do not. If you had
+  made your choices before this version, nobody gets it until you switch it on.
+- **It goes out at once,** without another agreement, to those who get it. It is the same on all your servers.
+- **There are only these words.** Nobody can write a text of their own to you with it.
+- *Needs help* here is only a word. It raises no alarm. That comes from the game, when you are down or under attack.
+- It is not saved: it is gone when you close VerseSquawk. Without the game it is not sent.
 
 ## Strangers
 
@@ -106,6 +129,7 @@ own keys and its own temporary id.
   invite. All members see the new one. Nobody has to do anything.
 - **Taking somebody out.** Only who leads can: whoever has been in the squad the longest, at first the one who started it. *Squad
   code* shows who that is. *Take out* is there, also for those who say nothing. The others are told who did it. Whoever is out needs the new code.
+  Everybody else gets it by itself, and the old one lets nobody in. They are not barred: with the new code they can come back.
 - **When the one who leads goes,** the role passes to the next, and they are told. It passes on at once when they disconnect,
   and after 5 minutes when they have lost the connection.
 - **Lost signal.** A contact turns grey as soon as the server says that the connection is gone, or after 35 seconds
@@ -254,7 +278,35 @@ for updates among the clients' releases, where 0.7.0 is the last server.
 - **The squad code is covered** until you click it, so that it does not show in a stream. *Copy code* works without showing it.
 - **The sound** starts at a quarter of its volume. Its key at the top changes that, or mutes it. Alarms can be made quieter, but
   not muted.
-- **The window can be any size.** The smallest leaves only the title and the big button.
+- **The checklist** on the left says what is still missing before you can start. What you should do next has a yellow frame or glows: the
+  start itself, *Refresh uplink*, a wrong squad code, a passphrase that the game asks for.
+- **The signs** beside *Friends*, *Squad* and *Strangers*, and on each server: waves are on, an hourglass is connecting or waiting, crossed
+  waves are a server that does not answer. On a server there is also a triangle if somebody needs help, and a person if somebody wants to be friends.
+- ***Home* and *Settings*** at the top change the page. The one you are on is lit.
+- **Full screen** is at the top right, or double-click the title. Text and keys keep their size. A wide window has the table on the left, always open, and
+  beside it more people, each with ship, hull, shields, fuel and seat, as far as they share it.
+- **Dock,** beside it, leaves only the title, the servers and the big button, to put beside the game. The same key brings the rest back.
+
+### Several servers at once
+
+Your org can have a server, and a friend's org another one. You can be on up to 5 at the same time.
+
+- **Add one:** choose *Add a server* in the list at the top, and paste its code, or an invite to a squad there. Give it a name if you like, such as
+  *Steven's Org Server*. Only you see the name. *Name* beside the list changes it, and removes a server whose uplink is off.
+- **The list chooses which one you look at.** The table, the people and the big button are all for that one. What runs on
+  the others goes on.
+- **All that is on stands beside the list,** whatever you look at. One click there shows it. With more than one, *Stop all* at the top ends
+  everything at once. *Stop uplink* at the bottom is only for the server you see. The light of each one pulses while it is connected, and a
+  gleam runs below it while somebody can see you there. Without a connection it stands still.
+- **Each has its own squad and its own choices.** A new one begins with the choices that a first start has, and what you had switched off on the
+  server before stays off. You hold once for each, because each is an agreement of its own.
+- **Your callsign and your friends are the same everywhere.** Another callsign stops every uplink. A friend sees you on every server
+  where you both are. What you give one friend counts on all of them.
+- **An invite to another server** asks you whether you trust it, and shows it then. Your squad here goes on.
+- **At the next start** the window lists what was on, server by server. One hold starts all of it again, after you have read it.
+
+Someone who runs one server learns nothing about the others from VerseSquawk. But each sees your internet address, so two who
+compare notes can tell that it is you. The terminal client is on one server at a time.
 
 ### If the game goes away
 
@@ -283,7 +335,7 @@ The program remembers who got what when you were last on air. At the next start 
 - *Keep above other windows* in the settings keeps it above the game.
 
 The window uses Windows' WebView2. Its page is part of the program: it opens no port, may load nothing from the network,
-and gets VerseSquawk's own passphrase only when you make a new one, to show it once. The program decides what is sent, with the same code as the terminal client.
+and gets the API key only when you make a new one, to show it once. The program decides what is sent, with the same code as the terminal client.
 
 ## What it promises
 
@@ -325,7 +377,7 @@ game's telemetry only needs another port:
 |---|---|---|
 | Address | `127.0.0.1:2942` | `127.0.0.1:2943`, or `--mirror-port PORT` |
 | Service | `sc.game.telemetry.v1.GameTelemetryService` (gRPC, HTTP/2 without TLS) | the same |
-| Passphrase | `authorization: Bearer …` | the same as the game's, or VerseSquawk's own |
+| Passphrase | `authorization: Bearer …` | the same as the game's, or the API key |
 | `TelemetryStream` | every frame | the same frames, byte by byte |
 | `ListTriggerableActions` | yes | passed on to the game |
 | `TriggerGameAction` | yes | refused with `PERMISSION_DENIED`, unless you allow it |
@@ -333,43 +385,77 @@ game's telemetry only needs another port:
 - Switch it on in the window's settings, or run `versesquawk-terminal mirror`. It is off at every start.
 - **It has everything in it,** also your money and CrimeStat, which VerseSquawk sends to nobody, unless you choose it for a friend. That is why it asks
   for a passphrase, and why it is open to this computer only.
-- **[VerseSquawk's own passphrase](#versesquawks-own-passphrase)** works here too. When the game makes a new passphrase, ours
+- **[The API key](#the-api-key)** works here too. When the game makes a new passphrase, ours
   stays the same: the streams end with `UNAVAILABLE`, and the next try works. A new one of ours ends the streams that came with
   the old one with `UNAUTHENTICATED`. Whoever has it can read all of your telemetry while the mirror is on.
 - Any number of programs share one connection to the game. If the game ends, they get `UNAVAILABLE`, as from the game.
 - Actions, such as the landing gear, are a switch of their own (`mirror --actions`). VerseSquawk presses nothing by itself.
 - It needs no server and no net. Nothing leaves your computer.
 
-## VerseSquawk's own passphrase
+## The API key
 
-One passphrase for all of your programs on this computer. It opens the API, the control and the mirror. The game's own
-passphrase opens the mirror only.
+One key for all of your programs on this computer. It opens the API, the way in for an AI, the control and the mirror. The
+game's own passphrase opens the mirror only.
 
-- Make it in the window, under *Settings > Other programs*, or with `versesquawk-terminal passphrase` while the window is
-  closed. The first click on something that needs one, such as the switch of the API, makes it as well.
-- **It is shown once.** VerseSquawk keeps only its hash, encrypted for your Windows user. If you have lost it, make a new one.
-- **A new one ends the old one at once**, everywhere: all programs that use it need the new one, and what they may do on your
+- Make it on the main page of the window, under *API*, or with `versesquawk-terminal key` while the window is closed.
+- **It is shown once,** covered, until you click *Done*, leave the page, or two minutes are over. *Copy key* works without
+  showing it. VerseSquawk keeps only its hash, encrypted for your Windows user. If you have lost it, make a new one.
+- ***New key* ends the old one at once,** everywhere: all programs that use it need the new one, and what they may do on your
   uplink ends. Programs with the game's passphrase stay on the mirror. What runs in a terminal keeps the old one until you
   start it again.
 - **Whoever has it** can read who is there, stop your uplink while the control is on, and read all of your telemetry while the
   mirror is on, also your money. To start it, they still need your yes in the window.
-- Without a passphrase, the API and the control stay closed. The uplink does not need one.
+- Without a key, the API and the control stay closed. The uplink does not need one.
 - A backup of your friends does not contain it.
 
 ## The API on this computer
 
-It is open while the uplink is on or the demo runs, if there is [a passphrase](#versesquawks-own-passphrase). Then
+It is always open while the window is, as soon as there is [a key](#the-api-key). Then
 `%LOCALAPPDATA%\VerseSquawk\api.json` holds the address as `url`, and no secret. Read only, and every request needs
-`Authorization: Bearer <passphrase>`. Without a transmission there is nobody in it, not even you.
+`Authorization: Bearer <key>`. Without a transmission there is nobody in it, not even you.
 
-**Send the passphrase only while the file is there, and only to `127.0.0.1`.** At any other time, something else could listen
-on that port. A `401` means that there is a new passphrase.
+**Send the key only while the file is there, and only to `127.0.0.1`.** At any other time, something else could listen
+on that port. A `401` means that there is a new key.
 
-The address without a path is a simple page for your browser. It asks for the passphrase, and forgets it when you close or
+The address without a path is a simple page for your browser. It asks for the key, and forgets it when you close or
 reload it. If the browser offers to save it, decline.
 
-In the window, *Settings > Other programs* has a switch for the API and its port, and *For developers* an example to copy and
-the demo. The port and the switch are kept. `--api-port` and `--no-api` count more, for that start.
+The main page of the window says whether it is open. Its port is 2952, ten more than the game's own. You can change it under *Settings > Other programs*, and *For developers* has an
+example to copy and the demo. If another program has the port, the uplink works all the same. `--api-port` and `--no-api` count
+for that start only. The terminal client has the API open while its uplink runs.
+
+### For an AI
+
+An AI program on your computer, such as Claude, can ask VerseSquawk who is there: "Who in my squad needs help?", "Where is
+Rook?", "Which of my friends are at Crusader?" It does that over the Model Context Protocol (MCP).
+
+**An AI usually sends what it reads to the company behind it.** That is then also what your friends, your squad and strangers
+share with you. They read in their terms that this can happen. Connect one only if that is fine for all of you.
+
+1. Click *Make a key* or *New key* on the main page.
+2. Click *For Claude Code* and paste it into a terminal. Or click *For Claude Desktop* and paste it into the file that
+   *Settings > Developer > Edit config* opens there. If there is something in the file already, add only the part `versesquawk`.
+   Then quit Claude Desktop completely and start it again.
+
+The key is then in the settings of that program. For a new key, take the old entry out first, in Claude Code with
+`claude mcp remove --scope user versesquawk`. Other programs need one of these:
+
+- **An address:** `http://127.0.0.1:2952/mcp` (Streamable HTTP), with the header `Authorization: Bearer <key>`.
+- **A command:** `versesquawk-terminal mcp`, with the key in the variable `VERSESQUAWK_KEY`. It asks the window that runs.
+
+| Tool | What it says |
+|---|---|
+| `uplink_status` | Whether you are connected to friends, squad and strangers, how many are there, and what they see of you. With several servers, how it is on each |
+| `list_people` | Who is there, in short, all or one group. Who needs help comes first |
+| `get_person` | Everything that one person shares |
+| `who_needs_help` | Who is down, dead or under attack |
+
+- **It only reads.** It cannot start or stop the uplink, and presses nothing in the game.
+- It keeps nothing. Every question gets what is so right now, and never your money or your own telemetry from the mirror.
+- What friends give to you alone, such as their money, is only in the window.
+- Callsigns are written by other people. The AI is told to take them as data. That helps, but it is no guarantee that nobody
+  can talk it into something with a callsign. So be careful with an AI that may do a lot on your computer without asking.
+- It speaks the versions 2026-07-28, 2025-11-25 and 2025-06-18. A request from a web page is refused.
 
 **The demo** fills the API with made-up players, so that you can test your program without a squad, a server or the game:
 in the window under *For developers*, or without a window with `versesquawk-terminal demo`. It never starts by itself.
@@ -393,7 +479,7 @@ in the window under *For developers*, or without a window with `versesquawk-term
 | Demo Onyx, and one without a name | Strangers on All stations |
 | `nets` | Silent and away members, and an IFF server that cannot be reached for a moment |
 
-**`GET http://127.0.0.1:8480/v1/telemetry`** has everybody by their temporary id, in the shape of the game's own telemetry
+**`GET http://127.0.0.1:2952/v1/telemetry`** has everybody by their temporary id, in the shape of the game's own telemetry
 (`TelemetryStreamResponse` of the Star Citizen SDK 5.0.4). So `<id>.vehicle.state.name` is that player's ship:
 
 ```json
@@ -419,7 +505,7 @@ in the window under *For developers*, or without a window with `versesquawk-term
 - It is JSON to be fetched, with new values as they arrive. For your own telemetry as the game's gRPC stream, there is the
   mirror.
 
-**`GET http://127.0.0.1:8480/v1/contacts`** has the same people in short, and how each net is:
+**`GET http://127.0.0.1:2952/v1/contacts`** has the same people in short, and how each net is:
 
 ```json
 {
@@ -431,10 +517,12 @@ in the window under *For developers*, or without a window with `versesquawk-term
     "iff": null,
     "stations": null
   },
+  "servers": [{ "name": "Steven's Org Server", "address": "http://127.0.0.1:8470", "nets": { "…": "as above" } }],
   "me": { "id": "…", "name": "Ada", "callsign": "Ada", "nets": ["tacnet"], "group": true, "friend": false, "…": "as below" },
   "contacts": [
     { "id": "…", "name": "Bobby", "callsign": "Bob", "handle": "Bob_L", "ship": "…", "place": "…", "status": "flying",
       "condition": { "hp": 87, "role": "pilot", "craft": { "hull": 90, "shields": [100, 50], "mode": "SCM" } },
+      "intent": { "call": "lfg", "activity": "mining" },
       "friend": true, "friend_name": "Bobby", "note": null, "group": true, "lead": false, "nets": ["tacnet"], "age_s": 1, "lost": false }
   ]
 }
@@ -450,6 +538,13 @@ in the window under *For developers*, or without a window with `versesquawk-term
 | `note` | Their callsign is the same as somebody else's or looks like it, such as *Same callsign as your friend Rook*. Else `null`. It is a text to show, and may change |
 | `group` | They are in your squad |
 | `nets` | On which nets they are heard now, or were heard last if `lost` is true |
+| `servers` | On which of your servers, by the names you gave them |
+| `intent` | The status they set themselves, or `null`. One of the two can be `null`. It is also in `transponder` of `/v1/telemetry`. `status` is something else: what the game says, such as flying |
+
+- `call` is `solo`, `lfg`, `lfm`, `can_help`, `needs_help` or `busy`.
+- `activity` is `missions`, `bounties`, `mercenary`, `heavy_mission`, `contested_zone`, `pvp`, `industry`, `mining`, `salvage`, `hauling`,
+  `trading`, `crafting`, `support`, `medical`, `escort`, `transport`, `refuel`, `crew`, `free_time`, `exploring`, `racing`, `event`, `learning` or
+  `roleplay`. More can come later.
 
 - **Treat every text as text.** `name`, `callsign`, `handle`, `place` and all others come from other people's programs. We
   take out signs that cannot be seen, but `<`, `&` and quotes are allowed. In a web page, use `textContent` and never
@@ -460,6 +555,9 @@ in the window under *For developers*, or without a window with `versesquawk-term
   two goes on working when another net comes. Strangers on All stations have both `false`.
 - **One person, one entry.** If somebody is known on several nets, the values are put together. The id is then the one of
   the Tacnet, or else of IFF.
+- **With several servers,** `nets` puts them together: whether a net is on for one of them, and how many are there on all. `servers` has
+  each by itself. A friend who is on two of them is one contact. Others are not put together, because nobody can know whether two with the
+  same callsign are one person. The second then has the server's name behind their own, such as *Bob (Steven's Org Server)*.
 - Temporary ids change. To know a friend again, use `friend_name`. Strangers cannot be known again, on purpose.
 - `lost` is true when the connection is gone or nothing was heard for 35 seconds, and `age_s` says for how long. Up to 15 is
   normal. `silent` are connected to the squad
@@ -472,15 +570,15 @@ For a Stream Deck and the like: other programs on this computer can start and st
 anything in the game. Not tested yet with the Stream Deck software itself.
 
 1. *Settings > Other programs > They can use Start and Stop*: switch it on. If there is no
-   [passphrase](#versesquawks-own-passphrase) yet, the window makes one and shows it once. Paste it into the settings of the
+   [API key](#the-api-key) yet, the window makes one and shows it once, on its main page. Paste it into the settings of the
    other program.
 2. Start the uplink once with the mouse. *Read all* then also says that other programs may start it again. That is for what you
    started, with these terms, until you close VerseSquawk. A start with the keyboard allows nothing.
 3. From then on, the other program can stop it and start it again as often as you press its keys.
 
-- **After every start you allow it again.** The switch, the port and the passphrase are kept, but never what other programs
+- **After every start you allow it again.** The switch, the port and the key are kept, but never what other programs
   may do. It also ends when you give more than you agreed to then, and with another callsign, server or certificate, a restored backup, a
-  new passphrase, and when you switch the control off.
+  new key, and when you switch the control off.
 - **If you stop in the window,** other programs have to wait until you have started again there. A stop by them does not do that.
 - **You hear it whenever another program puts you on air**, also if VerseSquawk is muted, and the window says what they
   did.
@@ -489,29 +587,30 @@ anything in the game. Not tested yet with the Stream Deck software itself.
 
 | They can | It needs |
 |---|---|
-| Read how each net is, cut, bring up the window, dock it, keep it above others | the passphrase |
+| Read how each net is, cut, bring up the window, dock it, keep it above others, set your status | the key |
 | Disconnect | a hold of 1 second |
 | Connect, transmit | your yes in the window, and a hold of 2.6 seconds for each |
 
-They can do nothing else: no choices, callsign, server, squad codes, friends, updates or settings. A squad whose code you typed
+The status goes only to those to whom you give it. They can do nothing else: no choices, callsign, server, squad codes, friends, updates or settings. A squad whose code you typed
 has to be joined in the window. They cannot switch off the sound either.
 
-**What it does not protect against:** a program that runs as you. That one can read the passphrase where the other program
+**What it does not protect against:** a program that runs as you. That one can read the key where the other program
 keeps it. It protects you from websites, other users of the computer, and mistakes. The hold stops a slip, not a script that waits.
 
 ### For whoever writes such a program
 
-`%LOCALAPPDATA%\VerseSquawk\control.json` holds `url`, and not the passphrase. It is there only while the control is open, so
-**send the passphrase only while the file is there**. Every request needs `Authorization: Bearer <passphrase>`, and every `POST`
-needs `Content-Type: application/json` and a body. It is the same passphrase as for the API.
+`%LOCALAPPDATA%\VerseSquawk\control.json` holds `url`, and not the key. It is there only while the control is open, so
+**send the key only while the file is there**. Every request needs `Authorization: Bearer <key>`, and every `POST`
+needs `Content-Type: application/json` and a body. It is the same key as for the API.
 
 ```
 GET  /v1/control                    how each net is
 GET  /v1/control/events             the same as a stream (SSE), at once and at every change
-POST /v1/control/cut                {"net":"tacnet"}, or {} for all
+POST /v1/control/cut                {"net":"tacnet"}, or {} for all, on every server
 POST /v1/control/hold               {"net":"tacnet","do":"connect"}, or "transmit" or "disconnect"
 POST /v1/control/hold/<id>/finish   {}
 POST /v1/control/window             {"do":"show"}, {"do":"dock","on":true} or {"do":"pin","on":true}
+POST /v1/control/status             {"call":"lfg","activity":"mining"}, one of them, or {} for none
 ```
 
 - **The nets** are `tacnet`, `iff` and `stations`. To disconnect, there is also `all`. Each has:
@@ -519,6 +618,9 @@ POST /v1/control/window             {"do":"show"}, {"do":"dock","on":true} or {"
     game) or `link_lost`.
   - `grant`: `none`, `given` or `paused`.
   - `heard_by`: how many can read you now, or `null` if you are not on air.
+- **With several servers,** `server` and `nets` are for the one that the window shows, and `servers` has all of them. `cut` and `hold` take a
+  `"server"`, its name or its address. Without one, a cut is for all servers, and a hold for the one that the window shows.
+- **The status** is in `intent`, with the words from "Who is who". The window says that another program has set it.
 - **A hold has two requests.** Send `hold` when the key goes down. The answer has the hold's `hold`, `ready_ms` and `until_ms`. Send
   `finish` when the key goes up. It counts between those two times, only once. Whoever can send only one request per press
   needs two presses.
@@ -526,7 +628,7 @@ POST /v1/control/window             {"do":"show"}, {"do":"dock","on":true} or {"
   `not_connected`, `already`, `too_early`, `too_late`, `called_off`, `busy`, `no_game`, `no_shard`, `too_many`, `unauthorized`,
   `forbidden`, `bad_request`, `not_found`.
 - 10 requests per second and 4 streams at the same time. A cut is never limited.
-- For a Stream Deck plugin: send from its Node part, because requests from a web page are refused. Keep the passphrase in the
+- For a Stream Deck plugin: send from its Node part, because requests from a web page are refused. Keep the key in the
   global settings. The settings of a single key are part of profiles that people pass on.
 
 An example for PowerShell, which cuts everything:
@@ -572,10 +674,11 @@ These builds have no window. Add it with `--features window`.
   shows no sign of life for about 8 minutes is named in the window. Then start a new squad. It can also hide wrong tries at the code from the
   squad. With the help of all others in a full squad, that makes about 1 in 6,800 instead of 1 in 210,000.
 - If VerseSquawk crashes or is killed, `api.json` and `control.json` stay until its next start. A program that then sends the
-  passphrase to that address could give it to whatever listens there now, such as a program of another user of this computer.
-- One passphrase opens the API, the control and the mirror. A program that should only show contacts gets one that can do more.
+  key to that address could give it to whatever listens there now, such as a program of another user of this computer.
+- One key opens the API, the control and the mirror. A program that should only show contacts gets one that can do more.
 - The alerts for missiles, fire and damage were checked against recordings without a fight only.
-- If you use two nets on one server, it can tell from the address and the times that both are you.
+- If you use two nets on one server, it can tell from the address and the times that both are you. People who run two servers
+  can tell the same if they compare notes.
 - The server sees *when* something changes. Many messages in a short time look like a fight.
 - The server can tell that you chose something of your own for some friend, because then a second kind of message goes out on
   IFF. It cannot tell for whom, for how many, or what.

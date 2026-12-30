@@ -1,8 +1,9 @@
 //! How a state looks inside its seal: binary, because every byte goes to everybody. The order of the
 //! fields and of the names in the lists is the format, so a change needs a new version of the
-//! protocol. See docs/MESSAGES.md.
+//! protocol. Only at the end something can be added: older versions do not look at it, and what they send has
+//! nothing but zeros there. See docs/MESSAGES.md.
 use crate::codes::Key;
-use crate::model::{Alert, Beacon, Condition, Craft, Mode, Role, Status, System};
+use crate::model::{Activity, Alert, Beacon, Call, Condition, Craft, Intent, Mode, Role, Status, System};
 
 const NONE: u8 = u8::MAX;
 const STATUS: [Status; 11] = [Status::OnFoot, Status::Eva, Status::Seated, Status::Driving, Status::Landed, Status::Flying, Status::Quantum, Status::Downed, Status::Dead, Status::NotInGame, Status::NoSignal];
@@ -23,10 +24,11 @@ pub struct Also {
 pub const ALSO: usize = 32 + 64;
 /// The most that `write` makes of a beacon with everything in it, and of one without a condition. Both
 /// without an `Also`.
-pub const FULL: usize = 1 + 49 + 33 + 65 + 129 + 1 + 1 + 3 + 1 + 1 + 1 + FACES + 2 + 1 + 2 + 2 + 1 + 65 + 4;
-pub const PLAIN: usize = 1 + 49 + 33 + 65 + 129 + 1 + 1;
+pub const FULL: usize = 1 + 49 + 33 + 65 + 129 + 1 + 1 + 3 + 1 + 1 + 1 + FACES + 2 + 1 + 2 + 2 + 1 + 65 + 4 + INTENT;
+pub const PLAIN: usize = 1 + 49 + 33 + 65 + 129 + 1 + 1 + INTENT;
 /// The same with nothing but the handle.
-pub const HANDLE: usize = 1 + 1 + 33 + 1 + 1 + 1 + 1;
+pub const HANDLE: usize = 1 + 1 + 33 + 1 + 1 + 1 + 1 + INTENT;
+const INTENT: usize = 2;
 
 struct Writer(Vec<u8>);
 
@@ -40,12 +42,38 @@ impl Writer {
         self.0.push(value.and_then(|value| all.iter().position(|one| *one == value)).map_or(NONE, |at| at as u8));
     }
 
+    /// Zero is nothing here, as in a message from before this was there.
+    fn late<T: PartialEq>(&mut self, value: Option<T>, all: &[T]) {
+        self.0.push(value.and_then(|value| all.iter().position(|one| *one == value)).map_or(0, |at| at as u8 + 1));
+    }
+
     fn percent(&mut self, value: Option<u8>) {
         self.0.push(value.map_or(NONE, |value| value.min(100)));
     }
 
     fn count(&mut self, value: Option<u16>) {
         self.0.extend(value.map_or(u16::MAX, |value| value.min(u16::MAX - 1)).to_be_bytes());
+    }
+
+    fn condition(&mut self, condition: Option<&Condition>) {
+        self.0.push(condition.is_some().into());
+        let Some(condition) = condition else { return };
+        self.percent(condition.hp);
+        self.one(condition.role, &ROLES);
+        self.one(condition.alert, &ALERTS);
+        self.0.push(condition.craft.is_some().into());
+        let Some(craft) = &condition.craft else { return };
+        self.percent(craft.hull);
+        self.0.push(craft.shields.len().min(FACES) as u8);
+        (0..FACES).for_each(|face| self.percent(craft.shields.get(face).copied()));
+        self.percent(craft.hydrogen);
+        self.percent(craft.quantum);
+        self.one(craft.mode, &MODES);
+        self.count(craft.decoys);
+        self.count(craft.noise);
+        self.0.push(SYSTEMS.iter().enumerate().filter(|(_, system)| craft.warnings.contains(system)).map(|(at, _)| 1 << at).sum());
+        self.text(craft.destination.as_deref().unwrap_or_default());
+        self.0.extend(craft.eta_s.unwrap_or(u32::MAX).to_be_bytes());
     }
 }
 
@@ -59,27 +87,12 @@ pub fn write(beacon: &Beacon, also: Option<&Also>) -> Vec<u8> {
         to.text(text.as_deref().unwrap_or_default());
     }
     to.one(beacon.status, &STATUS);
-    to.0.push(beacon.condition.is_some().into());
-    let Some(condition) = &beacon.condition else { return to.0 };
-    to.percent(condition.hp);
-    to.one(condition.role, &ROLES);
-    to.one(condition.alert, &ALERTS);
-    to.0.push(condition.craft.is_some().into());
-    let Some(craft) = &condition.craft else { return to.0 };
-    to.percent(craft.hull);
-    to.0.push(craft.shields.len().min(FACES) as u8);
-    (0..FACES).for_each(|face| to.percent(craft.shields.get(face).copied()));
-    to.percent(craft.hydrogen);
-    to.percent(craft.quantum);
-    to.one(craft.mode, &MODES);
-    to.count(craft.decoys);
-    to.count(craft.noise);
-    to.0.push(SYSTEMS.iter().enumerate().filter(|(_, system)| craft.warnings.contains(system)).map(|(at, _)| 1 << at).sum());
-    to.text(craft.destination.as_deref().unwrap_or_default());
-    to.0.extend(craft.eta_s.unwrap_or(u32::MAX).to_be_bytes());
+    to.condition(beacon.condition.as_ref());
+    let Intent { call, activity } = beacon.intent.unwrap_or_default();
+    to.late(call, &Call::ALL);
+    to.late(activity, &Activity::ALL);
     to.0
 }
-
 struct Reader<'a>(&'a [u8]);
 
 impl Reader<'_> {
@@ -108,6 +121,11 @@ impl Reader<'_> {
         Some((at != NONE).then(|| all.get(at as usize).copied().unwrap_or(unknown)))
     }
 
+    /// It is nothing if it is not there, or if only a newer version knows it.
+    fn late<T: Copy>(&mut self, all: &[T]) -> Option<T> {
+        self.byte().and_then(|at| all.get(usize::from(at).checked_sub(1)?).copied())
+    }
+
     fn percent(&mut self) -> Option<Option<u8>> {
         self.byte().map(|value| (value != NONE).then_some(value))
     }
@@ -121,7 +139,7 @@ impl Reader<'_> {
 pub fn read(bytes: &[u8]) -> Option<(Beacon, Option<Also>)> {
     let mut from = Reader(bytes);
     let also = if from.byte()? != 0 { Some(Also { id: from.part()?, proof: from.part()? }) } else { None };
-    let mut beacon = Beacon { callsign: from.text()?.unwrap_or_default(), handle: from.text()?, ship: from.text()?, place: from.text()?, status: from.one(&STATUS, Status::Unknown)?, condition: None };
+    let mut beacon = Beacon { callsign: from.text()?.unwrap_or_default(), handle: from.text()?, ship: from.text()?, place: from.text()?, status: from.one(&STATUS, Status::Unknown)?, condition: None, intent: None };
     if from.byte()? != 0 {
         let mut condition = Condition { hp: from.percent()?, role: from.one(&ROLES, Role::Unknown)?, alert: from.one(&ALERTS, Alert::Unknown)?, craft: None };
         if from.byte()? != 0 {
@@ -137,6 +155,7 @@ pub fn read(bytes: &[u8]) -> Option<(Beacon, Option<Also>)> {
         }
         beacon.condition = Some(condition);
     }
+    beacon.intent = Some(Intent { call: from.late(&Call::ALL), activity: from.late(&Activity::ALL) });
     Some((beacon.tidied(), also))
 }
 
@@ -155,6 +174,7 @@ pub(crate) mod tests {
         Beacon {
             callsign: wide(MAX_CALLSIGN_BYTES), handle: Some(wide(MAX_HANDLE)), ship: Some(wide(MAX_SHIP)), place: Some(wide(MAX_PLACE)), status: Some(Status::NoSignal),
             condition: Some(Condition { hp: Some(100), role: Some(Role::Crew), alert: Some(Alert::Damage), craft: Some(craft) }),
+            intent: Some(Intent { call: Some(Call::Busy), activity: Some(Activity::Roleplay) }),
         }
     }
 
@@ -175,9 +195,23 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_status_from_another_version_is_left_out() {
+        let full = longest();
+        let bytes = write(&full, None);
+        let old = Beacon { intent: None, ..full.clone() };
+        // Up to 0.7.0 nothing or zeros are there, and a newer version may have words of its own.
+        for end in [vec![], vec![0; 9], vec![0, 0], vec![200, 99]] {
+            assert_eq!(read(&[&bytes[..bytes.len() - INTENT], &end].concat()), Some((old.clone(), None)));
+        }
+        let half = Beacon { intent: Some(Intent { call: Some(Call::Lfg), activity: None }), ..Beacon::default() };
+        assert_eq!(read(&write(&half, None)), Some((half, None)));
+        assert!(Call::ALL.iter().enumerate().all(|(at, call)| *call as usize == at) && Activity::ALL.iter().enumerate().all(|(at, what)| *what as usize == at));
+    }
+
+    #[test]
     fn a_broken_one_does_no_harm() {
         let bytes = write(&longest(), None);
-        (0..bytes.len()).for_each(|end| assert_eq!(read(&bytes[..end]), None, "{end}"));
+        (0..bytes.len() - INTENT).for_each(|end| assert_eq!(read(&bytes[..end]), None, "{end}"));
         for at in 0..bytes.len() {
             let mut other = bytes.clone();
             other[at] = other[at].wrapping_add(200);

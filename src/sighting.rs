@@ -6,7 +6,7 @@
 //! patch can change them.
 use crate::gamelog::GameLog;
 use crate::{http2, port, share};
-use crate::model::{Alert, Beacon, Choice, Condition, Craft, Mode, Net, Role, Status, System, Words, MAX_ETA};
+use crate::model::{Alert, Beacon, Choice, Condition, Craft, Intent, Mode, Net, Role, Status, System, Words, MAX_ETA};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -256,7 +256,7 @@ fn percent(part: f32) -> Option<u8> {
 
 /// The only way from a frame to something that is sent. Outside the game, and while the game is
 /// silent, the ship, the place and the condition are left out.
-pub fn words(seen: Option<&Sighting>, net: Net, callsign: &str, choice: Choice) -> Words {
+pub fn words(seen: Option<&Sighting>, net: Net, callsign: &str, choice: Choice, intent: Option<Intent>) -> Words {
     let choice = choice.on(net);
     let playing = seen.filter(|s| s.in_game);
     let handle = seen.map(|s| s.handle.clone()).filter(|handle| !handle.is_empty());
@@ -267,6 +267,7 @@ pub fn words(seen: Option<&Sighting>, net: Net, callsign: &str, choice: Choice) 
         place: playing.map(|s| s.place.clone()),
         status: Some(seen.map_or(Status::NoSignal, Sighting::status)),
         condition: playing.map(Sighting::condition),
+        intent: playing.and(intent),
     };
     let beacon = whole.only(choice, Some(seen.map_or(Status::NoSignal, Sighting::about)));
     match net {
@@ -586,6 +587,7 @@ fn follow(source: &Source, tell: &watch::Sender<Game>) -> Ending {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::{Activity, Call};
 
     fn part(n: u8, body: &[u8]) -> Vec<u8> {
         [&[n << 3 | 2, body.len() as u8], body].concat()
@@ -613,16 +615,16 @@ mod tests {
         (json(&words.all), words.friends.as_ref().map(json))
     }
 
-    const NOTHING: Choice = Choice { callsign: false, handle: false, ship: false, condition: false, place: false, flight: false, money: false, friends: false };
-    const ALL: Choice = Choice { callsign: true, handle: true, ship: true, condition: true, place: true, flight: true, money: true, friends: true };
+    const NOTHING: Choice = Choice { callsign: false, handle: false, ship: false, condition: false, place: false, flight: false, money: false, intent: false, friends: false };
+    const ALL: Choice = Choice { callsign: true, handle: true, ship: true, condition: true, place: true, flight: true, money: true, intent: true, friends: true };
 
     #[test]
     fn the_tacnet_gets_what_belongs_to_it_and_what_was_chosen() {
         let s = Sighting::from_frame(&frame()).unwrap();
         let craft = r#"{"hull":90,"shields":[100,50],"hydrogen":40,"quantum":100,"mode":"NAV","decoys":50,"noise":10,"warnings":["power"]"#;
         // Friends always get the handle, and nobody else does.
-        assert_eq!(json(&words(Some(&s), Net::Tacnet, "Ada", NOTHING)), (r#"{"callsign":"Ada"}"#.into(), Some(r#"{"handle":"Ada_L"}"#.into())));
-        let get = |s: &Sighting, choice| json(&words(Some(s), Net::Tacnet, "Ada", choice)).0;
+        assert_eq!(json(&words(Some(&s), Net::Tacnet, "Ada", NOTHING, None)), (r#"{"callsign":"Ada"}"#.into(), Some(r#"{"handle":"Ada_L"}"#.into())));
+        let get = |s: &Sighting, choice| json(&words(Some(s), Net::Tacnet, "Ada", choice, None)).0;
         assert_eq!(get(&s, Choice { ship: true, condition: true, ..NOTHING }), format!(r#"{{"callsign":"Ada","ship":"Cutlass","status":"quantum travel","condition":{{"hp":82,"role":"pilot","craft":{craft}}}}}}}"#));
         // The one does not give away the other.
         let (ship, condition) = (Choice { ship: true, ..NOTHING }, Choice { condition: true, ..NOTHING });
@@ -631,7 +633,7 @@ mod tests {
         assert_eq!(get(&s, condition), r#"{"callsign":"Ada","condition":{"hp":82}}"#);
         assert_eq!(get(&hit, condition), r#"{"callsign":"Ada","status":"downed","condition":{"hp":82,"alert":"incoming fire"}}"#);
         let most = format!(r#"{{"callsign":"Ada","handle":"Ada_L","ship":"Cutlass","place":"Stanton > Hurston","status":"quantum travel","condition":{{"hp":82,"role":"pilot","craft":{craft},"destination":"Crusader","eta_s":41}}}}}}"#);
-        assert_eq!(json(&words(Some(&s), Net::Tacnet, "Ada", ALL)).0, most);
+        assert_eq!(json(&words(Some(&s), Net::Tacnet, "Ada", ALL, None)).0, most);
         assert!(!most.contains("DRAK"), "the class name is never sent");
         assert_eq!(s.own_vehicle(), Some(("DRAK_Cutlass_Black", "Cutlass")));
     }
@@ -639,8 +641,22 @@ mod tests {
     #[test]
     fn all_stations_get_the_callsign_and_the_place_and_nothing_else() {
         let s = Sighting::from_frame(&frame()).unwrap();
-        assert_eq!(json(&words(Some(&s), Net::Stations, "Ada", NOTHING)), (r#"{"callsign":"Ada"}"#.into(), None));
-        assert_eq!(json(&words(Some(&s), Net::Stations, "Ada", ALL)), (r#"{"callsign":"Ada","place":"Stanton > Hurston"}"#.into(), None));
+        assert_eq!(json(&words(Some(&s), Net::Stations, "Ada", NOTHING, None)), (r#"{"callsign":"Ada"}"#.into(), None));
+        assert_eq!(json(&words(Some(&s), Net::Stations, "Ada", ALL, None)), (r#"{"callsign":"Ada","place":"Stanton > Hurston"}"#.into(), None));
+    }
+
+    #[test]
+    fn a_status_goes_only_where_it_is_given_and_only_from_the_game() {
+        let s = Sighting::from_frame(&frame()).unwrap();
+        let intent = Some(Intent { call: Some(Call::Lfg), activity: Some(Activity::Mining) });
+        let away = Sighting { in_game: false, ..Sighting::from_frame(&frame()).unwrap() };
+        let only = Choice { intent: true, ..NOTHING };
+        for net in [Net::Iff, Net::Tacnet, Net::Stations] {
+            let has = |seen, choice, intent| { let (all, friends) = json(&words(seen, net, "Ada", choice, intent)); format!("{all}{friends:?}").contains("mining") };
+            assert!(has(Some(&s), only, intent), "{net:?}");
+            assert!(!has(Some(&s), Choice { intent: false, ..ALL }, intent) && !has(Some(&s), only, None), "{net:?}");
+            assert!(!has(Some(&away), only, intent) && !has(None, only, intent), "{net:?}");
+        }
     }
 
     #[test]
@@ -657,7 +673,7 @@ mod tests {
     #[test]
     fn iff_says_nothing_to_strangers() {
         let s = Sighting::from_frame(&frame()).unwrap();
-        let get = |choice| { let (all, friends) = json(&words(Some(&s), Net::Iff, "Ada", choice)); assert_eq!(all, "{}"); friends.unwrap() };
+        let get = |choice| { let (all, friends) = json(&words(Some(&s), Net::Iff, "Ada", choice, None)); assert_eq!(all, "{}"); friends.unwrap() };
         assert_eq!(get(NOTHING), r#"{"callsign":"Ada"}"#);
         assert_eq!(get(Choice { handle: true, ship: true, place: true, ..NOTHING }), r#"{"callsign":"Ada","handle":"Ada_L","ship":"Cutlass","place":"Stanton > Hurston"}"#);
         assert!(get(ALL).contains(r#""status":"quantum travel","condition":{"hp":82,"role":"pilot","craft":{"hull":90"#));
@@ -666,9 +682,9 @@ mod tests {
     #[test]
     fn outside_the_game_only_the_status_is_left() {
         let away = Sighting { in_game: false, handle: String::new(), ..Sighting::from_frame(&frame()).unwrap() };
-        assert_eq!(json(&words(Some(&away), Net::Tacnet, "Ada", ALL)), (r#"{"callsign":"Ada","status":"not in game"}"#.into(), None));
-        assert_eq!(json(&words(None, Net::Tacnet, "Ada", ALL)), (r#"{"callsign":"Ada","status":"no signal"}"#.into(), None));
-        assert_eq!(json(&words(None, Net::Iff, "Ada", ALL)), ("{}".into(), Some(r#"{"callsign":"Ada","status":"no signal"}"#.into())));
+        assert_eq!(json(&words(Some(&away), Net::Tacnet, "Ada", ALL, None)), (r#"{"callsign":"Ada","status":"not in game"}"#.into(), None));
+        assert_eq!(json(&words(None, Net::Tacnet, "Ada", ALL, None)), (r#"{"callsign":"Ada","status":"no signal"}"#.into(), None));
+        assert_eq!(json(&words(None, Net::Iff, "Ada", ALL, None)), ("{}".into(), Some(r#"{"callsign":"Ada","status":"no signal"}"#.into())));
     }
 
     #[test]

@@ -1,39 +1,44 @@
 //! Who is there on all nets, for other programs on this computer. Read only. Somebody who is heard on
 //! more than one net is still one entry.
 //!
-//!   GET http://127.0.0.1:8480/v1/contacts    who is there, in short
-//!   GET http://127.0.0.1:8480/v1/telemetry   the same people in the shape of the game's own telemetry
-//!   Authorization: Bearer <VerseSquawk's own passphrase>
+//!   GET http://127.0.0.1:2952/v1/contacts    who is there, in short
+//!   GET http://127.0.0.1:2952/v1/telemetry   the same people in the shape of the game's own telemetry
+//!   POST http://127.0.0.1:2952/mcp           the same for an AI program, see `mcp`
+//!   Authorization: Bearer <API key>
 //!
-//! The address is in the file api.json in the client's folder while this is open, and the passphrase is not. It keeps
+//! The address is in the file api.json in the client's folder while this is open, and the key is not. It keeps
 //! out websites, and other users of this computer. Without one, the API does not open. See `control::passphrase`.
 use crate::codes::Key;
 use crate::control;
 use crate::crypto::Session;
 use crate::demo::{Cast, Demo};
 use crate::friends::Friend;
-use crate::model::{Beacon, Condition, Net, Status};
+use crate::mcp;
+use crate::model::{Beacon, Condition, Intent, Net, Status};
 use crate::names::{Likeness, Look, Taken};
 use crate::official::{self, About};
 use crate::roster::{Gift, Member, Roster};
+use crate::switch::Switch;
 use crate::vault::Address;
 use crate::wire::Also;
-use axum::extract::{Request, State};
+use axum::body::Bytes;
+use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::{header, HeaderMap, HeaderName, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::{routing::get, Json, Router};
+use axum::{routing::{get, post}, Json, Router};
 use data_encoding::BASE64URL_NOPAD;
 use serde::{Serialize, Serializer};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
 
-pub const PORT: u16 = 8480;
+pub const PORT: u16 = crate::game::DEFAULT_PORT + 10;
 pub const NO_NAME: &str = "No name";
 
 /// Everything that the client knows about one net.
@@ -60,18 +65,181 @@ pub fn lock(group: &Shared) -> MutexGuard<'_, Group> {
     group.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// All nets that run. Each has its own connection, and this is where they come together.
+/// All nets that run on one server. Each has its own connection, and this is where they come together.
 #[derive(Clone, Default)]
 pub struct Board {
     nets: Arc<Mutex<Vec<Shared>>>,
-    /// While it is on, the API answers with its made-up players instead, and the window shows them.
-    demo: Arc<Mutex<Option<Demo>>>,
     /// What the player calls their friends. Whoever copies one of these names gets a note.
     friends: Arc<Mutex<Vec<String>>>,
     /// How everybody was called on the screen the last time, by every temporary id that they have.
     called: Arc<Mutex<HashMap<Key, String>>>,
     /// Which strangers the player does not want to see or to read. Only here, nobody is told.
     shut: Arc<Mutex<Shut>>,
+}
+
+/// All servers of the player, for the API and for other programs that switch the nets. They know nothing of each
+/// other. Only here, on this computer, a friend who is heard on two of them is one contact.
+#[derive(Clone)]
+pub struct World {
+    places: Arc<Mutex<Vec<Site>>>,
+    /// The one that the window shows, by its place in the list.
+    shown: Arc<AtomicUsize>,
+    /// While it is on, the API answers with its made-up players instead, and the window shows them.
+    demo: Arc<Mutex<Option<Demo>>>,
+    /// The status that the player has set, the same on all servers. It ends with the program.
+    intent: Arc<Mutex<Option<Intent>>>,
+    /// Something that programs can read about the switches has changed.
+    pub changed: watch::Sender<u64>,
+}
+
+/// One server. Its place in the list stays the same until the program ends.
+#[derive(Clone)]
+pub struct Site {
+    /// What the player calls it. No two have the same.
+    pub name: String,
+    pub address: String,
+    pub board: Board,
+    /// None in the terminal client.
+    pub switch: Option<Switch>,
+    /// The player has removed it.
+    pub gone: bool,
+}
+
+/// To so many servers the player can have an uplink at once.
+pub const UPLINKS: usize = 5;
+
+impl Default for World {
+    fn default() -> World {
+        World { places: Arc::default(), shown: Arc::default(), demo: Arc::default(), intent: Arc::default(), changed: watch::channel(0).0 }
+    }
+}
+
+impl World {
+    pub fn of(board: Board, address: &str) -> World {
+        let world = World::default();
+        world.add(Site { name: plain(address).into(), address: address.into(), board, switch: None, gone: false });
+        world
+    }
+
+    #[cfg(test)]
+    pub fn one(switch: Switch) -> World {
+        let world = World { changed: switch.counter(), ..World::of(Board::default(), "http://127.0.0.1:1") };
+        world.places()[0].switch = Some(switch);
+        world
+    }
+
+    fn places(&self) -> MutexGuard<'_, Vec<Site>> {
+        self.places.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn add(&self, site: Site) -> usize {
+        let mut places = self.places();
+        places.push(site);
+        places.len() - 1
+    }
+
+    pub fn change(&self, at: usize, change: impl FnOnce(&mut Site)) {
+        if let Some(site) = self.places().get_mut(at) { change(site) }
+        self.changed.send_modify(|count| *count += 1);
+    }
+
+    pub fn intent(&self) -> Option<Intent> {
+        *self.intent.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whoever gets the status gets this one at once.
+    pub fn intend(&self, intent: Intent) {
+        *self.intent.lock().unwrap_or_else(PoisonError::into_inner) = intent.some();
+        self.switches().iter().for_each(|switch| switch.intend(intent.some()));
+        self.changed.send_modify(|count| *count += 1);
+    }
+
+    pub fn show(&self, at: usize) {
+        self.shown.store(at, Ordering::SeqCst);
+        self.changed.send_modify(|count| *count += 1);
+    }
+
+    /// With their places in the list, without those that the player has removed.
+    pub fn sites(&self) -> Vec<(usize, Site)> {
+        self.places().iter().cloned().enumerate().filter(|(_, site)| !site.gone).collect()
+    }
+
+    /// By name or address, or the one that the window shows.
+    pub fn site(&self, name: Option<&str>) -> Option<Site> {
+        let shown = self.shown.load(Ordering::SeqCst);
+        self.sites().into_iter().find(|(at, site)| name.map_or(*at == shown, |name| site.name == name || site.address == name)).map(|(_, site)| site)
+    }
+
+    /// The one that the window shows, also before the player has any server.
+    pub fn here(&self) -> Option<Site> {
+        self.places().get(self.shown.load(Ordering::SeqCst)).cloned()
+    }
+
+    /// Of all servers, also of one that was just removed: what still ends there has to hear that.
+    pub fn switches(&self) -> Vec<Switch> {
+        self.places().iter().filter_map(|site| site.switch.clone()).collect()
+    }
+
+    pub fn switch(&self, at: usize) -> Option<Switch> {
+        self.places().get(at).and_then(|site| site.switch.clone())
+    }
+
+    /// Whether one more uplink may start, or this one runs already.
+    pub fn has_room(&self, switch: &Switch) -> bool {
+        switch.is_on() || self.switches().iter().filter(|switch| switch.is_on()).count() < UPLINKS
+    }
+
+    fn stage(&self) -> MutexGuard<'_, Option<Demo>> {
+        self.demo.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Made-up players for whoever asks the API, or the real ones again.
+    pub fn demo(&self, cast: Option<Cast>, now: Instant) {
+        *self.stage() = cast.map(|cast| Demo::new(cast, now));
+    }
+
+    pub fn has_demo(&self) -> bool {
+        self.stage().is_some()
+    }
+
+    /// What the API says: either the demo or what is real, never both.
+    fn public(&self, now: Instant) -> Everything {
+        if let Some(demo) = &*self.stage() {
+            demo.play(now);
+            return together(vec![("Demo".into(), String::new(), demo.board.answer(now))], true);
+        }
+        together(self.sites().into_iter().map(|(_, site)| (site.name, site.address, site.board.answer(now))).collect(), false)
+    }
+
+    /// The same for the window while the demo is on.
+    pub fn shown(&self) -> serde_json::Value {
+        serde_json::to_value(self.public(Instant::now())).unwrap_or_default()
+    }
+
+    #[cfg(test)]
+    pub fn contacts_json(&self, now: Instant) -> serde_json::Value {
+        serde_json::to_value(self.public(now)).unwrap()
+    }
+
+    /// Everybody by their temporary id, the player as well while they transmit.
+    pub(crate) fn frames(&self, now: Instant) -> serde_json::Value {
+        let Everything { me, contacts, demo, .. } = self.public(now);
+        let all: Vec<(bool, Contact)> = contacts.into_iter().map(|c| (false, c)).chain(me.map(|c| (true, c))).collect();
+        official::frames(all.iter().map(|(me, c)| (&c.id, &c.beacon, About { name: &c.name, me: *me, demo, friend: c.friend_name.as_deref(), group: c.group, nets: &c.nets, age_s: c.age_s, lost: c.lost })))
+    }
+
+    /// What friends give the player, by the names in the friends list. Who is on two servers gives the same on both.
+    pub fn gifts(&self) -> Vec<(String, Gift)> {
+        let mut all: Vec<(String, Gift)> = self.sites().iter().flat_map(|(_, site)| site.board.gifts()).collect();
+        all.sort_by(|(a, gift), (b, other)| a.cmp(b).then(other.at.cmp(&gift.at)));
+        all.dedup_by(|(name, _), (before, _)| name == before);
+        all
+    }
+}
+
+/// An address without what everybody knows.
+pub fn plain(address: &str) -> &str {
+    address.strip_prefix("https://").or(address.strip_prefix("http://")).unwrap_or(address)
 }
 
 #[derive(Default)]
@@ -125,6 +293,8 @@ struct Contact {
     /// Leads it, as the one who has been in it the longest. Only they can take others out.
     lead: bool,
     nets: Vec<Net>,
+    /// On which servers, by the names that the player gave them.
+    servers: Vec<String>,
     /// Since the last message. One comes with every change, and at least every 15 seconds.
     age_s: u64,
     /// No message for 35 seconds, or the server says that the connection is lost. What it says is what
@@ -138,7 +308,7 @@ struct Contact {
     since: Option<Instant>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 struct NetState {
     server: String,
     connected: bool,
@@ -157,11 +327,29 @@ struct NetState {
     lead: bool,
 }
 
+/// What the API says about one server.
 #[derive(Serialize)]
-struct Answer {
+struct OneServer {
+    name: String,
+    address: String,
+    nets: BTreeMap<Net, Option<NetState>>,
+}
+
+/// And about all of them together.
+#[derive(Serialize)]
+struct Everything {
     version: u8,
     /// Everybody in this answer is made up, see `demo`.
     demo: bool,
+    /// Of all servers: whether it is so on one of them, and how many on all of them. Null for a net that is off.
+    nets: BTreeMap<Net, Option<NetState>>,
+    servers: Vec<OneServer>,
+    me: Option<Contact>,
+    contacts: Vec<Contact>,
+}
+
+#[derive(Serialize)]
+struct Answer {
     /// Null for a net that is off.
     nets: BTreeMap<Net, Option<NetState>>,
     me: Option<Contact>,
@@ -176,6 +364,82 @@ fn write_id<S: Serializer>(id: &Key, to: S) -> Result<S::Ok, S::Error> {
     to.serialize_str(&id_text(id))
 }
 
+/// Two that are one person, or the player on two servers.
+fn join(known: &mut Contact, more: Contact) {
+    known.servers.extend(more.servers);
+    known.group |= more.group;
+    known.lead |= more.lead;
+    known.ids.extend(more.ids);
+    if known.lost != more.lost {
+        // What is only last known does not mix with what is known.
+        if more.lost { return }
+        (known.id, known.beacon, known.nets, known.name, known.lost, known.age_s) = (more.id, more.beacon, more.nets, more.name, false, more.age_s);
+        return;
+    }
+    let (mut first, mut second) = (std::mem::take(&mut known.beacon), more.beacon);
+    if more.age_s < known.age_s { std::mem::swap(&mut first, &mut second) }
+    fill(&mut first, second);
+    known.beacon = first;
+    known.age_s = known.age_s.min(more.age_s);
+    known.nets.extend(more.nets);
+    known.nets.sort();
+    known.nets.dedup();
+}
+
+/// Only friends are recognised on another server. A stranger here and there may be the same person, and nobody knows.
+fn together(all: Vec<(String, String, Answer)>, demo: bool) -> Everything {
+    let mut sum = Everything { version: 5, demo, nets: Net::ALL.map(|net| (net, None)).into(), servers: Vec::new(), me: None, contacts: Vec::new() };
+    let several = all.len() > 1;
+    for (name, address, Answer { nets, me, contacts }) in all {
+        for (net, state) in &nets {
+            let Some(state) = state else { continue };
+            match sum.nets.get_mut(net).and_then(Option::as_mut) {
+                None => drop(sum.nets.insert(*net, Some(state.clone()))),
+                Some(known) => {
+                    if state.on_air && !known.on_air { known.server = state.server.clone() }
+                    (known.connected, known.on_air, known.lead) = (known.connected || state.connected, known.on_air || state.on_air, known.lead || state.lead);
+                    (known.silent, known.away, known.muted) = (known.silent + state.silent, known.away + state.away, known.muted + state.muted);
+                }
+            }
+        }
+        if let Some(mut me) = me {
+            me.servers = vec![name.clone()];
+            match &mut sum.me { Some(known) => join(known, me), None => sum.me = Some(me) }
+        }
+        for mut contact in contacts {
+            contact.servers = vec![name.clone()];
+            match sum.contacts.iter_mut().find(|known| known.friend && known.friend_name == contact.friend_name) {
+                Some(known) => join(known, contact),
+                None => sum.contacts.push(contact),
+            }
+        }
+        sum.servers.push(OneServer { name, address, nets });
+    }
+    if several {
+        // No two may have the same name, also if both are the only one with it on their server.
+        let mut taken: HashSet<String> = sum.contacts.iter().filter(|c| c.friend).map(|c| c.name.clone()).collect();
+        for contact in sum.contacts.iter_mut().filter(|c| !c.friend && c.name != NO_NAME) {
+            if !taken.insert(contact.name.clone()) {
+                contact.name = format!("{} ({})", contact.name, contact.servers[0]);
+                taken.insert(contact.name.clone());
+            }
+        }
+        sum.contacts.sort_by(|a, b| (&a.beacon.callsign, &a.id).cmp(&(&b.beacon.callsign, &b.id)));
+    }
+    sum
+}
+
+/// What `more` says fills the gaps.
+fn fill(beacon: &mut Beacon, more: Beacon) {
+    if beacon.callsign.is_empty() { beacon.callsign = more.callsign }
+    beacon.handle = beacon.handle.take().or(more.handle);
+    beacon.ship = beacon.ship.take().or(more.ship);
+    beacon.place = beacon.place.take().or(more.place);
+    beacon.status = beacon.status.or(more.status);
+    beacon.condition = beacon.condition.take().or(more.condition);
+    beacon.intent = beacon.intent.or(more.intent);
+}
+
 /// Every field, also those that were not sent, so that programs need not ask whether one is there.
 fn with_nulls<S: Serializer>(beacon: &Beacon, to: S) -> Result<S::Ok, S::Error> {
     #[derive(Serialize)]
@@ -186,9 +450,10 @@ fn with_nulls<S: Serializer>(beacon: &Beacon, to: S) -> Result<S::Ok, S::Error> 
         place: &'a Option<String>,
         status: &'a Option<Status>,
         condition: &'a Option<Condition>,
+        intent: &'a Option<Intent>,
     }
-    let Beacon { callsign, handle, ship, place, status, condition } = beacon;
-    All { callsign, handle, ship, place, status, condition }.serialize(to)
+    let Beacon { callsign, handle, ship, place, status, condition, intent } = beacon;
+    All { callsign, handle, ship, place, status, condition, intent }.serialize(to)
 }
 
 impl Contact {
@@ -212,15 +477,8 @@ fn contact(mut signals: Vec<Signal>) -> Option<Contact> {
     nets.dedup();
     let mut all = signals.into_iter();
     let Signal { id, mut beacon, friend, .. } = all.next()?;
-    for Signal { beacon: more, .. } in all {
-        if beacon.callsign.is_empty() { beacon.callsign = more.callsign }
-        beacon.handle = beacon.handle.or(more.handle);
-        beacon.ship = beacon.ship.or(more.ship);
-        beacon.place = beacon.place.or(more.place);
-        beacon.status = beacon.status.or(more.status);
-        beacon.condition = beacon.condition.or(more.condition);
-    }
-    Some(Contact { id, name: String::new(), beacon, friend: friend.is_some(), friend_name: friend, group, lead: false, nets, age_s, lost, note: None, ids, since })
+    for Signal { beacon: more, .. } in all { fill(&mut beacon, more) }
+    Some(Contact { id, name: String::new(), beacon, friend: friend.is_some(), friend_name: friend, group, lead: false, nets, servers: Vec::new(), age_s, lost, note: None, ids, since })
 }
 
 /// Gives everybody the name that is shown. The closest choose first, and of equals who came first.
@@ -351,7 +609,7 @@ impl Board {
         let all = contacts.len();
         contacts.retain(|c| !c.is_stranger() || !shut.muted.contains(&c.id));
         if let Some(Some(net)) = nets.get_mut(&Net::Stations) { net.muted = all - contacts.len() }
-        Answer { version: 5, demo: false, nets, me, contacts }
+        Answer { nets, me, contacts }
     }
 
     /// What friends give the player on IFF, by the names in the friends list. Those who are lost keep it until
@@ -401,14 +659,9 @@ impl Board {
         self.called.lock().unwrap_or_else(PoisonError::into_inner).get(id).filter(|name| *name != NO_NAME).cloned()
     }
 
-    /// Who is really there, as the API says it without the demo.
+    /// Who is really there on this server.
     pub fn snapshot(&self) -> serde_json::Value {
         serde_json::to_value(self.answer(Instant::now())).unwrap_or_default()
-    }
-
-    /// The same for the window while the demo is on.
-    pub fn shown(&self) -> serde_json::Value {
-        serde_json::to_value(self.public(Instant::now())).unwrap_or_default()
     }
 
     /// How many can read the player on this net now. Never made-up ones.
@@ -416,38 +669,6 @@ impl Board {
         let all = self.answer(Instant::now());
         let quiet = all.nets.get(&net).and_then(Option::as_ref).map_or(0, |state| state.silent + state.muted);
         quiet + all.contacts.iter().filter(|contact| !contact.lost && contact.nets.contains(&net)).count()
-    }
-
-    fn stage(&self) -> MutexGuard<'_, Option<Demo>> {
-        self.demo.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Made-up players for whoever asks the API, or the real ones again.
-    pub fn demo(&self, cast: Option<Cast>, now: Instant) {
-        *self.stage() = cast.map(|cast| Demo::new(cast, now));
-    }
-
-    pub fn has_demo(&self) -> bool {
-        self.stage().is_some()
-    }
-
-    /// What the API says: either the demo or what is real, never both.
-    fn public(&self, now: Instant) -> Answer {
-        let Some(demo) = &*self.stage() else { return self.answer(now) };
-        demo.play(now);
-        Answer { demo: true, ..demo.board.answer(now) }
-    }
-
-    #[cfg(test)]
-    pub fn contacts_json(&self, now: Instant) -> serde_json::Value {
-        serde_json::to_value(self.public(now)).unwrap()
-    }
-
-    /// Everybody by their temporary id, the player as well while they transmit.
-    pub(crate) fn frames(&self, now: Instant) -> serde_json::Value {
-        let Answer { me, contacts, demo, .. } = self.public(now);
-        let all: Vec<(bool, Contact)> = contacts.into_iter().map(|c| (false, c)).chain(me.map(|c| (true, c))).collect();
-        official::frames(all.iter().map(|(me, c)| (&c.id, &c.beacon, About { name: &c.name, me: *me, demo, friend: c.friend_name.as_deref(), group: c.group, nets: &c.nets, age_s: c.age_s, lost: c.lost })))
     }
 }
 
@@ -471,7 +692,7 @@ impl Place {
     }
 }
 
-/// The page and API while at least one net runs, see `open`.
+/// The page and API, see `open`.
 pub struct Local {
     pub url: String,
     address: Option<Address>,
@@ -490,13 +711,13 @@ pub fn open_door(port: Option<u16>) -> Result<Door, String> {
 }
 
 /// `hash` is that of the passphrase.
-pub fn open(place: Place, (port, listener): Door, hash: Key, board: Board) -> Result<Local, String> {
+pub fn open(place: Place, (port, listener): Door, hash: Key, world: World) -> Result<Local, String> {
     let failed = |e: std::io::Error| format!("The page on this computer cannot be opened: {e}");
     let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().map_err(failed)?;
     listener.set_nonblocking(true).map_err(failed)?;
     let listener = { let _inside = runtime.enter(); tokio::net::TcpListener::from_std(listener).map_err(failed)? };
     let hash = watch::channel(hash).0;
-    let router = router(board, hash.subscribe(), port);
+    let router = router(world, hash.subscribe(), port);
     let address = Some(Address::write(&place.file, &format!("http://127.0.0.1:{port}/v1/contacts")).map_err(failed)?);
     runtime.spawn(async move { axum::serve(listener, router).await });
     Ok(Local { url: format!("http://127.0.0.1:{port}/"), address, hash, runtime: Some(runtime), _place: place })
@@ -518,35 +739,51 @@ impl Drop for Local {
 
 #[derive(Clone)]
 struct Api {
-    board: Board,
+    world: World,
     hash: watch::Receiver<Key>,
     port: u16,
 }
 
-pub fn router(board: Board, hash: watch::Receiver<Key>, port: u16) -> Router {
+pub fn router(world: World, hash: watch::Receiver<Key>, port: u16) -> Router {
     let file = |kind: &'static str, text: &'static str| get(move || async move { ([(header::CONTENT_TYPE, kind)], text) });
-    let api = Api { board, hash, port };
+    let api = Api { world, hash, port };
     Router::new()
         .route("/", file("text/html; charset=utf-8", include_str!("viewer/index.html")))
         .route("/viewer.js", file("text/javascript; charset=utf-8", include_str!("viewer/viewer.js")))
         .route("/viewer.css", file("text/css; charset=utf-8", include_str!("viewer/viewer.css")))
         .route("/v1/contacts", get(show))
         .route("/v1/telemetry", get(telemetry))
+        .route("/mcp", post(ai).layer(DefaultBodyLimit::max(64 << 10)))
         .layer(middleware::from_fn_with_state(api.clone(), guard))
         .with_state(api)
 }
 
 async fn show(State(api): State<Api>, headers: HeaderMap) -> Response {
-    api.allowed(&headers, |board| Json(board.public(Instant::now())).into_response())
+    api.allowed(&headers, |world| Json(world.public(Instant::now())).into_response())
 }
 
 async fn telemetry(State(api): State<Api>, headers: HeaderMap) -> Response {
-    api.allowed(&headers, |board| Json(board.frames(Instant::now())).into_response())
+    api.allowed(&headers, |world| Json(world.frames(Instant::now())).into_response())
+}
+
+/// One request, one answer, and nothing in between. A website may not ask, whatever key it has.
+async fn ai(State(api): State<Api>, headers: HeaderMap, body: Bytes) -> Response {
+    if headers.contains_key(header::ORIGIN) { return StatusCode::FORBIDDEN.into_response() }
+    api.allowed(&headers, |world| {
+        let Ok(message) = serde_json::from_slice(&body) else {
+            return (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "jsonrpc": "2.0", "id": null, "error": { "code": -32700, "message": "Not JSON" } }))).into_response();
+        };
+        let head = |name: &str| headers.get(name).and_then(|value| value.to_str().ok());
+        let heads = mcp::Heads { version: head("mcp-protocol-version"), method: head("mcp-method"), name: head("mcp-name") };
+        let reply = mcp::answer(&message, Some(heads), || serde_json::to_value(world.public(Instant::now())).map_err(|why| why.to_string()));
+        let status = StatusCode::from_u16(reply.status).unwrap_or(StatusCode::OK);
+        match reply.body { Some(body) => (status, Json(body)).into_response(), None => status.into_response() }
+    })
 }
 
 impl Api {
-    fn allowed(&self, headers: &HeaderMap, answer: impl FnOnce(&Board) -> Response) -> Response {
-        if control::brings(headers, &self.hash.borrow()) { answer(&self.board) } else { StatusCode::UNAUTHORIZED.into_response() }
+    fn allowed(&self, headers: &HeaderMap, answer: impl FnOnce(&World) -> Response) -> Response {
+        if control::brings(headers, &self.hash.borrow()) { answer(&self.world) } else { StatusCode::UNAUTHORIZED.into_response() }
     }
 }
 
@@ -596,7 +833,7 @@ mod tests {
         drop(Place::take(&home).unwrap());
         assert!(!file.exists());
         let ((secret, hash), door) = (control::passphrase(), (0, TcpListener::bind("127.0.0.1:0").unwrap()));
-        let local = open(Place::take(&home).unwrap(), door, hash, Board::default()).unwrap();
+        let local = open(Place::take(&home).unwrap(), door, hash, World::default()).unwrap();
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(text == r#"{"url":"http://127.0.0.1:0/v1/contacts"}"# && !text.contains(&*secret) && !local.url.contains(&*secret), "{text}");
         // Another program with this folder neither gets the place nor touches the file.
@@ -616,7 +853,7 @@ mod tests {
         assert_eq!(say(&board), [(4, true, false, vec![off], false), (1, true, true, vec![tac, off], false), (2, false, true, vec![tac], false)]);
         let all = board.snapshot();
         assert_eq!((&all["contacts"][1]["ship"], &all["contacts"][1]["handle"], &all["contacts"][1]["friend_name"]), (&"Cutlass".into(), &"Bob_L".into(), &"Bobby".into()));
-        let frame = &board.frames(Instant::now())[BASE64URL_NOPAD.encode(&[1; 32])];
+        let frame = &World::of(board.clone(), "x").frames(Instant::now())[BASE64URL_NOPAD.encode(&[1; 32])];
         assert_eq!((&frame["transponder"]["friend"], &frame["transponder"]["group"], &frame["vehicle"]["state"]["name"]), (&true.into(), &true.into(), &"Cutlass".into()));
         drop(iff);
         assert_eq!(say(&board), [(1, true, true, vec![tac], false), (2, false, true, vec![tac], false)]);
@@ -635,6 +872,32 @@ mod tests {
         lock(&tacnet.group).roster.members.get_mut(&[2; 32]).unwrap().also = Some([8; 32]);
         assert_eq!(say(&board).len(), 4, "one of them lies");
         assert_eq!(board.vouch(&[0; 32], &[0; 32]), None);
+    }
+
+    #[test]
+    fn a_friend_on_two_servers_is_one_contact_and_nobody_else_is() {
+        let (world, one, two) = (World::default(), Board::default(), Board::default());
+        for (name, board) in [("Org", &one), ("Public", &two)] {
+            world.add(Site { name: name.into(), address: format!("https://{name}.invalid"), board: board.clone(), switch: None, gone: false });
+        }
+        let _seats = [
+            one.seat(group(Net::Iff, vec![(1, beacon("Bob", Some("Bob_L"), None, None), Some("Bobby"), 9)])),
+            one.seat(group(Net::Tacnet, vec![(2, beacon("Zed", None, Some("Aurora"), None), None, 1)])),
+            two.seat(group(Net::Iff, vec![(3, beacon("Bob", None, Some("Cutlass"), None), Some("Bobby"), 2)])),
+            two.seat(group(Net::Stations, vec![(4, beacon("Zed", None, None, None), None, 1)])),
+        ];
+        let all = world.contacts_json(Instant::now());
+        let say = |c: &serde_json::Value| format!("{} {} {}", c["name"].as_str().unwrap(), c["servers"], c["nets"]);
+        let contacts = all["contacts"].as_array().unwrap();
+        // The squad here and the stranger there may be one person, but nobody knows.
+        assert_eq!(contacts.iter().map(say).collect::<Vec<_>>(), ["Bob [\"Org\",\"Public\"] [\"iff\"]", "Zed [\"Org\"] [\"tacnet\"]", "Zed (Public) [\"Public\"] [\"stations\"]"]);
+        let bob = &contacts[0];
+        assert_eq!((&bob["handle"], &bob["ship"], &bob["age_s"], &bob["friend_name"]), (&"Bob_L".into(), &"Cutlass".into(), &2.into(), &"Bobby".into()));
+        assert_eq!(all["servers"].as_array().unwrap().iter().map(|s| (s["name"].as_str().unwrap(), s["nets"]["tacnet"].is_null())).collect::<Vec<_>>(), [("Org", false), ("Public", true)]);
+        assert!(all["version"] == 5 && all["nets"]["tacnet"]["connected"] == true);
+        // One that the player has removed is gone from here, too.
+        world.change(1, |site| site.gone = true);
+        assert_eq!(world.contacts_json(Instant::now())["contacts"].as_array().unwrap().len(), 2);
     }
 
     #[test]
@@ -677,7 +940,7 @@ mod tests {
         assert_eq!(say(), ("Bob/Bob Bob 2/Bob Loud/Loud Zed/Zed".into(), 0));
         for id in [1, 7, 8] { board.mute([id; 32]) }
         assert_eq!(say(), ("Bob/Bob Zed/Zed".into(), 2));
-        assert_eq!(board.frames(Instant::now()).as_object().unwrap().len(), 2, "programs do not get them either");
+        assert_eq!(World::of(board.clone(), "x").frames(Instant::now()).as_object().unwrap().len(), 2, "programs do not get them either");
         // The stranger is somebody from the squad.
         lock(&tacnet.group).roster.members.get_mut(&[1; 32]).unwrap().also = Some([8; 32]);
         assert_eq!(say(), ("Bob/Bob Zed/Zed".into(), 1));

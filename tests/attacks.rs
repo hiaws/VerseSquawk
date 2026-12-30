@@ -338,7 +338,7 @@ async fn the_api_answers_only_with_the_passphrase_and_only_to_this_computer() {
     let _seat = board.seat(group);
     let ((secret, hash), (new, new_hash)) = (versesquawk::control::passphrase(), versesquawk::control::passphrase());
     let (renew, now) = tokio::sync::watch::channel(hash);
-    let router = api::router(board.clone(), now, port);
+    let router = api::router(api::World::of(board.clone(), "x:1"), now, port);
     tokio::spawn(async move { axum::serve(listener, router).await });
     let ask = |method: &'static str, path: &'static str, host: String, more: String| async move {
         let mut socket = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
