@@ -162,7 +162,7 @@ verseband-server.exe update
 
 In 0.7.0 the program is still called `versesquawk-server.exe`. An updated one keeps its file name.
 
-The client 0.5.0 cannot do that step, because it came in single files then. Download the newest `.zip` once by hand. A server from before 0.7.0 finds only 0.7.0 this way. If there is a newer client by then, download the server once by hand.
+The client 0.5.0 cannot do that step, because it came in single files then. Download the newest `.zip` once by hand. If a server from before 0.7.0 finds nothing newer, download it once by hand, too.
 
 Client and server need not have the same version. They tell each other theirs, and if one is too old for the other, the client says which one needs the update. The version before stays in the folder `old-version`.
 

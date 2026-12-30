@@ -61,7 +61,7 @@ For any other program: `verseband-panel.exe --snap-to Other.exe`
 ### Make it yours
 
 The look is a web page in the folder `page`, next to the program. An update in Verseband keeps the folder from before, with your changes,
-under another name, such as `examples-0.8.0`. Change it with any text editor, then press F5 in the panel. F12 shows
+under another name, such as `examples-0.9.0`. Change it with any text editor, then press F5 in the panel. F12 shows
 the browser's tools. You need no Rust for it.
 
 | File | What is in it |

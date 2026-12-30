@@ -294,7 +294,7 @@ come back by themselves, and squads go on.
 - It has to be allowed to write to the folder that it is in. In a container, mount that folder so that the server's user can write to it. If it
   may not, it says so and goes on as it is.
 - On Linux the process stays the same, so a service or container goes on. On Windows the first process stays and waits for the new one.
-- The server has versions and releases of its own, and not every new client needs a new server. A server before 0.8.0 does not update itself
+- The server has versions and releases of its own, and not every new client needs a new server. The server 0.7.0 does not update itself
   yet: run `versesquawk-server update` once, as it was called then, and start it again.
 
 **Do client and server fit?** Each tells the other its version and the oldest one that it still works with, inside the encrypted connection.

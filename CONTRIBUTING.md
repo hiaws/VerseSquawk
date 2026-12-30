@@ -23,7 +23,8 @@ The server is a package of its own in `server`, with its own version. Most of th
    `powershell -ExecutionPolicy Bypass -File tools\publish.ps1 0.6.1`. From then on, everybody is told about it.
    Do not publish it on GitHub's page: without the signature, nobody can install it.
 
-The server is only in it if both have the same version. That was made for 0.7.0: older servers look there for theirs.
+The server is in it as well if both have the same version, because servers up to 0.5.2 look there for theirs. All newer ones need
+a release of the server, see below.
 
 ## A release of the server
 

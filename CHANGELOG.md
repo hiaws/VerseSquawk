@@ -1,6 +1,8 @@
 # Changelog
 
-## Not released yet
+## 0.9.0
+
+**This is a preview of 1.0.** Tell us what does not work or is hard to understand.
 
 **VerseSquawk is now called Verseband.** Friends, squads and settings are kept: at the first start, the folder `%LOCALAPPDATA%\VerseSquawk` becomes
 `%LOCALAPPDATA%\Verseband`, and a server's in the same way. Close the old program first.
@@ -60,11 +62,11 @@
   look at, and what is on always stands beside it. Each has its own squad and its own choices. A friend who is on two of them is one contact in
   the API. An invite to another server does not end your squad any more. In the API, `servers` is new, and all the rest is as it was.
 - **The server updates itself.** It gets new signed versions and starts again with them, and squads go on. `--no-auto-update` switches that off. A
-  server with 0.7.0 needs `verseband-server update` one last time.
+  server with 0.7.0 needs `versesquawk-server update` one last time, and has to be started again after that.
 - **Client and server compare their versions.** If one is too old for the other, you read which one, and nothing is sent. The settings
   show the version of each server.
 - **A port that is taken** does not keep you off air any more. The main page says so.
-- **Gone:** the monitor, the wall of instruments, the scope, the log and the Board. If you updated, `verseband-board.exe` is still in
+- **Gone:** the monitor, the wall of instruments, the scope, the log and the Board. If you updated, `versesquawk-board.exe` is still in
   your folder. You can delete it. The demo now shows its made-up players in the window.
 
 It understands 0.7.0, and 0.7.0 understands it. Friends with 0.7.0 do not see the condition, flight and money that they get without a

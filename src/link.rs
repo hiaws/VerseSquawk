@@ -80,7 +80,7 @@ pub struct Link {
     pub wrote: Instant,
     /// The server is full, and takes only those who come back to their squad.
     pub only_back: bool,
-    /// What the server says about itself. One before 0.8.0 says nothing.
+    /// What the server says about itself. One up to 0.7.0 says nothing.
     pub about: Option<About>,
 }
 
