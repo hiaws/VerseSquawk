@@ -1,6 +1,6 @@
 'use strict';
-// The ships, seen from above. Drawings of the real ones may lie in the folder `ships`, see the guide: shapes.js with all of
-// them from above, and one file for each hologram. Without them, everybody flies the same plain ship.
+// The ships. The drawings are in the folder `ships`: shapes.js with all of them from above, and one file for each hologram.
+// A ship without a drawing is shown as the same plain ship.
 const SHIPS = {};
 const PLAIN = 'M512 40l34 92 22 250 86 92 288 210v84l-262-58-84 14-14 154 96 66v40l-136-24-30 24-30-24-136 24v-40l96-66-14-154-84-14-262 58v-84l288-210 86-92 22-250z';
 const PLAIN_HOLOGRAM = { lines: [

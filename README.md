@@ -177,6 +177,7 @@ Verseband is under the [MIT licence](LICENSE). All licences, also those of the l
 - `src/http2.rs`, `src/hpack.rs` and part of `src/game.rs`, and the idea of the updates, come from The Star Parable (MIT, see `LICENSE-star-parable`).
 - `src/telemetry.json` and `src/fields.json` are derived from the Star Citizen SDK and fall under its Developer Terms and Licence.
 - `src/places.csv` has the names and positions of places in the game. They are derived from the game's files, which belong to Cloud Imperium.
+- `examples/panel/page/ships` has drawings of the ships, made from the game's models. The shapes belong to Cloud Imperium and are not under the MIT licence.
 - The font is [Oxanium](https://github.com/sevmeyer/oxanium) (SIL Open Font License, see `src/window/oxanium-licence.txt`).
 - The sounds were made with ElevenLabs and synthesized tones, the header picture with Nano Banana.
 

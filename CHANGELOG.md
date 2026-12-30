@@ -1,5 +1,10 @@
 # Changelog
 
+## Not released yet
+
+- **The real ships in the example panel.** Everybody flies the ship that they are in: 224 of them, as a turning picture for your own and from above for the others.
+  A ship that has no drawing yet stays the plain one. Get it with *Update* under *Settings > Apps*. The download is about 5 MB now.
+
 ## 0.9.0
 
 **This is a preview of 1.0.** Tell us what does not work or is hard to understand.

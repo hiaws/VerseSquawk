@@ -1,7 +1,7 @@
 # Examples
 
 Apps that use [Verseband's API](../docs/MANUAL.md#the-api-on-this-computer). Take them as they are, or as a start for your own.
-They are under the MIT licence, like Verseband.
+They are under the MIT licence, like Verseband. Only the [ship drawings](panel/page/ships/README.md) are not: their shapes belong to Cloud Imperium.
 
 ## The panel
 
@@ -74,7 +74,8 @@ the browser's tools. You need no Rust for it.
 | `stage.js` | The turning ship and the heartbeat |
 | `map.js`, `places.js` | The map, and where the places are |
 | `symbols.js` | The small signs |
-| `ships.js` | The plain ship, and how to add others, see below |
+| `ships.js` | Finds the drawing for a ship, and has a plain one for all others |
+| `ships` | The drawings of the ships, see below |
 | `index.html` | The parts of the window. Open it in a browser to work with sample data |
 | `sample.js` | The sample data, in the form of the API's answer |
 
@@ -82,9 +83,9 @@ the browser's tools. You need no Rust for it.
 - **Names and places come from other players.** Only put them in as text, as `make()` does, and never with `innerHTML`.
 - The page can load only its own files, and it never gets the key. `main.rs` asks the API, and `overlay.rs` is the overlay's window.
 
-### Your own ship drawings
+### Other ship drawings
 
-The panel comes with one plain ship for everybody. It shows other drawings if you put them into a folder `ships` inside of `page`:
+The drawings are in the folder `ships` inside of `page`. A ship without one is shown as a plain ship. To add or change one:
 
 - `shapes.js`: every ship from above, nose up, as one SVG path on a grid of 1024. The name is the ship's name in small letters with
   hyphens: `Object.assign(SHIPS, { "drake-cutlass-black": "M253 24l-6 65…" });`
@@ -94,7 +95,8 @@ The panel comes with one plain ship for everybody. It shows other drawings if yo
 These lines show through the hull. For a ship that hides what is behind it, give it lines of its own for every angle. `unpack` in
 `stage.js` describes that form.
 
-The shapes of the ships in the game belong to Cloud Imperium. Keep that in mind before you share such drawings.
+The shapes of the ships in the game belong to Cloud Imperium, also in the drawings that come with the panel. Keep that in mind before you
+share them.
 
 To change the program itself, you need [Rust](https://rustup.rs) and [the source](https://github.com/hiaws/VerseSquawk):
 
