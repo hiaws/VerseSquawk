@@ -332,7 +332,7 @@ async fn an_address_has_a_limit_and_strangers_get_nothing() {
 #[tokio::test]
 async fn the_api_answers_only_with_the_passphrase_and_only_to_this_computer() {
     use versesquawk::api;
-    let group = api::Group { net: Net::Tacnet, roster: Roster::default(), me: Some(([1; 32], Beacon { callsign: "Ada".into(), ..Beacon::default() })), server: "x:1".into(), connected: true, silent: 0, away: 0, session: None, lead: None, shard: None };
+    let group = api::Group { net: Net::Tacnet, roster: Roster::default(), me: Some(([1; 32], Beacon { callsign: "Ada".into(), ..Beacon::default() })), server: "x:1".into(), connected: true, silent: 0, away: 0, session: None, lead: None, shard: None, place: None };
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let board = api::Board::default();

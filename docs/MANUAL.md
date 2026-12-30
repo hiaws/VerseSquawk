@@ -87,6 +87,17 @@ Your callsign is on the left under *Incoming*, with your status below it. Click 
 - *Needs help* here is only a word. It raises no alarm. That comes from the game, when you are down or under attack.
 - It is not saved: it is gone when you close VerseSquawk. Without the game it is not sent.
 
+## Distance
+
+- **How far others are from you** stands beside their place, such as *31.9 Gm*. 1 Gm is 1 million km, and less than that is *Near*. The planets of
+  Stanton are 23 to 60 Gm apart, and every moon is near its planet.
+- **It is from place to place, not exact.** The game says at which place somebody is, and not where exactly. The distance is a straight line between
+  the two places.
+- **You see it only for who shares the place,** is on your shard and in the same system as you. In open space, during a quantum jump and
+  at places that VerseSquawk does not know, there is none.
+- **Nothing is sent for it.** Your program works it out by itself, from a table of places. Whether you share your own place makes no difference to what
+  you see.
+
 ## Strangers
 
 - **Everybody on the server is there,** whatever shard they are on. Who is on another one is greyed and marked *Different shard*, and stands
@@ -565,7 +576,7 @@ in the window under *For developers*, or without a window with `versesquawk-term
     { "id": "…", "name": "Bobby", "callsign": "Bob", "handle": "Bob_L", "ship": "…", "place": "…", "status": "flying",
       "condition": { "hp": 87, "role": "pilot", "craft": { "hull": 90, "shields": [100, 50], "mode": "SCM" } },
       "intent": { "call": "lfg", "activity": "mining" },
-      "shard": "same", "friend": true, "friend_name": "Bobby", "note": null, "group": true, "lead": false, "nets": ["tacnet"], "age_s": 1, "lost": false }
+      "shard": "same", "near": false, "distance_gm": 31.9, "friend": true, "friend_name": "Bobby", "note": null, "group": true, "lead": false, "nets": ["tacnet"], "age_s": 1, "lost": false }
   ]
 }
 ```
@@ -577,6 +588,8 @@ in the window under *For developers*, or without a window with `versesquawk-term
 | `name` | What to show. No two contacts have the same. Your name for a friend, or else the callsign, with a number if it is taken |
 | `lead` | They have been in the squad the longest, and can take others out. At `nets.tacnet`: whether that is you |
 | `shard` | `same` or `different`: whether they are on your shard. `null` if you or they are on none, or if their version does not say it. The ID is never here |
+| `near` | `true` if they are less than 1 Gm (1 million km) from you, `false` if they are further. `null` if it cannot be said, see "Distance" |
+| `distance_gm` | How far they are in Gm, if `near` is `false`. Else `null`. From place to place, so it is not exact. It is also there if you do not share your own place |
 | `friend` | You added each other. `friend_name` is the name you gave them, and the only one here that nobody can fake |
 | `note` | Their callsign is the same as somebody else's or looks like it, such as *Same callsign as your friend Rook*. Else `null`. It is a text to show, and may change |
 | `group` | They are in your squad |

@@ -178,6 +178,14 @@ pub fn shard(game: &watch::Receiver<Game>) -> Option<String> {
     }
 }
 
+/// Where the player is, if the game says it. For the distances on this computer, whether or not anybody gets it.
+pub fn place(game: &watch::Receiver<Game>) -> Option<String> {
+    match &*game.borrow() {
+        Game::Playing(seen, at) if at.elapsed() < GAME_SILENT => seen.place().map(str::to_string),
+        _ => None,
+    }
+}
+
 /// The class of the vehicle that the player controls, such as DRAK_Cutlass_Black, and its name.
 /// This is for the player's own window. The class is never sent.
 pub fn own_vehicle(game: &watch::Receiver<Game>) -> Option<(String, String)> {

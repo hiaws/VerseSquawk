@@ -169,7 +169,7 @@ fn runtime() -> Result<tokio::runtime::Runtime, String> {
 pub fn run(plan: Plan, profile: &Profile, game: watch::Receiver<Game>, board: &Board, controls: Controls, tell: Tell) -> (Result<String, String>, Option<Den>) {
     let Controls { orders, acts, friends, terms, hands, den } = controls;
     let runtime = match runtime() { Ok(runtime) => runtime, Err(why) => return (Err(why), den) };
-    let state = api::Group { net: plan.net, roster: Roster::default(), me: None, server: plan.server.address.clone(), connected: false, silent: 0, away: 0, session: None, lead: None, shard: None };
+    let state = api::Group { net: plan.net, roster: Roster::default(), me: None, server: plan.server.address.clone(), connected: false, silent: 0, away: 0, session: None, lead: None, shard: None, place: None };
     let seat = board.seat(state);
     let mut off = orders.clone();
     let end = runtime.block_on(async {
@@ -690,10 +690,11 @@ impl Module {
         }
     }
 
-    /// Follows the shard that the game says. It only decides what is shown: who is on another one stays.
+    /// Follows the shard and the place that the game says. They only decide what is shown: who is on another one stays.
     async fn tune(&mut self) {
         self.shard.look(&self.plan.server.fingerprint, &self.game).await;
-        lock(&self.state).shard = self.shard.now().cloned();
+        let mut state = lock(&self.state);
+        (state.shard, state.place) = (self.shard.now().cloned(), share::place(&self.game));
     }
 
     // ---- orders

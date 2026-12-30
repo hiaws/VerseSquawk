@@ -18,6 +18,8 @@
 - **Strangers from every shard.** You see everybody on the server, and who is on another shard is greyed and marked *Different shard*, friends and squad
   too. Up to now only strangers on your own shard were there. The others learn whether you are on their shard, but not which one. The room for
   strangers has 100 places for each server now. Changing the shard no longer interrupts anything. The API has it as `shard`.
+- **How far others are from you,** such as *31.9 Gm*, or *Near* below 1 Gm (1 million km). For who shares the place, is on your shard and in the same
+  system. It is from place to place, so not exact, and nothing is sent for it. The API has it as `near` and `distance_gm`.
 - **Up to 100 people in a squad.** It was 32. The server needs this version for it. 0.7.0 can still join.
 - **The telemetry mirror is on by default,** and passes on everything: all of your telemetry and the game's actions. The switch for actions is gone. What
   counts is "Game Telemetry Actions" in the game. The API key opens the mirror too, so an app with your key can now use actions if they are on in the game.

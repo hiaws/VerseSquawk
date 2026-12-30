@@ -25,6 +25,7 @@ pub mod model;
 mod names;
 pub mod overture;
 pub mod pace;
+pub mod places;
 mod port;
 pub mod readout;
 pub mod relay;

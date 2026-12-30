@@ -301,6 +301,8 @@ const near = (place) => [...new Set((place ?? '').split(' > ').reverse())].slice
 const where = (m) => m.lost ? `No signal for ${ago(age(m))}` : [trouble(m), near(m.place)].filter(Boolean).join(', ') || [m.ship, m.status].filter(Boolean).map((t, i) => i ? t : start(t)).join(', ') || (m.handle || bar(m) ? 'Shares no place' : 'Sends only the callsign');
 // Everybody on the server is shown, and who cannot be met right now is marked. Only strangers say no more than that.
 const elsewhere = (m) => m.lost || m.absent ? '' : m.shard === 'different' ? 'Different shard' : !m.shard && s.now?.shard && !m.friend && !m.group && !s.demo ? 'Not on a shard' : '';
+// From place to place, so it is never exact. Only for who is on the same shard and in the same system.
+const distance = (m) => m.near ? 'Near' : typeof m.distance_gm === 'number' ? `${m.distance_gm.toFixed(1)} Gm` : '', DISTANCE = 'Distance between your place and theirs. 1 Gm is 1 million km, and less counts as near';
 const inColumn = (net) => s.contacts.filter((m) => net === 'iff' ? m.friend : net === 'tacnet' ? m.group : !m.friend && !m.group && m.nets.includes('stations'))
   .sort((a, b) => !!a.lost - !!b.lost || !!trouble(b) - !!trouble(a) || !!elsewhere(a) - !!elsewhere(b) || a.name.localeCompare(b.name));
 const meter = (n) => { const i = make('i', { className: n < 50 ? 'low' : '' }); i.style.width = n + '%'; return make('span', { className: 'seg' }, i); };
@@ -317,11 +319,11 @@ function fill(list, all, ask = false) {
   all.forEach((m, i) => {
     let r = known.get(m.id); if (!r) known.set(m.id, r = make('div'));
     if (list.children[i] !== r) list.insertBefore(r, list.children[i] ?? null);
-    const why = trouble(m), at = where(m), far = elsewhere(m), b = bar(m), up = plain(m.intent), risk = m.friend && may(m.friend_name).some((right) => right !== 'off'), key = JSON.stringify([m.name, why, at, far, b, m.note, m.lost, s.less, risk, up, s.broad && !s.less && m, ask && !m.lost && (s.duos.get(m.id)?.step ?? 'none')]); if (r.key === key) return; r.key = key;
+    const why = trouble(m), at = where(m), away = distance(m), far = elsewhere(m), b = bar(m), up = plain(m.intent), risk = m.friend && may(m.friend_name).some((right) => right !== 'off'), key = JSON.stringify([m.name, why, at, away, far, b, m.note, m.lost, s.less, risk, up, s.broad && !s.less && m, ask && !m.lost && (s.duos.get(m.id)?.step ?? 'none')]); if (r.key === key) return; r.key = key;
     r.className = 'person' + (why ? ' alert' : '') + (m.lost ? ' lost' : '') + (far ? ' far' : '');
     r.replaceChildren(make('div', { className: 'top' }, make('b', { textContent: m.name, title: far ? `${m.name}: ${far.toLowerCase()}` : m.name }), ...(up && s.less ? [make('span', { className: 'says', title: intentText(up) }, icon(intentIcon(up)))] : []), ...(s.less && m.lost ? [make('span', { textContent: 'No signal' })] : []), ...(b && (s.less || !s.broad) ? [...(s.less ? [] : [make('span', { textContent: b[0] })]), Object.assign(meter(b[1]), { title: `${b[0]} ${b[1]}` })] : []), ...(ask && !m.lost ? [askKey(r, m)] : [])), ...(far ? [make('p', { className: 'shard', textContent: far })] : []),
       ...(ask && s.duos.get(m.id)?.step === 'wants' ? [make('p', { className: 'note', textContent: 'Wants to form a squad' })] : []),
-      ...(up ? [make('p', { className: 'says', title: intentText(up) }, icon(intentIcon(up)), make('span', { textContent: intentText(up) }))] : []), ...(s.broad && !s.less && !m.lost ? detail(m) : []), make('p', { textContent: at, title: at }), ...(risk ? [make('p', { className: 'note', textContent: 'May use your controls' })] : []), ...(m.note ? [make('p', { className: 'note', textContent: m.note })] : []));
+      ...(up ? [make('p', { className: 'says', title: intentText(up) }, icon(intentIcon(up)), make('span', { textContent: intentText(up) }))] : []), ...(s.broad && !s.less && !m.lost ? detail(m) : []), make('p', { className: 'at' }, make('span', { textContent: at, title: at }), ...(away ? [make('b', { textContent: away, title: DISTANCE })] : [])), ...(risk ? [make('p', { className: 'note', textContent: 'May use your controls' })] : []), ...(m.note ? [make('p', { className: 'note', textContent: m.note })] : []));
   });
 }
 // With a stranger there is a way into one squad, and this is its key. It stays the same element, so that no click is lost.
@@ -349,8 +351,8 @@ function lists() {
   none('no-strangers', 'stations', !up ? 'While the uplink is on, everybody on this server who listens sees your callsign.' : 'Nobody else here yet.');
   $('squad').hidden = !member; write($('squad'), s.door ? 'Squad code' : 'Leave squad'); $('add').className = 'key wide' + (s.friends.length || !s.possible ? '' : ' main'); $('add').hidden = !s.possible;
   write($('callsigns'), s.nocallsigns ? 'Show callsigns' : 'Hide callsigns'); $('callsigns').hidden = !up;
-  const help = [...new Map([...folk.tacnet, ...folk.iff].filter(trouble).map((m) => [m.id, m])).values()], key = JSON.stringify(help.map((m) => [m.name, where(m), elsewhere(m)]));
-  if (key !== s.help) { s.help = key; $('help').replaceChildren(...help.map((m) => make('b', { textContent: `${m.name}: ${where(m)}${elsewhere(m) ? ', different shard' : ''}` }))); }
+  const help = [...new Map([...folk.tacnet, ...folk.iff].filter(trouble).map((m) => [m.id, m])).values()], key = JSON.stringify(help.map((m) => [m.name, where(m), distance(m), elsewhere(m)]));
+  if (key !== s.help) { s.help = key; $('help').replaceChildren(...help.map((m) => make('b', { textContent: `${m.name}: ${where(m)}${elsewhere(m) ? ', different shard' : distance(m) && `, ${m.near ? 'near you' : distance(m)}`}` }))); }
   write($('self-name'), s.callsign); $('self-name').title = s.callsign; mark($('mine').firstElementChild, intentIcon(s.intent)); write($('mine').lastElementChild, intentText(s.intent) || 'Set a status'); $('mine').title = intentText(s.intent) || 'Set what you are looking for'; write($('less'), s.less ? 'More detail' : 'Less detail'); body.dataset.less = s.less ? 'yes' : 'no'; $('demo-line').hidden = !s.demo;
 }
 $('less').onclick = () => { s.less = !s.less; Sound.play('relay', .4); tell('less', { on: s.less }); render(); };

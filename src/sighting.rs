@@ -195,6 +195,11 @@ impl Sighting {
         self.left && self.shard().is_none()
     }
 
+    /// Where the player is, for distances to the others. Not during a quantum jump: the place is then the last one.
+    pub fn place(&self) -> Option<&str> {
+        Some(self.place.as_str()).filter(|place| self.in_game && !place.is_empty() && self.about() != Status::Quantum)
+    }
+
     fn hp(&self) -> Option<f32> {
         self.health.filter(|(_, most)| *most > 0.0).map(|(now, most)| now / most)
     }

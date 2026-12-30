@@ -109,7 +109,7 @@ fn tools() -> Vec<Value> {
     });
     vec![
         tool("uplink_status", "Uplink and what I share", "Whether the player is connected to friends, squad and strangers, how many are there in each group, and what the others see of the player right now. Use it first if nobody seems to be there.", json!({}), &[]),
-        tool("list_people", "Who is there", "Everybody the player can see now, in short: ship, place, status and health, as far as they share it, whether they are on the player's shard, and says_they_are: what they have set themselves, such as Looking for group: Mining. Who needs help comes first.", json!({
+        tool("list_people", "Who is there", "Everybody the player can see now, in short: ship, place, status and health, as far as they share it, whether they are on the player's shard, how far their place is from the player's in Gm (million km), where near is less than 1 Gm, and says_they_are: what they have set themselves, such as Looking for group: Mining. Who needs help comes first.", json!({
             "group": { "type": "string", "enum": ["everybody", "friends", "squad", "strangers"], "description": "Only these. Without it, everybody." },
         }), &[]),
         tool("get_person", "All about one person", "Everything that one person shares: also hull, shields, fuel, countermeasures, ship warnings and where a quantum jump goes.", json!({
@@ -159,9 +159,15 @@ fn short(who: &Value) -> Value {
     with([
         ("name", who["name"].clone()), ("group", json!(groups(who))), ("needs_help", json!(trouble(who))),
         ("signal", if lost { json!("lost, this is what was known last") } else { Value::Null }), ("heard_s_ago", if lost { who["age_s"].clone() } else { Value::Null }),
-        ("status", who["status"].clone()), ("ship", who["ship"].clone()), ("place", who["place"].clone()), ("says_they_are", said(who)), ("shard", who["shard"].as_str().map_or(Value::Null, |shard| json!(if shard == "same" { "same as the player" } else { "different from the player" }))),
+        ("status", who["status"].clone()), ("ship", who["ship"].clone()), ("place", who["place"].clone()), ("distance", distance(who)), ("says_they_are", said(who)), ("shard", who["shard"].as_str().map_or(Value::Null, |shard| json!(if shard == "same" { "same as the player" } else { "different from the player" }))),
         ("health", who["condition"]["hp"].clone()), ("hull", who["condition"]["craft"]["hull"].clone()), ("careful", who["note"].clone()),
     ])
+}
+
+/// From place to place, so nobody is exactly there.
+fn distance(who: &Value) -> Value {
+    if who["near"] == true { return json!("near") }
+    who["distance_gm"].as_f64().map_or(Value::Null, |gm| json!(format!("about {gm} Gm")))
 }
 
 /// What they have set by hand. Both parts are words from a list.

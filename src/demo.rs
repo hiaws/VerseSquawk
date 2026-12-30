@@ -115,6 +115,8 @@ fn only(name: &str, place: Option<&str>) -> Beacon {
 
 const NAMES: [&str; 15] = ["Anchor", "Birch", "Cobalt", "Drift", "Echo", "Flint", "Gale", "Hazel", "Iron", "Juniper", "Kestrel", "Lynx", "Mica", "Needle", "Opal"];
 const SHIPS: [&str; 6] = ["Aegis Gladius", "Anvil Arrow", "RSI Constellation Andromeda", "Crusader C1 Spirit", "MISC Prospector", "Origin 325a"];
+/// Where the made-up player is.
+const HOME: &str = "Stanton > Hurston > Lorville";
 const PLACES: [&str; 5] = ["Stanton > Crusader > Orison", "Stanton > ArcCorp > Area18", "Stanton > Hurston > Lorville", "Pyro > Ruin Station", "Stanton > microTech > New Babbage"];
 
 const INTENTS: [Option<(Option<Call>, Option<Activity>)>; 7] = [
@@ -153,7 +155,7 @@ impl Demo {
     pub fn new(cast: Cast, now: Instant) -> Demo {
         let cast = Cast { friends: cast.friends.min(MOST), squad: cast.squad.min(MOST), strangers: cast.strangers.min(MOST), ..cast };
         let (board, shard) = (Board::default(), Shard::random());
-        let seats = Net::ALL.map(|net| board.seat(Group { net, roster: Roster::default(), me: None, server: "https://demo.invalid".into(), connected: true, silent: 0, away: 0, session: None, lead: Some(id(Net::Tacnet, 0, 0)), shard: Some(shard.clone()) }));
+        let seats = Net::ALL.map(|net| board.seat(Group { net, roster: Roster::default(), me: None, server: "https://demo.invalid".into(), connected: true, silent: 0, away: 0, session: None, lead: Some(id(Net::Tacnet, 0, 0)), shard: Some(shard.clone()), place: Some(HOME.into()) }));
         let demo = Demo { board, seats, began: now, cast, shard };
         demo.play(now);
         demo
@@ -177,7 +179,7 @@ impl Demo {
                 let also = (net != Net::Stations && who == NOMAD && self.cast.strangers > 0).then(|| id(Net::Stations, NOMAD, 0));
                 (own, Member { beacon, friend, heard: now.checked_sub(Duration::from_secs(age)).unwrap_or(now), since: now, away: lost.is_some(), also, gift: None })
             }).collect();
-            let me = if net == Net::Stations { only("Demo Me", None) } else { landed("Me", "Drake Cutlass Black", "Stanton > Hurston > Lorville") };
+            let me = if net == Net::Stations { only("Demo Me", None) } else { landed("Me", "Drake Cutlass Black", HOME) };
             group.me = Some((id(net, 0, 0), me));
             let calm = variety == Variety::Calm;
             (group.silent, group.away) = if net == Net::Tacnet && squad > 0 { (if calm { 0 } else { 2 }, usize::from(squad > 4 && !calm && t % 150 >= 60 && t % 150 < 120)) } else { (0, 0) };
@@ -266,16 +268,17 @@ mod tests {
                     assert!(name.is_empty() || name.starts_with("Demo"), "{name}");
                 }
                 if c["callsign"] == "Demo Harbor" { ids.insert(c["id"].to_string()); }
-                for key in ["status", "shard", "/condition/alert", "lost", "friend", "group", "/condition/role"] {
+                for key in ["status", "shard", "near", "/condition/alert", "lost", "friend", "group", "/condition/role"] {
                     seen.insert(format!("{key} {}", if key.starts_with('/') { c.pointer(key).unwrap_or(&Value::Null) } else { &c[key] }));
                 }
                 if c["nets"].as_array().unwrap().len() == 3 && c != &all["me"] { seen.insert("on all nets".into()); }
                 if c.pointer("/condition/craft/eta_s").is_some() { seen.insert("eta".into()); }
+                if c["distance_gm"].as_f64().is_some_and(|gm| gm > 1.0) { seen.insert("distance".into()); }
                 if c["callsign"] == "" { seen.insert("no callsign".into()); }
             }
             if all["nets"]["iff"]["connected"] == false { seen.insert("no link".into()); }
         }
-        for case in ["shard \"same\"", "shard \"different\"", "status null", "status \"on foot\"", "status \"EVA\"", "status \"landed\"", "status \"flying\"", "status \"quantum travel\"", "status \"downed\"", "status \"dead\"",
+        for case in ["shard \"same\"", "shard \"different\"", "near true", "near false", "near null", "distance", "status null", "status \"on foot\"", "status \"EVA\"", "status \"landed\"", "status \"flying\"", "status \"quantum travel\"", "status \"downed\"", "status \"dead\"",
             "/condition/alert \"incoming missile\"", "/condition/alert \"incoming fire\"", "/condition/alert \"taking damage\"", "/condition/role \"gunner\"", "lost true", "lost false",
             "friend true", "friend false", "group true", "group false", "on all nets", "eta", "no callsign", "no link"] {
             assert!(seen.contains(case), "{case} is missing in {seen:?}");

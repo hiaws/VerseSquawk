@@ -17,6 +17,7 @@ VerseSquawk reads Star Citizen's own telemetry and shows your friends and your s
 
 - **Three groups, one window.** Friends, your squad and strangers on the same server. For each you choose what they get, in one table.
 - **See who is there.** Ship, health, hull, shields, alerts and the place, as far as they share it. Who needs help is red and comes first. Who is on another shard is greyed and marked *Different shard*.
+- **See how far they are.** For who shares the place, is on your shard and in your system: *31.9 Gm*, or *Near* below 1 Gm (1 million km). It is the distance between the two places, so not exact. Your own program works it out, and apps get it too.
 - **Join a squad with a short code.** Read out something like `K7M2Q-83TF`, and they are in. They need the server's code too, but only once.
 - **Find your friends.** Friends see each other on any server they share, without a squad code. For each one you can choose something else, up to everything the game says about you.
 - **Know what you send.** Green means that somebody can see it now. *Read all* has the exact list.
@@ -171,6 +172,7 @@ VerseSquawk is under the [MIT licence](LICENSE). All licences, also those of the
 
 - `src/http2.rs`, `src/hpack.rs` and part of `src/game.rs`, and the idea of the updates, come from The Star Parable (MIT, see `LICENSE-star-parable`).
 - `src/telemetry.json` and `src/fields.json` are derived from the Star Citizen SDK and fall under its Developer Terms and Licence.
+- `src/places.csv` has the names and positions of places in the game. They are derived from the game's files, which belong to Cloud Imperium.
 - The font is [Oxanium](https://github.com/sevmeyer/oxanium) (SIL Open Font License, see `src/window/oxanium-licence.txt`).
 - The sounds were made with ElevenLabs and synthesized tones, the header picture with Nano Banana.
 

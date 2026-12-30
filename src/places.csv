@@ -1,0 +1,323 @@
+# Where places are, in Gm (million km) from the star. For distances between players only. See src/places.rs.
+stanton,Hurston,12.85,0,0
+stanton,Crusader,-18.962,-2.665,0
+stanton,ArcCorp,18.588,-22.152,0
+stanton,microTech,22.462,37.186,0
+stanton,Lyria,18.704,-22.122,0
+stanton,Wala,18.38,-22,0
+stanton,Cellin,-18.988,-2.709,0
+stanton,Daymar,-18.931,-2.61,0
+stanton,Yela,-19.023,-2.614,0
+stanton,Aberdeen,12.906,0.041,0
+stanton,Arial,12.893,-0.031,0
+stanton,Ita,12.83,0.115,0
+stanton,Magda,12.793,-0.074,0
+stanton,Calliope,22.398,37.169,0
+stanton,Clio,22.477,37.091,0
+stanton,Euterpe,22.488,37.081,0
+stanton,Area18,18.587,-22.152,0
+stanton,Orison,-18.957,-2.666,0.005
+stanton,Lorville,12.85,-0.001,0.001
+stanton,Grim HEX,-19.023,-2.614,0
+stanton,New Babbage,22.462,37.185,0.001
+stanton,ARC-L1 Wide Forest Station,16.729,-19.942,0.002
+stanton,ARC-L2 Lively Pathway Station,20.451,-24.368,0
+stanton,ARC-L3 Modern Express Station,-25.046,14.463,-0.002
+stanton,ARC-L4 Faint Glen Station,28.476,5.019,0.001
+stanton,ARC-L5 Yellow Core Station,-9.896,-27.175,0.001
+stanton,Baijini Point,18.587,-22.152,0
+stanton,CRU-L1 Ambitious Dream Station,-17.069,-2.399,0
+stanton,CRU-L4 Shallow Fields Station,-7.174,-17.75,-0.002
+stanton,CRU-L5 Beautiful Glen Station,-11.785,15.091,-0.003
+stanton,Security Post Kareah,-18.988,-2.709,0
+stanton,Seraphim Station,-18.956,-2.666,0.006
+stanton,Covalex Shipping Hub Gundo,-18.931,-2.61,0
+stanton,HUR-L1 Green Glade Station,11.561,0,0
+stanton,HUR-L2 Faithful Dream Station,14.14,-0.002,-0.001
+stanton,HUR-L3 Thundering Express Station,-12.845,-0.002,0.001
+stanton,HUR-L4 Melodic Fields Station,6.428,11.125,0.001
+stanton,HUR-L5 High Course Station,6.426,-11.128,-0.001
+stanton,Everus Harbor,12.85,-0.001,0
+stanton,MIC-L1 Shallow Frontier Station,20.216,33.467,0
+stanton,MIC-L2 Long Forest Station,24.714,40.913,-0.011
+stanton,MIC-L3 Endless Odyssey Station,-22.452,-37.18,-0.011
+stanton,MIC-L4 Red Crossroads Station,-20.969,38.056,-0.012
+stanton,MIC-L5 Modern Icarus Station,43.449,-0.858,-0.008
+stanton,Nyx Gateway,-62.284,23.468,20.198
+stanton,Terra Gateway,51.118,-5.27,-4.34
+stanton,Pyro Gateway,3.31,-27.979,-2.676
+stanton,Port Tressler,22.462,37.185,0.001
+stanton,Stanton - Magnus Jump Point,-62.284,23.468,20.198
+stanton,Stanton - Terra Jump Point,51.118,-5.27,-4.34
+stanton,Stanton-Pyro Jump Point,3.31,-27.979,-2.676
+stanton,ARC L1,16.729,-19.937,0
+stanton,ARC L2,20.447,-24.367,0
+stanton,ARC L3,-25.043,14.459,0
+stanton,ARC L4,28.478,5.022,0
+stanton,ARC L5,-9.89,-27.174,0
+stanton,CRU L1,-17.066,-2.398,0
+stanton,CRU L2,-20.858,-2.931,0
+stanton,CRU L3,18.962,2.665,0
+stanton,CRU L4,-7.173,-17.754,0
+stanton,CRU L5,-11.789,15.089,0
+stanton,HUR L1,11.565,0,0
+stanton,HUR L2,14.136,0,0
+stanton,HUR L3,-12.85,0,0
+stanton,HUR L4,6.425,11.129,0
+stanton,HUR L5,6.425,-11.129,0
+stanton,MIC L1,20.216,33.467,0
+stanton,MIC L2,24.709,40.905,0
+stanton,MIC L3,-22.457,-37.188,0
+stanton,MIC L4,-20.972,38.046,0
+stanton,MIC L5,43.435,-0.851,0
+stanton,ARC L1-A,16.729,-19.942,0.002
+stanton,ARC L2-A,20.451,-24.368,0
+stanton,ARC L3-A,-25.046,14.463,-0.002
+stanton,ARC L4-A,28.476,5.019,0.001
+stanton,ARC L5-A,-9.896,-27.175,0.001
+stanton,Mining Base #0YX-O7Z,18.674,-21.976,0
+stanton,Mining Base #4R0-NVX,18.525,-21.929,0
+stanton,Mining Base #7YH-JX7,18.374,-22.187,0
+stanton,Mining Base #8PV-WNE,18.455,-22.362,0
+stanton,Mining Base #BRE-582,18.585,-22.065,0
+stanton,CRU L1-A,-17.069,-2.399,0
+stanton,CRU L2-A,-20.878,-2.925,0.004
+stanton,CRU L2-B,-20.851,-2.942,0
+stanton,CRU L2-C,-20.859,-2.922,-0.003
+stanton,CRU L3-A,18.96,2.663,0
+stanton,CRU L4-A,-7.174,-17.75,-0.002
+stanton,CRU L5-A,-11.785,15.091,-0.003
+stanton,Mining Base #51F-OGH,-19.031,-2.677,0
+stanton,Mining Base #IO3-H1F,-18.898,-2.703,0
+stanton,HUR L1-A,11.561,0,-0.001
+stanton,HUR L2-A,14.14,-0.002,-0.001
+stanton,HUR L3-A,-12.845,-0.002,0.001
+stanton,HUR L4-A,6.428,11.125,0.001
+stanton,HUR L5-A,6.426,-11.128,-0.001
+stanton,Mining Base #365-YNZ,12.735,0.053,0
+stanton,Mining Base #7LI-0OA,12.763,0.019,0
+stanton,Mining Base #LBP-UN5,12.935,-0.063,0
+stanton,Mining Base #WUO-ZRU,12.728,0.002,0
+stanton,MIC L1-A,20.216,33.467,0
+stanton,MIC L2-A,24.714,40.913,-0.011
+stanton,MIC L2-B,24.722,40.876,0.011
+stanton,MIC L2-C,24.711,40.894,0.008
+stanton,MIC L3-A,-22.452,-37.18,-0.011
+stanton,MIC L4-A,-20.969,38.056,-0.012
+stanton,MIC L5-A,43.449,-0.858,-0.008
+stanton,Wikelo Emporium Dasi Station,14.333,2.001,0
+stanton,Wikelo Emporium Kinga Station,23.761,39.225,0
+stanton,Wikelo Emporium Selo Station,-20.157,-1.263,0
+stanton,Mining Base #5U5-TLC,22.525,37.249,0
+stanton,Mining Base #Q9Q-090,22.503,37.217,0
+stanton,Mining Base #RCD-OB3,22.439,37.23,0
+stanton,Mining Base #SAG-2UN,22.45,37.271,0
+stanton,Stanton-Pyro Jump Point Wreck Site,3.311,-27.979,-2.676
+pyro,Pyro I,-7.921,-2.387,0
+pyro,Monox,6.057,-8.725,0
+pyro,Bloom,-16.104,7.588,0
+pyro,Pyro V,-3.912,-42.759,0
+pyro,Pyro IV,-3.704,-43.072,0
+pyro,Terminus,-48.118,48.503,0
+pyro,Adir,-3.816,-42.729,0
+pyro,Fairo,-3.946,-42.88,0
+pyro,Fuego,-3.78,-42.827,0
+pyro,Ignis,-3.965,-42.775,0
+pyro,Vatra,-3.89,-42.688,0
+pyro,Vuur,-4.05,-42.649,0
+pyro,Orbituary,-16.105,7.588,0
+pyro,Checkmate,10.551,-0.959,0.003
+pyro,Starlight Service Station,-14.605,6.565,0.001
+pyro,Patch City,14.527,-10.273,0.003
+pyro,Gaslight,-4.296,-47.015,0.018
+pyro,Rod's Fuel 'N Supplies,41.418,-11.259,-0.01
+pyro,Rat's Nest,-42.308,-7.276,0.019
+pyro,Endgame,52.141,-44.114,0.003
+pyro,Dudley & Daughters,-62.062,-28.603,-0.011
+pyro,Megumi Refueling,29.109,61.78,0.013
+pyro,Nyx Gateway,-35.276,-36.052,0
+pyro,Stanton Gateway,34.179,40.592,0
+pyro,Ruin Station,-48.118,48.503,0
+pyro,Pyro - Nyx Jump Point,-35.276,-36.052,0
+pyro,Pyro-Stanton Jump Point,34.179,40.592,0
+pyro,PYR1 L1,-7.09,-2.272,0
+pyro,PYR1 L2,-8.713,-2.626,0
+pyro,PYR1 L3,8.275,2.23,0
+pyro,PYR1 L4,-1.893,-8.053,0
+pyro,PYR1 L5,-6.028,5.666,0
+pyro,PYR2 L1,5.588,-7.755,0
+pyro,PYR2 L2,6.663,-9.597,0
+pyro,PYR2 L3,-2.708,10.27,0
+pyro,PYR2 L4,10.577,-0.968,0
+pyro,PYR2 L5,-6.127,-8.676,0
+pyro,PYR3 L1,-14.611,6.575,0
+pyro,PYR3 L2,-17.714,8.347,0
+pyro,PYR3 L3,14.542,-10.269,0
+pyro,PYR3 L4,-14.624,-10.152,0
+pyro,PYR3 L5,12.638,12.537,0
+pyro,PYR5 L1,-3.522,-38.483,0
+pyro,PYR5 L2,-4.305,-47.034,0
+pyro,PYR5 L3,18.302,38.841,0
+pyro,PYR5 L4,41.429,-11.279,0
+pyro,PYR5 L5,-42.315,-7.286,0
+pyro,PYR6 L1,-47.417,46.159,0
+pyro,PYR6 L2,-49.918,50.32,0
+pyro,PYR6 L3,52.161,-44.126,0
+pyro,PYR6 L4,-62.036,-28.626,0
+pyro,PYR6 L5,29.122,61.805,0
+pyro,PYAM-SUPVISR-3-4,-14.607,-10.15,0.013
+pyro,PYAM-SUPVISR-3-5,12.613,12.539,0.01
+pyro,Cluster BGR-560,-13.585,12.866,-0.7
+pyro,Cluster CAJ-445,-21.873,3.676,-0.398
+pyro,Cluster DLO-486,-58.278,27.146,0.92
+pyro,Cluster EMM-567,-46.83,50.782,-0.371
+pyro,Cluster HJS-232,-52.302,51.448,-0.468
+pyro,Cluster JWY-925,-38.686,-2.152,-0.727
+pyro,Cluster LHB-976,-29.544,55.454,0.557
+pyro,Cluster MNK-833,-41.386,35.306,0.608
+pyro,Cluster NBD-102,16.482,-12.482,-0.078
+pyro,PYAM-EXHANG-0-1,-2.125,-1.196,0.802
+pyro,RAB-ALPHA,7.043,2.993,0
+pyro,RAB-BRAVO,0.55,16.772,0
+pyro,RAB-CHARLIE,-16.207,0.721,0
+pyro,RAB-COOK,-48.6,56.851,0
+pyro,RAB-FOXTROT,3.253,-28.504,0
+pyro,RAB-GULF,-25.094,11.122,0
+pyro,RAB-IGNITION,11.942,13.213,0
+pyro,RAB-ION,-52.762,45.054,0
+pyro,RAB-KILO,14.908,-9.618,0
+pyro,RAB-LYNX,-43.705,50.805,0
+pyro,RAB-MAT,-24.5,37.608,0
+pyro,RAB-NOVEMBER,-5.478,-8.764,0
+pyro,RAB-ROTH,-10.3,-25.847,0
+pyro,RAB-TUNG,8.38,3.88,0
+pyro,RAB-ULTRA,-35.625,25.331,0
+pyro,RAB-WHISKEY,-18.333,6.881,0
+pyro,RAB-XENO,-21.309,-29.573,0
+pyro,RAB-YORK,-13.733,-2.092,0
+pyro,RMB-ALME,-4.06,-42.825,-0.016
+pyro,RMB-ARID,-3.559,-43.136,-0.016
+pyro,RMB-AXIL,-17.247,7.999,-0.015
+pyro,RMB-BALE,-6.886,5.418,-0.016
+pyro,RMB-BALM,-6.408,-3.839,-0.016
+pyro,RMB-BASK,-17.887,9.357,-0.016
+pyro,RMB-BORS,-2.019,-46.147,-0.015
+pyro,RMB-BUCK,-16.989,9.152,-0.016
+pyro,RMB-CEDI,-5.975,4.763,-0.016
+pyro,RMB-CHAM,-45.525,52.884,-0.016
+pyro,RMB-CRUE,-46.035,49.496,-0.016
+pyro,RMB-DARI,-13.521,12.916,-0.015
+pyro,RMB-DIRK,-58.214,27.419,-0.016
+pyro,RMB-DORY,-2.611,-41.337,-0.016
+pyro,RMB-DREG,-2.459,-7.273,-0.016
+pyro,RMB-ELMS,5.839,-10.782,-0.016
+pyro,RMB-EVEN,6.87,-10.689,-0.015
+pyro,RMB-FLAG,-2.061,-47.165,-0.016
+pyro,RMB-GADE,-13.633,12.938,-0.016
+pyro,RMB-GRAY,-13.6,12.718,-0.016
+pyro,RMB-GREX,4.355,-8.019,-0.016
+pyro,RMB-HADE,-3.603,-42.92,-0.015
+pyro,RMB-HARK,-45.775,47.216,-0.015
+pyro,RMB-HELM,-18.394,8.596,-0.016
+pyro,RMB-HORN,-21.902,3.149,-0.016
+pyro,RMB-HOWE,-6.852,-8.396,-0.016
+pyro,RMB-IKAN,-1.949,-9.177,-0.016
+pyro,RMB-JADE,-52.374,55.51,-0.016
+pyro,RMB-JONG,-13.805,6.169,-0.016
+pyro,RMB-JUTE,-3.163,-38.881,-0.016
+pyro,RMB-KAIN,-9.555,-2.777,-0.016
+pyro,RMB-KELT,-54.811,51.473,-0.016
+pyro,RMB-KIFF,-21.755,3.965,-0.016
+pyro,RMB-KNAP,-14.474,5.553,-0.016
+pyro,RMB-KYUS,-1.985,-40.986,-0.016
+pyro,RMB-LANX,-3.769,-43.305,-0.016
+pyro,RMB-LAZO,7.44,-10.249,-0.016
+pyro,RMB-LEST,-13.714,7.625,-0.016
+pyro,RMB-LIRE,-6.048,-7.933,-0.016
+pyro,RMB-LOWN,-45.254,51.203,-0.016
+pyro,RMB-LUNE,-13.535,12.791,-0.016
+pyro,RMB-LYES,-4.108,-42.775,-0.015
+pyro,RMB-MAGE,-13.64,12.814,-0.016
+pyro,RMB-MARA,-47.978,51.292,-0.016
+pyro,RMB-MEFF,-47.941,43.358,-0.016
+pyro,RMB-MOSK,-53.372,47.535,-0.016
+pyro,RMB-MUGG,-21.981,4.015,-0.016
+pyro,RMB-MURK,-4.636,-47.5,-0.016
+pyro,RMB-MYAL,-8.084,-4.105,-0.016
+pyro,RMB-NAIN,7.883,-8.919,-0.016
+pyro,RMB-NARY,-3.746,-37.998,-0.016
+pyro,RMB-NENE,-50.303,55.631,-0.016
+pyro,RMB-NIGH,5.792,-6.348,-0.015
+pyro,RMB-NONG,-3.87,-43.006,-0.016
+pyro,RMB-OAKS,-3.659,-42.805,-0.016
+pyro,RMB-OLLA,-4.037,-47.679,-0.016
+pyro,RMB-ONER,-8.81,-1.506,-0.016
+pyro,RMB-OXID,-15.352,5.766,-0.016
+pyro,RMB-PALL,-17.908,7.512,-0.016
+pyro,RMB-PEKE,-22.113,3.616,-0.016
+pyro,RMB-PIZE,-49.758,47.753,-0.016
+pyro,RMB-PLEX,-58.427,27.358,-0.016
+pyro,RMB-PURI,-6.211,-2.069,-0.016
+pyro,RMB-QINS,-51.348,49.212,-0.016
+pyro,RMB-RAIK,-54.546,48.921,-0.016
+pyro,RMB-RAWN,-48.933,53.389,-0.016
+pyro,RMB-RIGG,-5.841,6.525,-0.016
+pyro,RMB-RINE,-4.05,-42.74,-0.016
+pyro,RMB-RODE,-1.906,-41.874,-0.016
+pyro,RMB-SAIC,-58.158,26.968,-0.015
+pyro,RMB-SEER,-46.809,53.17,-0.015
+pyro,RMB-SHEW,6.596,-6.997,-0.016
+pyro,RMB-SIJO,-3.564,-43.329,-0.016
+pyro,RMB-SOWL,-49.431,45.05,-0.016
+pyro,RMB-SPAW,-4.046,-46.347,-0.016
+pyro,RMB-SURD,-7.415,-0.624,-0.015
+pyro,RMB-TACK,-14.427,7.825,-0.015
+pyro,RMB-TIAN,-6.003,-9.628,-0.015
+pyro,RMB-TIGS,-58.473,27.036,-0.016
+pyro,RMB-TYRO,-3.184,-38.179,-0.016
+pyro,RMB-UMUS,-46.4,44.739,-0.016
+pyro,RMB-VERD,-2.657,-46.828,-0.016
+pyro,RMB-VOES,-0.86,-8.172,-0.016
+pyro,RMB-WARB,-13.578,12.992,-0.016
+pyro,RMB-YEAD,-21.672,3.612,-0.015
+pyro,RMB-ZARF,5.031,-6.916,-0.016
+pyro,Cluster FSN-704,-3.664,-43.199,0.818
+pyro,Cluster GRP-839,-3.74,-42.954,-0.526
+pyro,Cluster KKE-717,-2.308,-46.782,-0.579
+pyro,Cluster RSC-340,-2.288,-41.412,0.377
+pyro,Cluster WDH-387,-3.536,-39.205,0.05
+pyro,Cluster YKA-011,-4.071,-42.776,-0.716
+pyro,RAB-DELTA,-3.993,-42.594,0
+pyro,RAB-ECHO,-3.762,-43.101,0
+pyro,RAB-HELIO,0.714,-42.29,0
+pyro,RAB-JAK,4.626,-51.469,0
+pyro,RAB-LAMDA,-3.697,-43.019,0
+pyro,RAB-OVER,-3.631,-43.054,0
+pyro,RAB-POINT,-3.969,-38.678,0
+pyro,RAB-QUAGMIRE,-9.868,-55.09,0
+pyro,RAB-SIERRA,-4.989,-46.968,0
+pyro,RAB-VICTORY,-0.897,-46.432,0
+pyro,RAB-ZETA,-7.686,-45.997,0
+nyx,Nyx I,6.469,-3.794,0
+nyx,Levski,-9.642,-11.491,0
+nyx,People's Service Station Alpha,-45.804,-14.351,0
+nyx,People's Service Station Delta,6.448,-3.814,0
+nyx,People's Service Station Lambda,43.328,20.657,0
+nyx,People's Service Station Theta,40.473,-25.806,0
+nyx,QV Breaker Station BRK-127,47.27,-8.335,0
+nyx,QV Breaker Station BRK-204,-45.105,16.417,0
+nyx,QV Breaker Station BRK-235,-36.77,30.854,0
+nyx,QV Breaker Station BRK-267,-40.706,-25.436,0
+nyx,QV Breaker Station BRK-304,-45.282,15.909,0
+nyx,QV Breaker Station BRK-320,-27.531,39.319,0
+nyx,QV Breaker Station BRK-425,27.531,-39.318,0
+nyx,QV Breaker Station BRK-521,-47.999,0,0
+nyx,QV Breaker Station BRK-546,16.417,45.105,0
+nyx,QV Breaker Station BRK-608,-8.335,47.271,0
+nyx,Pyro Gateway,-12,20.785,0
+nyx,Stanton Gateway,-13.5,-23.383,0
+nyx,Nyx - Pyro Jump Point,-12,20.785,0
+nyx,Nyx - Stanton Jump Point,-13.5,-23.383,0
+nyx,Transit Point Glaciem Alpha,-13.592,6.338,0
+nyx,Transit Point Glaciem Bravo,9.64,-11.489,0
+nyx,Transit Point Glaciem Charlie,9.64,11.489,0

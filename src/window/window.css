@@ -118,6 +118,7 @@ body[data-air=on] #sums .goes { color: var(--lit); }
 .person .top { display: flex; align-items: center; gap: 6px; } .person .top b { flex: 1; min-width: 0; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .person .ask { height: 24px; margin: -4px 0 -2px; padding: 0 9px; font-size: 12px; } .person .top span { font-size: 12px; color: var(--dim); } .person .seg { flex: none; width: 40px; height: 9px; }
 .person p { line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.person p.at { display: flex; gap: 8px; } .person .at span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; } .person .at b { flex: none; color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; } .person.alert .at b { color: #fff; }
 .person .says { color: var(--ink); } .person p.says { display: flex; align-items: flex-start; gap: 5px; white-space: normal; line-height: 1.2; } .person .says .icon { width: 13px; height: 13px; margin-top: 2px; } .person .top .says { display: grid; color: var(--ink); }
 .person p.note { color: var(--wait); white-space: normal; }
 .seg i.low { background: #ff8f73; }

@@ -17,6 +17,7 @@ use crate::mcp;
 use crate::model::{Beacon, Condition, Intent, Net, Status};
 use crate::names::{Likeness, Look, Taken};
 use crate::official::{self, About};
+use crate::places;
 use crate::roster::{Gift, Member, Roster};
 use crate::shard::Shard;
 use crate::switch::Switch;
@@ -60,6 +61,8 @@ pub struct Group {
     pub lead: Option<Key>,
     /// The player's own shard. With it, the marks of the others say whether they are on the same one.
     pub shard: Option<Shard>,
+    /// Where the player is, whether or not they share it. It stays on this computer, for the distances.
+    pub place: Option<String>,
 }
 
 pub type Shared = Arc<Mutex<Group>>;
@@ -319,6 +322,11 @@ struct Contact {
     beacon: Beacon,
     /// Whether they are on the player's shard. Null if one of the two is on none, or does not say it.
     shard: Option<Which>,
+    /// Whether the place that they share is less than 1 Gm from the player's. Null if that cannot be said: without
+    /// both places, on another shard or in another system, during a quantum jump, or after the signal is lost.
+    near: Option<bool>,
+    /// From place to place in Gm, which is a million km, if they are not near.
+    distance_gm: Option<f64>,
     friend: bool,
     /// The name that the player gave this friend.
     friend_name: Option<String>,
@@ -388,6 +396,8 @@ struct Answer {
     nets: BTreeMap<Net, Option<NetState>>,
     me: Option<Contact>,
     contacts: Vec<Contact>,
+    #[serde(skip)]
+    place: Option<String>,
 }
 
 pub(crate) fn id_text(id: &Key) -> String {
@@ -425,7 +435,9 @@ fn join(known: &mut Contact, more: Contact) {
 fn together(all: Vec<(String, String, Answer)>, demo: bool) -> Everything {
     let mut sum = Everything { version: 5, demo, nets: Net::ALL.map(|net| (net, None)).into(), servers: Vec::new(), me: None, contacts: Vec::new() };
     let several = all.len() > 1;
-    for (name, address, Answer { nets, me, contacts }) in all {
+    let mut here = None;
+    for (name, address, Answer { nets, me, contacts, place }) in all {
+        here = here.or(place);
         for (net, state) in &nets {
             let Some(state) = state else { continue };
             match sum.nets.get_mut(net).and_then(Option::as_mut) {
@@ -451,6 +463,8 @@ fn together(all: Vec<(String, String, Answer)>, demo: bool) -> Everything {
         sum.servers.push(OneServer { name, address, nets });
     }
     if several {
+        // What was filled in from another server may be a place.
+        sum.contacts.iter_mut().for_each(|contact| contact.measure(here.as_deref()));
         // No two may have the same name, also if both are the only one with it on their server.
         let mut taken: HashSet<String> = sum.contacts.iter().filter(|c| c.friend).map(|c| c.name.clone()).collect();
         for contact in sum.contacts.iter_mut().filter(|c| !c.friend && c.name != NO_NAME) {
@@ -496,6 +510,13 @@ impl Contact {
     fn is_stranger(&self) -> bool {
         self.nets == [Net::Stations] && !self.friend
     }
+
+    fn measure(&mut self, here: Option<&str>) {
+        let there = self.beacon.place.as_deref().filter(|_| self.shard == Some(Which::Same) && !self.lost && self.beacon.status != Some(Status::Quantum));
+        let gm = here.zip(there).and_then(|(here, there)| places::apart(here, there));
+        self.near = gm.map(|gm| gm < places::NEAR);
+        self.distance_gm = gm.filter(|gm| *gm >= places::NEAR).map(|gm| (gm * 10.0).round() / 10.0);
+    }
 }
 
 /// Makes one contact of all signals of one person.
@@ -514,7 +535,7 @@ fn contact(mut signals: Vec<Signal>) -> Option<Contact> {
     let mut all = signals.into_iter();
     let Signal { id, mut beacon, friend, .. } = all.next()?;
     for Signal { beacon: more, .. } in all { fill(&mut beacon, more) }
-    Some(Contact { id, name: String::new(), beacon, shard, friend: friend.is_some(), friend_name: friend, group, lead: false, nets, servers: Vec::new(), age_s, lost, note: None, ids, since })
+    Some(Contact { id, name: String::new(), beacon, shard, near: None, distance_gm: None, friend: friend.is_some(), friend_name: friend, group, lead: false, nets, servers: Vec::new(), age_s, lost, note: None, ids, since })
 }
 
 /// Gives everybody the name that is shown. The closest choose first, and of equals who came first.
@@ -596,13 +617,14 @@ impl Board {
         // Somebody's signals, and which contact on All stations they say to be.
         let mut people: Vec<(Vec<Signal>, Option<Key>)> = Vec::new();
         let mut strangers: Vec<Signal> = Vec::new();
-        let mut lead = None;
+        let (mut lead, mut place) = (None, None);
         for group in self.nets().iter() {
             let mut group = lock(group);
             group.roster.sweep(now);
             let net = group.net;
             nets.insert(net, Some(NetState { server: group.server.clone(), connected: group.connected, on_air: group.me.is_some(), silent: group.silent, away: group.away, muted: 0, lead: group.lead.is_some() && group.lead == group.me.as_ref().map(|(id, _)| *id) }));
             lead = lead.or(group.lead);
+            place = place.or_else(|| group.place.clone());
             mine.extend(group.me.iter().map(|(id, beacon)| Signal { net, id: *id, beacon: beacon.clone(), friend: None, age: Duration::ZERO, since: None, lost: false, shard: None }));
             for (id, m) in &group.roster.members {
                 let age = now.saturating_duration_since(m.heard);
@@ -637,6 +659,7 @@ impl Board {
         }
         let mut contacts: Vec<Contact> = people.into_iter().filter_map(|(signals, _)| contact(signals)).collect();
         contacts.sort_by(|a, b| (&a.beacon.callsign, &a.id).cmp(&(&b.beacon.callsign, &b.id)));
+        contacts.iter_mut().for_each(|contact| contact.measure(place.as_deref()));
         let mut me = contact(mine);
         for contact in contacts.iter_mut().chain(&mut me) { contact.lead = lead.is_some_and(|lead| contact.ids.contains(&lead)) }
         let friends = self.friends.lock().unwrap_or_else(PoisonError::into_inner).clone();
@@ -646,7 +669,7 @@ impl Board {
         let all = contacts.len();
         contacts.retain(|c| !c.is_stranger() || !shut.muted.contains(&c.id));
         if let Some(Some(net)) = nets.get_mut(&Net::Stations) { net.muted = all - contacts.len() }
-        Answer { nets, me, contacts }
+        Answer { nets, me, contacts, place }
     }
 
     /// What friends give the player on IFF, by the names in the friends list. Those who are lost keep it until
@@ -854,7 +877,7 @@ mod tests {
             let since = Instant::now(); // in the order of the list
             roster.members.insert([id; 32], Member { beacon, friend: friend.map(str::to_string), heard: since - Duration::from_secs(age), since, away: false, also: None, gift: None });
         }
-        Group { net, roster, me: None, server: "x:1".into(), connected: true, silent: 0, away: 0, session: None, lead: None, shard: None }
+        Group { net, roster, me: None, server: "x:1".into(), connected: true, silent: 0, away: 0, session: None, lead: None, shard: None, place: None }
     }
 
     fn beacon(callsign: &str, handle: Option<&str>, ship: Option<&str>, status: Option<Status>) -> Beacon {
@@ -914,6 +937,34 @@ mod tests {
         drop(iff);
         assert_eq!(say(&board), [(1, true, true, vec![tac], false), (2, false, true, vec![tac], false)]);
         assert!(board.snapshot()["nets"]["iff"].is_null() && board.snapshot()["nets"]["tacnet"]["connected"] == true);
+    }
+
+    #[test]
+    fn the_distance_is_there_only_for_who_could_be_met() {
+        let (board, shard) = (Board::default(), Shard::random());
+        let at = |id: u8, place: Option<&str>, here: bool, age| {
+            let mark = shard.mark(&[if here { id } else { 99 }; 32]);
+            (id, Beacon { place: place.map(Into::into), shard: Some(mark), ..beacon("", None, None, Some(Status::Flying)) }, None, age)
+        };
+        let (orison, lorville) = (Some("Stanton System > Stanton > Crusader > Orison"), "Stanton System > Stanton > Hurston > Lorville");
+        let mut all = vec![at(1, orison, true, 1), at(2, Some("Stanton System > Stanton > Hurston"), true, 1), at(3, orison, false, 1), at(4, None, true, 1), at(5, orison, true, 60), at(6, orison, true, 1), at(7, Some("Pyro System > Pyro > Bloom"), true, 1)];
+        all[5].1.status = Some(Status::Quantum);
+        let seat = board.seat(Group { shard: Some(shard), place: Some(lorville.into()), ..group(Net::Tacnet, all) });
+        let far = |board: &Board| board.answer(Instant::now()).contacts.iter().map(|c| (c.near, c.distance_gm)).collect::<Vec<_>>();
+        let none = (None, None);
+        assert_eq!(far(&board), [(Some(false), Some(31.9)), (Some(true), None), none, none, none, none, none]);
+        // The player's own place decides as well, and is not told.
+        assert!(!World::of(board.clone(), "x").contacts_json(Instant::now()).to_string().contains("Lorville"));
+        lock(&seat.group).place = None;
+        assert_eq!(far(&board), [none; 7]);
+        // A friend whose place comes from one server and the shard from another.
+        let (world, other) = (World::of(board.clone(), "x"), Board::default());
+        lock(&seat.group).roster.members.retain(|id, _| *id == [4; 32]);
+        lock(&seat.group).roster.members.get_mut(&[4; 32]).unwrap().friend = Some("Dee".into());
+        lock(&seat.group).place = Some(lorville.into());
+        world.add(Site { name: "two".into(), address: "y".into(), board: other.clone(), switch: None, gone: false });
+        let _two = other.seat(group(Net::Iff, vec![(8, Beacon { place: orison.map(Into::into), ..beacon("", None, None, None) }, Some("Dee"), 2)]));
+        assert_eq!(world.public(Instant::now()).contacts.iter().map(|c| c.distance_gm).collect::<Vec<_>>(), [Some(31.9)]);
     }
 
     #[test]
