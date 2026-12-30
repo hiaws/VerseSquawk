@@ -7,7 +7,7 @@ use crate::update;
 
 /// Under this name, a server says its version to everybody and nothing else. It must never change, because
 /// it is for those who do not speak its protocol.
-pub const ASK: &[u8] = b"versesquawk-about/1";
+pub const ASK: &[u8] = b"versesquawk-about/1"; // the old name stays
 
 pub type Version = [u32; 3];
 
@@ -80,9 +80,9 @@ impl About {
 
 /// For the player: why a server and this client do not work together, and who can do something about it.
 pub fn explain(server: Option<&About>) -> String {
-    let (me, who) = (About::client(), "this VerseSquawk");
+    let (me, who) = (About::client(), "this Verseband");
     match server.map(|server| (server.number(), me.fits(server))) {
-        Some((_, Fit::WeAreOld(oldest))) => format!("This server needs VerseSquawk {} or newer, and {who} is {}. Update it, then connect again.", update::in_words(oldest), me.number()),
+        Some((_, Fit::WeAreOld(oldest))) => format!("This server needs Verseband {} or newer, and {who} is {}. Update it, then connect again.", update::in_words(oldest), me.number()),
         Some((theirs, Fit::TheyAreOld(oldest))) => format!("The server runs version {theirs}, and {who} needs a server of {} or newer. Whoever runs the server has to update it.", update::in_words(oldest)),
         _ => "Client and server versions are not compatible. Update the older one.".into(),
     }

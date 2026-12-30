@@ -6,19 +6,19 @@ What is not in the [README](../README.md): friends, squad and strangers in detai
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File build.ps1
-dist\versesquawk-server.exe
+dist\verseband-server.exe
 ```
 
 The server shows a *server code*. Start the client and paste it. That works without the game. To start the uplink, it has to run:
 
 ```powershell
-dist\VerseSquawk\versesquawk.exe
+dist\Verseband\verseband.exe
 ```
 
 The same client without a window, in the terminal:
 
 ```powershell
-dist\VerseSquawk\versesquawk-terminal.exe
+dist\Verseband\verseband-terminal.exe
 ```
 
 The terminal client asks what to share, shows everything once more, and starts only when you type `SHARE`. Ctrl+C stops.
@@ -30,7 +30,7 @@ For several clients on one computer, give each its own `--home FOLDER` and `--ap
 
 ```powershell
 python tools\fake_game.py --passphrase test --recording RECORDING.jsonl
-dist\VerseSquawk\versesquawk.exe --game-port 2950
+dist\Verseband\verseband.exe --game-port 2950
 ```
 
 With `--game-port` alone the client asks for the passphrase (here `test`), so that the real one goes to the real game
@@ -85,7 +85,7 @@ Your callsign is on the left under *Incoming*, with your status below it. Click 
 - **It goes out at once,** without another agreement, to those who get it. It is the same on all your servers.
 - **There are only these words.** Nobody can write a text of their own to you with it.
 - *Needs help* here is only a word. It raises no alarm. That comes from the game, when you are down or under attack.
-- It is not saved: it is gone when you close VerseSquawk. Without the game it is not sent.
+- It is not saved: it is gone when you close Verseband. Without the game it is not sent.
 
 ## Distance
 
@@ -94,7 +94,7 @@ Your callsign is on the left under *Incoming*, with your status below it. Click 
 - **It is from place to place, not exact.** The game says at which place somebody is, and not where exactly. The distance is a straight line between
   the two places.
 - **You see it only for who shares the place,** is on your shard and in the same system as you. In open space, during a quantum jump and
-  at places that VerseSquawk does not know, there is none.
+  at places that Verseband does not know, there is none.
 - **Nothing is sent for it.** Your program works it out by itself, from a table of places. Whether you share your own place makes no difference to what
   you see.
 
@@ -193,7 +193,7 @@ other's voice.
 that you trust, because here nothing is compared.
 
 Your contact book is only on your computer, encrypted for your Windows user. For another computer or a new Windows, make a
-backup in the window's settings or with `versesquawk-terminal friends backup FILE`. It is encrypted with a password of at least
+backup in the window's settings or with `verseband-terminal friends backup FILE`. It is encrypted with a password of at least
 10 characters. Whoever has the file and the password can pretend to be you towards your friends.
 
 Once both of you have added each other while on air, you see each other as friends within a second or two.
@@ -217,7 +217,7 @@ All friends get what the table says for *Friends*. For each one you can choose d
 - One friend at a time gets a message, every 2 seconds. So with five friends of their own choice, each one gets new values
   about every 10 seconds, and those who are not heard more rarely. Who has just come is first.
 - The choice is kept with your friends, encrypted for your Windows user, and is in their backup. In the terminal,
-  `versesquawk-terminal friends` shows how many values somebody gets. To change it, use the window.
+  `verseband-terminal friends` shows how many values somebody gets. To change it, use the window.
 
 ## Names
 
@@ -238,13 +238,13 @@ is sent for it, and nobody is blocked. A friend is still marked as a friend, and
 The server speaks HTTP and HTTPS (WebSocket) on one port. In your own network:
 
 ```powershell
-dist\versesquawk-server.exe --listen 0.0.0.0:8470 --address http://192.168.1.20:8470
+dist\verseband-server.exe --listen 0.0.0.0:8470 --address http://192.168.1.20:8470
 ```
 
 Behind Cloudflare, with a tunnel that points to `http://127.0.0.1:8470`:
 
 ```powershell
-dist\versesquawk-server.exe --cloudflare --address https://squawk.example.org
+dist\verseband-server.exe --cloudflare --address https://verseband.example.org
 ```
 
 - `--address` is what the codes tell the clients. `--cloudflare` accepts only requests that came through Cloudflare, and
@@ -260,12 +260,12 @@ dist\versesquawk-server.exe --cloudflare --address https://squawk.example.org
 **A private server** lets in only who has its code:
 
 ```powershell
-dist\versesquawk-server.exe --private --address https://squawk.example.org
+dist\verseband-server.exe --private --address https://verseband.example.org
 ```
 
 - The code then has a secret in it, and so has every invite. Without it, a client is turned away before it can do anything.
   Without `--private`, the address and the certificate are enough, and those are no secret.
-- To shut somebody out, stop the server, run `versesquawk-server new-code` and start it again. Everybody who is to stay needs
+- To shut somebody out, stop the server, run `verseband-server new-code` and start it again. Everybody who is to stay needs
   the new code. They paste it on the first page, and keep their friends and settings.
 - Everybody who has the code can pass it on. The server cannot tell who did.
 - The secret is in the file `pass` in the server's folder, beside the certificate. Keep both when you move the server.
@@ -289,13 +289,13 @@ come back by themselves, and squads go on.
 
 - It takes only versions that are signed with the project's own security key as a server. Before that it tries whether the new one starts with
   your settings. If anything is wrong, the old one goes on and says why. The version before stays in the folder `old-version`.
-- `--no-auto-update` only tells you. `versesquawk-server update` then gets the new version for the next start. With
+- `--no-auto-update` only tells you. `verseband-server update` then gets the new version for the next start. With
   `--no-update-check` it does not even ask GitHub.
 - It has to be allowed to write to the folder that it is in. In a container, mount that folder so that the server's user can write to it. If it
   may not, it says so and goes on as it is.
 - On Linux the process stays the same, so a service or container goes on. On Windows the first process stays and waits for the new one.
 - The server has versions and releases of its own, and not every new client needs a new server. A server before 0.8.0 does not update itself
-  yet: run `versesquawk-server update` once and start it again.
+  yet: run `versesquawk-server update` once, as it was called then, and start it again.
 
 **Do client and server fit?** Each tells the other its version and the oldest one that it still works with, inside the encrypted connection.
 If one is too old, they do not connect, nothing is sent, and the client says which of the two needs the update. If it is the client, it asks GitHub at once,
@@ -353,7 +353,7 @@ Your org can have a server, and a friend's org another one. You can be on up to 
 - **An invite to another server** asks you whether you trust it, and shows it then. Your squad here goes on.
 - **At the next start** the window lists what was on, server by server. One hold starts all of it again, after you have read it.
 
-Someone who runs one server learns nothing about the others from VerseSquawk. But each sees your internet address, so two who
+Someone who runs one server learns nothing about the others from Verseband. But each sees your internet address, so two who
 compare notes can tell that it is you. The terminal client is on one server at a time.
 
 ### If the game goes away
@@ -377,7 +377,7 @@ The program remembers who got what when you were last on air. At the next start 
 - **The colours follow your ship.** The game names the vehicle by class, such as `DRAK_Cutlass_Black`, and the part
   before the first `_` is the maker. On foot it is neutral. The class stays on your computer. The colours are guesses,
   not official ones.
-- **It runs once.** If you start VerseSquawk again, the window that is already open comes to the front. Only a start with
+- **It runs once.** If you start Verseband again, the window that is already open comes to the front. Only a start with
   another folder for its settings (`--home`) opens a second one. Builds for development are not limited.
 - **A message goes out** when something changes, and every 15 seconds otherwise.
 - *Keep above other windows* in the settings keeps it above the game.
@@ -405,17 +405,17 @@ and gets the API key only when you make a new one, to show it once. The program 
 | Strangers cannot follow you | The temporary id is new for every connection on the Tacnet, and for every transmission on IFF and All stations. The permanent id goes only to people whom you add as friends, sealed for them. |
 | Friends recognise you | Both must have added each other. Everybody else sees random bytes. |
 | You notice silent readers | The window counts who is connected to the squad without saying who they are, as far as the server is honest. |
-| You decide every time | No autostart. Every start needs a full hold, and giving more while it runs needs a click. The terminal needs a keyboard. There are two exceptions, and you agree to each: telemetry that is back within 2 minutes, and, only if you have switched it on, your apps, which can start again what you have started, until you stop it or close VerseSquawk. |
+| You decide every time | No autostart. Every start needs a full hold, and giving more while it runs needs a click. The terminal needs a keyboard. There are two exceptions, and you agree to each: telemetry that is back within 2 minutes, and, only if you have switched it on, your apps, which can start again what you have started, until you stop it or close Verseband. |
 | Nothing is stored about the squad | The server has no log and no files but its certificate and, if it is private, its secret. Squads are in its memory only. The client keeps your id, friends and what each of them gets, trusted servers your callsign and what you chose to send, encrypted for your Windows user. No values from the game are among them. |
 
 ## The two ids
 
-- **Permanent:** `versesquawk-terminal id` shows your friend code. `versesquawk-terminal id --reroll` makes a new one and deletes your
+- **Permanent:** `verseband-terminal id` shows your friend code. `verseband-terminal id --reroll` makes a new one and deletes your
   friends, who no longer recognise you either.
 - **Temporary:** made for every connection or transmission, and the only id that the server and the squad see. The callsign comes with
   it, encrypted.
 
-See "Friends" above, or use `versesquawk-terminal friends add NAME CODE`. Your friend must add you too.
+See "Friends" above, or use `verseband-terminal friends add NAME CODE`. Your friend must add you too.
 
 ## The mirror
 
@@ -431,8 +431,8 @@ game's telemetry only needs another port. It is that of [the API](#the-api-on-th
 | `ListTriggerableActions` | yes | passed on to the game |
 | `TriggerGameAction` | yes | passed on to the game |
 
-- **It is on while the window is open.** *Settings > Apps > Telemetry mirror* switches it off, and it stays off. Without the window, run `versesquawk-terminal mirror`.
-- **It has everything in it,** also your money and CrimeStat, which VerseSquawk sends to nobody, unless you choose it for a friend. That is why it asks
+- **It is on while the window is open.** *Settings > Apps > Telemetry mirror* switches it off, and it stays off. Without the window, run `verseband-terminal mirror`.
+- **It has everything in it,** also your money and CrimeStat, which Verseband sends to nobody, unless you choose it for a friend. That is why it asks
   for a passphrase, and why it is open to this computer only.
 - **The game's passphrase opens nothing else here.** The API, with your friends and squad in it, answers it with `401`. So an app that is made for the game sees only your own telemetry.
 - **[The API key](#the-api-key)** works here too. When the game makes a new passphrase, ours
@@ -440,7 +440,7 @@ game's telemetry only needs another port. It is that of [the API](#the-api-on-th
   the old one with `UNAUTHENTICATED`. Whoever has it can read all of your telemetry and use the actions while the mirror is on.
 - Up to 32 apps share one connection to the game. If the game ends, they get `UNAVAILABLE`, as from the game.
 - **Actions,** such as the landing gear, work only if "Game Telemetry Actions" is switched on in the game. The mirror adds no question of its own: an app with the
-  key or the passphrase presses, and it happens. VerseSquawk itself presses nothing.
+  key or the passphrase presses, and it happens. Verseband itself presses nothing.
 - It needs no server and no net. Nothing leaves your computer.
 
 ## The API key
@@ -448,9 +448,9 @@ game's telemetry only needs another port. It is that of [the API](#the-api-on-th
 One key for all of your apps on this computer. It opens the API, the way in for an AI, remote start and stop, and the mirror with the game's actions. The
 game's own passphrase opens the mirror only.
 
-- Make it on the main page of the window, under *API*, or with `versesquawk-terminal key` while the window is closed.
+- Make it on the main page of the window, under *API*, or with `verseband-terminal key` while the window is closed.
 - **It is shown once,** covered, until you click *Done*, leave the page, or two minutes are over. *Copy key* works without
-  showing it. VerseSquawk keeps only its hash, encrypted for your Windows user. If you have lost it, make a new one.
+  showing it. Verseband keeps only its hash, encrypted for your Windows user. If you have lost it, make a new one.
 - ***New key* ends the old one at once,** everywhere: all apps that use it need the new one, and what they may do on your
   uplink ends. Apps with the game's passphrase stay on the mirror. What runs in a terminal keeps the old one until you
   start it again.
@@ -462,7 +462,7 @@ game's own passphrase opens the mirror only.
 ## The API on this computer
 
 It is always open while the window is, and answers as soon as there is [a key](#the-api-key).
-`%LOCALAPPDATA%\VerseSquawk\api.json` holds the address as `url`, and no secret. Read only, and every request needs
+`%LOCALAPPDATA%\Verseband\api.json` holds the address as `url`, and no secret. Read only, and every request needs
 `Authorization: Bearer <key>`. Without a transmission there is nobody in it, not even you.
 
 **Send the key only while the file is there, and only to `127.0.0.1`.** At any other time, something else could listen
@@ -475,15 +475,15 @@ The main page of the window says whether it is open. Its port is 2952, ten more 
 for that start only. The terminal client has the API open while its uplink runs.
 
 **The demo panel and overlay** come with a click under *Settings > Apps*, at the top: *Download*, then *Start*. *Update* gets the one of a newer release, and yours stays beside it. It comes from the release of your version on GitHub, and has to be
-signed like an update. It lies in the folder `apps` next to VerseSquawk. Started there, it gets a key of its own that only reads the API and ends with
-the app. That key opens neither the mirror nor remote start and stop, is in no file, and works without a key of yours. The app closes with VerseSquawk.
+signed like an update. It lies in the folder `apps` next to Verseband. Started there, it gets a key of its own that only reads the API and ends with
+the app. That key opens neither the mirror nor remote start and stop, is in no file, and works without a key of yours. The app closes with Verseband.
 
 **To start your own app from,** its code is in [examples](https://github.com/hiaws/VerseSquawk/blob/main/examples/README.md): a panel with everybody who is online and a map, and a small overlay for the game. It can stand beside Spooner Systems, and its look is a web page
 that you can change.
 
 ### For an AI
 
-An AI app on your computer, such as Claude, can ask VerseSquawk who is there: "Who in my squad needs help?", "Where is
+An AI app on your computer, such as Claude, can ask Verseband who is there: "Who in my squad needs help?", "Where is
 Rook?", "Which of my friends are at Crusader?" It does that over the Model Context Protocol (MCP).
 
 **AI apps usually send what they read to their provider.** That is then also what your friends, your squad and strangers
@@ -491,14 +491,14 @@ share with you. They read in their terms that this can happen. Connect one only 
 
 1. Click *Make a key* or *New key* on the main page.
 2. Click *For Claude Code* and paste it into a terminal. Or click *For Claude Desktop* and paste it into the file that
-   *Settings > Developer > Edit config* opens there. If there is something in the file already, add only the part `versesquawk`.
+   *Settings > Developer > Edit config* opens there. If there is something in the file already, add only the part `verseband`.
    Then quit Claude Desktop completely and start it again.
 
 The key is then in the settings of that program. For a new key, take the old entry out first, in Claude Code with
-`claude mcp remove --scope user versesquawk`. Other apps need one of these:
+`claude mcp remove --scope user verseband`. Other apps need one of these:
 
 - **An address:** `http://127.0.0.1:2952/mcp` (Streamable HTTP), with the header `Authorization: Bearer <key>`.
-- **A command:** `versesquawk-terminal mcp`, with the key in the variable `VERSESQUAWK_KEY`. It asks the window that runs.
+- **A command:** `verseband-terminal mcp`, with the key in the variable `VERSEBAND_KEY`. It asks the window that runs.
 
 | Tool | What it says |
 |---|---|
@@ -515,7 +515,7 @@ The key is then in the settings of that program. For a new key, take the old ent
 - It speaks the versions 2026-07-28, 2025-11-25 and 2025-06-18. A request from a web page is refused.
 
 **The demo** fills the API with made-up players, so that you can test your app without a squad, a server or the game:
-in the window under *For developers*, or without a window with `versesquawk-terminal demo`. It never starts by itself.
+in the window under *For developers*, or without a window with `verseband-terminal demo`. It never starts by itself.
 
 - In the window you choose how many friends, squad members and strangers there are, up to 30 each. *Calm* means that
   everybody is well, *Battle* that everybody fights, and *Everything* is a bit of all.
@@ -633,17 +633,17 @@ anything in the game. Not tested yet with the Stream Deck software itself.
    [API key](#the-api-key) yet, the window makes one and shows it once, on its main page. Paste it into the settings of the
    app.
 2. Start the uplink once with the mouse. *Read all* then also says that apps may start it again. That is for what you
-   started, with these terms, until you close VerseSquawk. A start with the keyboard allows nothing.
+   started, with these terms, until you close Verseband. A start with the keyboard allows nothing.
 3. From then on, the app can stop it and start it again as often as you press its keys.
 
 - **After every start you allow it again.** The switch, the port and the key are kept, but never what apps
   may do. It also ends when you give more than you agreed to then, and with another callsign, server or certificate, a restored backup, a
   new key, and when you switch the control off.
 - **If you stop in the window,** apps have to wait until you have started again there. A stop by them does not do that.
-- **You hear it whenever an app starts your uplink**, also if VerseSquawk is muted, and the window says what they
+- **You hear it whenever an app starts your uplink**, also if Verseband is muted, and the window says what they
   did.
 - **The player at the window comes first.** Their hold ends one from outside, and a cut from anywhere ends every hold.
-- Only one VerseSquawk at a time has the control. A second one says so.
+- Only one Verseband at a time has the control. A second one says so.
 
 | They can | It needs |
 |---|---|
@@ -659,7 +659,7 @@ keeps it. It protects you from websites, other users of the computer, and mistak
 
 ### For whoever writes such an app
 
-`%LOCALAPPDATA%\VerseSquawk\control.json` holds `url`, and not the key. It is there only while the control is open, so
+`%LOCALAPPDATA%\Verseband\control.json` holds `url`, and not the key. It is there only while the control is open, so
 **send the key only while the file is there**. Every request needs `Authorization: Bearer <key>`, and every `POST`
 needs `Content-Type: application/json` and a body. It is the same key as for the API.
 
@@ -696,7 +696,7 @@ POST /v1/control/status             {"call":"lfg","activity":"mining"}, one of t
 An example for PowerShell, which cuts everything:
 
 ```powershell
-$url = (Get-Content "$env:LOCALAPPDATA\VerseSquawk\control.json" | ConvertFrom-Json).url
+$url = (Get-Content "$env:LOCALAPPDATA\Verseband\control.json" | ConvertFrom-Json).url
 Invoke-RestMethod "$url/cut" -Method Post -ContentType 'application/json' -Body '{}' -Headers @{ Authorization = "Bearer $pass" }
 ```
 
@@ -736,7 +736,7 @@ These builds have no window. Add it with `--features window`.
 - **A dishonest server** can hide that somebody has gone, or ignore that you take them out, so that they go on reading. Who
   shows no sign of life for about 8 minutes is named in the window. Then start a new squad. It can also hide wrong tries at the code from the
   squad. With the help of all others in a full squad, that makes about 1 in 6,800 instead of 1 in 210,000.
-- If VerseSquawk crashes or is killed, `api.json` and `control.json` stay until its next start. A program that then sends the
+- If Verseband crashes or is killed, `api.json` and `control.json` stay until its next start. A program that then sends the
   key to that address could give it to whatever listens there now, such as a program of another user of this computer.
 - One key opens everything. An app or an AI that should only show contacts gets a key that can also read all of your telemetry and, if you allow actions in the game, use them.
 - The alerts for missiles, fire and damage were checked against recordings without a fight only.
@@ -766,5 +766,5 @@ names of all values, with `tools/fields.py`. The icon is drawn by `tools/icon.py
 The window's sounds were made with ElevenLabs sound effects and mixed with synthesized tones. Its font is Oxanium
 (SIL Open Font License, `src/window/oxanium-licence.txt`).
 
-All these licences and those of the libraries are built into the programs: `versesquawk-terminal licences` shows them.
+All these licences and those of the libraries are built into the programs: `verseband-terminal licences` shows them.
 `tools/licences.py` collects them in `src/licences.txt`.

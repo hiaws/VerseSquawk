@@ -16,7 +16,7 @@ The server is a package of its own in `server`, with its own version. Most of th
 
 1. Set the new `version` in `Cargo.toml`, and run `cargo check`.
 2. Add a section for the version at the top of `CHANGELOG.md`, written for players.
-3. Run `build.ps1` and try `dist\VerseSquawk`.
+3. Run `build.ps1` and try `dist\Verseband`.
 4. Commit, then push a tag with the same version, such as `v0.6.1`. The Release workflow builds everything and makes a
    draft release.
 5. Read the draft on GitHub. Then sign and publish it, with your security key plugged in:
@@ -44,12 +44,14 @@ Versions that people already have install the new one, so some things must never
 - the tag `server-vX.Y.Z` for the server, and nothing else with a tag that begins with `server-v`
 - the files `SHA256SUMS` and `SHA256SUMS.sig` in both, and that the signature has the namespace `versesquawk-release-X.Y.Z` or
   `versesquawk-server-release-X.Y.Z`
-- the file `VerseSquawk-windows.zip` with the client. All its files are in the folder `VerseSquawk`, without folders in
-  it, and among them are `versesquawk.exe`, `versesquawk-terminal.exe` and `MANUAL.md`. A folder with the last one, or with the `THIRD-PARTY-LICENCES.txt` of 0.5.2, gets everything, others only
+- the file `Verseband-windows.zip` with the client. All its files are in the folder `Verseband`, without folders in
+  it, and among them are `verseband.exe`, `verseband-terminal.exe` and `MANUAL.md`. A folder with the last one, or with the `THIRD-PARTY-LICENCES.txt` of 0.5.2, gets everything, others only
   what they have
-- the file `versesquawk-terminal-linux-x86_64` in a release of the client
-- the files `versesquawk-server.exe` and `versesquawk-server-linux-x86_64` in a release of the server
-- the file `VerseSquawk-examples.zip` in a release of the client. The client of the same version gets it from there, so what is in it may change together with
+- the file `verseband-terminal-linux-x86_64` in a release of the client
+- the files `verseband-server.exe` and `verseband-server-linux-x86_64` in a release of the server
+- the same files once more with `VerseSquawk` and `versesquawk` in all these names, also inside the `.zip`: 0.7.0 and older ask for these. `build.ps1` and
+  `release.yml` make them. The name of the signature is the old one for everybody
+- the file `Verseband-examples.zip` in a release of the client. The client of the same version gets it from there, so what is in it may change together with
   `src/apps.rs`
 - at least one of the keys in `release-keys.pub`, until everybody has a version with a newer one
 - that each program answers `--version` with its name and version, and exits

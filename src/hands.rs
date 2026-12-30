@@ -306,7 +306,7 @@ mod tests {
 
     #[test]
     fn only_the_exact_sentence_opens_it() {
-        let folder = std::env::temp_dir().join(format!("versesquawk-hands-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("verseband-hands-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         assert!(!is_allowed(&folder), "there is no file");
         let says = |text: &[u8]| { std::fs::write(folder.join(FILE), text).unwrap(); is_allowed(&folder) };

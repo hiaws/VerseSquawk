@@ -30,6 +30,7 @@ pub struct Shard(Zeroizing<Key>);
 impl Shard {
     fn new(server: &Key, id: &str) -> Option<Shard> {
         let mut salt = [0; 16];
+        // The old name stays: a new one would be another key.
         Hkdf::<Sha256>::new(Some(b"versesquawk shard"), server).expand(b"salt", &mut salt).ok()?;
         slow(id.as_bytes(), &salt).ok().map(Shard)
     }

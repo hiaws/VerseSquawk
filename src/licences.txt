@@ -1,12 +1,12 @@
-VerseSquawk, its font, and the libraries that are built into its programs.
+Verseband, its font, and the libraries that are built into its programs.
 
 ==============================================================================
-VerseSquawk
+Verseband
 ==============================================================================
 
 MIT License
 
-Copyright (c) 2026 The VerseSquawk authors
+Copyright (c) 2026 The Verseband authors
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

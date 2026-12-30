@@ -1,5 +1,5 @@
 'use strict';
-// What the panel shows. It gets the answer of VerseSquawk's API once a second, the same JSON as from
+// What the panel shows. It gets the answer of Verseband's API once a second, the same JSON as from
 // GET /v1/contacts, and draws it. The program around it (main.rs) asks the API and keeps the key: this page
 // never has it. What it shares with the overlay is in shared.js.
 
@@ -143,12 +143,12 @@ function show(all) {
   if (me && (me.ship ?? '') !== myShip) { myShip = me.ship ?? ''; if (mine.theme === 'match') colour(); }
   $('notice').hidden = !!me; $('me').hidden = $('sort').hidden = !me; $('people').hidden = !me || map; $('map').hidden = !me || !map;
   document.body.classList.toggle('live', Object.values(nets).some((net) => net?.on_air));
-  $('made-up').hidden = !all.demo; $('made-up').textContent = window.ipc ? 'Made-up players. Switch the demo off in VerseSquawk to see the real ones.' : 'Sample data, to try the design in a browser. Start versesquawk-panel.exe for the real people.';
+  $('made-up').hidden = !all.demo; $('made-up').textContent = window.ipc ? 'Made-up players. Switch the demo off in Verseband to see the real ones.' : 'Sample data, to try the design in a browser. Start verseband-panel.exe for the real people.';
   $('title').textContent = me ? there ? `${there} online` : 'Nobody else' : 'Not connected'; $('tab-count').textContent = me ? there : '-';
   const urgent = me ? contacts.filter((who) => (who.group || who.friend) && trouble(who)) : [];
   $('alarms').hidden = !urgent.length; $('tab').classList.toggle('hot', !!urgent.length);
   $('alarms').replaceChildren(...urgent.slice(0, 3).map((who) => make('li', '', sign('warning'), make('b', '', who.name), ` ${trouble(who).toLowerCase()}` + (who.place ? `, ${place(who.place)}` : ''))), ...(urgent.length > 3 ? [make('li', '', `And ${urgent.length - 3} more`)] : []));
-  if (!me) { $('people').replaceChildren(); setStage(null); return notice('Your uplink is off', 'Start it in VerseSquawk to see who is online.'); }
+  if (!me) { $('people').replaceChildren(); setStage(null); return notice('Your uplink is off', 'Start it in Verseband to see who is online.'); }
   const chips = Object.entries(NETS).map(([net, name]) => { const state = nets[net]; return make('span', 'net' + (!state?.on_air ? '' : state.connected ? ' on' : ' lost'), name); });
   const craft = me.condition?.craft, inShip = craft?.hull != null;
   $('self').replaceChildren(make('h2', '', me.name), ...[[me.ship ?? (me.condition?.hp != null && 'On foot'), 'ship'], [me.place && place(me.place)], [wish(me.intent), 'wish']].filter(([text]) => text).map(([text, look]) => make('p', look, text)), !me.ship && !me.place && !me.condition ? make('p', '', 'You share only your name') : '');
@@ -184,7 +184,7 @@ function nobody(title, text, ask) {
 $('ask').onsubmit = (e) => {
   e.preventDefault();
   const key = $('key').value.trim(); $('key').value = '';
-  if (!/^[\w-]{43}$/.test(key)) { $('wrong').textContent = 'That is not a VerseSquawk API key.'; return; }
+  if (!/^[\w-]{43}$/.test(key)) { $('wrong').textContent = 'That is not a Verseband API key.'; return; }
   $('wrong').textContent = ''; tell('key', { key, keep: $('keep').checked });
 };
 $('forget').onclick = () => { sheet(); tell('forget'); };
@@ -193,8 +193,8 @@ $('forget').onclick = () => { sheet(); tell('forget'); };
 
 const hear = {
   people: show,
-  closed: () => nobody('VerseSquawk is not running', 'Start it, and the panel connects by itself.'),
-  key: ({ wrong }) => { nobody('Connect the panel', 'The easy way: start it from VerseSquawk, under Settings > Apps. It needs no key then. Or paste your API key here, from the main page of VerseSquawk.', true); $('forget').hidden = true; if (wrong) $('wrong').textContent = 'VerseSquawk does not accept this key. It may have a newer one.'; },
+  closed: () => nobody('Verseband is not running', 'Start it, and the panel connects by itself.'),
+  key: ({ wrong }) => { nobody('Connect the panel', 'The easy way: start it from Verseband, under Settings > Apps. It needs no key then. Or paste your API key here, from the main page of Verseband.', true); $('forget').hidden = true; if (wrong) $('wrong').textContent = 'Verseband does not accept this key. It may have a newer one.'; },
   kept: ({ kept }) => { $('forget').hidden = !kept; },
   // Whether the other program is there, and how the panel lies: free, beside it, over its edge, or there as a tab.
   snap: ({ name, found, form }) => {

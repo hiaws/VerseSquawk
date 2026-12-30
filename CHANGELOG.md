@@ -2,6 +2,12 @@
 
 ## Not released yet
 
+**VerseSquawk is now called Verseband.** Friends, squads and settings are kept: at the first start, the folder `%LOCALAPPDATA%\VerseSquawk` becomes
+`%LOCALAPPDATA%\Verseband`, and a server's in the same way. Close the old program first.
+
+- **You can update from 0.7.0 as always.** The program then keeps its old file name, so that your shortcuts still work. In a new download it is `verseband.exe`.
+- **Your own programs** find `control.json` and `api.json` in the new folder.
+
 **One window, much less in it.** The first testers did not know where to look. So the window was built anew.
 
 - **Friends, Squad and Strangers** take the place of IFF, Tacnet and All stations. All three are in one window, and one button starts
@@ -49,16 +55,16 @@
 - **A panel for your second screen,** as an example of what the API can do: who is online, in 16 colour themes or the colours of your ship,
   with your ship on a turning table and a map. It can snap to Spooner Systems, and has a small see-through overlay for the game. Get it
   with a click under *Settings > Apps* and start it there. It then needs no key: it gets one of its own that can only read, and that ends with it.
-  You can change its look. It is also a download of its own, *VerseSquawk-examples.zip*.
+  You can change its look. It is also a download of its own, *Verseband-examples.zip*.
 - **Several servers at once,** up to 5. Give each a name that only you see, such as *Steven's Org Server*. A list at the top chooses which one you
   look at, and what is on always stands beside it. Each has its own squad and its own choices. A friend who is on two of them is one contact in
   the API. An invite to another server does not end your squad any more. In the API, `servers` is new, and all the rest is as it was.
 - **The server updates itself.** It gets new signed versions and starts again with them, and squads go on. `--no-auto-update` switches that off. A
-  server with 0.7.0 needs `versesquawk-server update` one last time.
+  server with 0.7.0 needs `verseband-server update` one last time.
 - **Client and server compare their versions.** If one is too old for the other, you read which one, and nothing is sent. The settings
   show the version of each server.
 - **A port that is taken** does not keep you off air any more. The main page says so.
-- **Gone:** the monitor, the wall of instruments, the scope, the log and the Board. If you updated, `versesquawk-board.exe` is still in
+- **Gone:** the monitor, the wall of instruments, the scope, the log and the Board. If you updated, `verseband-board.exe` is still in
   your folder. You can delete it. The demo now shows its made-up players in the window.
 
 It understands 0.7.0, and 0.7.0 understands it. Friends with 0.7.0 do not see the condition, flight and money that they get without a

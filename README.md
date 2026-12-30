@@ -1,15 +1,17 @@
-![VerseSquawk. Your squad can read you. The server can't. Three spacecraft linked by green signal lines in front of a gas giant.](docs/images/header.png)
+![Verseband. See your people, and let them see you. Three spacecraft linked by green signal lines in front of a gas giant.](docs/images/header.png)
 
-# VerseSquawk
+# Verseband
 
-VerseSquawk reads Star Citizen's own telemetry and shows your friends and your squad live what you fly, how you are doing and where you are, as much of it as you choose. What you send to your squad and your friends is end-to-end encrypted: the server in between passes your messages on, but cannot read them. Strangers on the same server see your callsign, and more only if you want: that part is public.
+Verseband reads Star Citizen's own telemetry and shows your friends and your squad live what you fly, how you are doing and where you are, as much of it as you choose. What you send to your squad and your friends is end-to-end encrypted: the server in between passes your messages on, but cannot read them. Strangers on the same server see your callsign, and more only if you want: that part is public.
+
+*Verseband was called VerseSquawk until 0.7.0.*
 
 > [!IMPORTANT]
 > **This is a prototype.** What has not been tested yet is listed [below](#not-tested-yet).
 >
 > This project is unofficial and independent. It is neither endorsed nor supported by Roberts Space Industries or Cloud Imperium Games.
 
-![The VerseSquawk window while the uplink is on: a table with what friends, squad and strangers get, and below it who is there in three columns. One squad member needs help and is marked red.](docs/images/window.png)
+![The Verseband window while the uplink is on: a table with what friends, squad and strangers get, and below it who is there in three columns. One squad member needs help and is marked red.](docs/images/window.png)
 
 *The window on air, with invented players.*
 
@@ -38,9 +40,9 @@ From the game it reads only the telemetry, the passphrase for it from the game's
 |---|---|---|---|
 | **Friends** | Only people who added each other | Callsign, in-game name | Ship, condition, place, status, flight and weapons, money and record. For each friend also something else |
 | **Squad** | Everyone who came in with the squad code, up to 100 people | Callsign, in-game name | Ship, condition, place, status |
-| **Strangers** | Everyone with VerseSquawk on the same server, on any shard, up to 100 people | Callsign | Place, status |
+| **Strangers** | Everyone with Verseband on the same server, on any shard, up to 100 people | Callsign | Place, status |
 
-All of them also see whether you are on their shard, but not which one it is. VerseSquawk looks it up in the game's log. The ID itself never leaves your computer, only a mark made from it. In the menu you are on no shard.
+All of them also see whether you are on their shard, but not which one it is. Verseband looks it up in the game's log. The ID itself never leaves your computer, only a mark made from it. In the menu you are on no shard.
 
 **A squad with a stranger:** click their name, then *Form a squad*. They see your in-game name first, and you see theirs once they accept. If they have a squad already, they can invite you into it instead. Both of you hold a button for it, and nobody has to read out a code.
 
@@ -55,7 +57,7 @@ Inside, these are three separate connections: IFF, Tacnet and All stations. The 
 Two things save you a hold, and *Read all* names both:
 
 - **The game is back within 2 minutes,** for example after a crash. The uplink goes on by itself, with a sound.
-- **Apps on your computer,** only if you have switched that on. They can restart what you started, until you stop it or close VerseSquawk.
+- **Apps on your computer,** only if you have switched that on. They can restart what you started, until you stop it or close Verseband.
 
 ## Security
 
@@ -112,7 +114,7 @@ A CDN or proxy sees internet addresses, times and amounts of data.
 - **All stations is public.** Everybody on the server can listen, on any shard, and so can the server's owner. You see how many listen, and nobody can open later what was said before they came.
 - **Your shard can be guessed.** Whoever sees you and tries out all shard IDs, slowly on purpose, can find out which one you are on. A changed program can also claim to be on another one.
 - A dishonest server could put its own keys in the place of the listeners' on All stations, and read along unseen.
-- **Anybody can take any callsign.** VerseSquawk marks copies of your friends' and your squad's callsigns, but only friends are really recognised.
+- **Anybody can take any callsign.** Verseband marks copies of your friends' and your squad's callsigns, but only friends are really recognised.
 - **In-game names cannot be verified,** also when a stranger asks you for a squad.
 - **Every member of a squad can let others in,** and pass the code on. Only who has been in it the longest can take others out. The server says who that is, so a dishonest one could name somebody else, or shut members out by itself. It still cannot read anything or let anybody in.
 - A dishonest server can hide that somebody has left, or not take them out. They can then go on reading. The clients notice after about 8 minutes and say so.
@@ -128,22 +130,22 @@ You need Windows and [Rust](https://rustup.rs). To transmit, you also need Star 
 powershell -ExecutionPolicy Bypass -File build.ps1
 ```
 
-That puts the client into `dist\VerseSquawk`, and the server beside it. Start a server on your own computer. It shows a *server code*:
+That puts the client into `dist\Verseband`, and the server beside it. Start a server on your own computer. It shows a *server code*:
 
 ```powershell
-dist\versesquawk-server.exe
+dist\verseband-server.exe
 ```
 
 Start the app, paste the server code, and start a squad or type the code of one:
 
 ```powershell
-dist\VerseSquawk\versesquawk.exe
+dist\Verseband\verseband.exe
 ```
 
 For a second test client on the same computer, give it a folder and a port of its own:
 
 ```powershell
-dist\VerseSquawk\versesquawk.exe --home second-client --api-port 8481
+dist\Verseband\verseband.exe --home second-client --api-port 8481
 ```
 
 For a server that others can reach, or only those whom you give its code (`--private`), and for the terminal client and the API, see the [manual](docs/MANUAL.md). A CDN or proxy in front of the server is optional and has to support WebSocket. The server can tell visitors apart behind Cloudflare only. Behind any other, they all count as one address and share its limit of 40 connections.
@@ -152,11 +154,13 @@ For a server that others can reach, or only those whom you give its code (`--pri
 
 The client asks GitHub every 15 minutes whether there is a newer version, and the server every 6 hours. GitHub sees your internet address then, and nothing else about you. You can switch it off: in the client's settings, for the server with `--no-update-check`.
 
-Nothing is installed without the signature of the project's own security key. So the GitHub account alone is not enough to send you a program. In the client nothing is installed by itself: you click *Update now*, and it takes the whole `.zip`. **The server installs new versions by itself** and starts again with them. With `--no-auto-update` it only tells you. The server has versions and releases of its own, because it changes less often. In the [list of releases](https://github.com/hiaws/VerseSquawk/releases) they are called *VerseSquawk server*. To install one by hand, as you have to with 0.7.0, run this and then start the server again:
+Nothing is installed without the signature of the project's own security key. So the GitHub account alone is not enough to send you a program. In the client nothing is installed by itself: you click *Update now*, and it takes the whole `.zip`. **The server installs new versions by itself** and starts again with them. With `--no-auto-update` it only tells you. The server has versions and releases of its own, because it changes less often. In the [list of releases](https://github.com/hiaws/VerseSquawk/releases) they are called *Verseband server*. To install one by hand, as you have to with 0.7.0, run this and then start the server again:
 
 ```powershell
-versesquawk-server.exe update
+verseband-server.exe update
 ```
+
+In 0.7.0 the program is still called `versesquawk-server.exe`. An updated one keeps its file name.
 
 The client 0.5.0 cannot do that step, because it came in single files then. Download the newest `.zip` once by hand. A server from before 0.7.0 finds only 0.7.0 this way. If there is a newer client by then, download the server once by hand.
 
@@ -168,7 +172,7 @@ Clients on two separate computers, the clients on Linux, and sharing from the ru
 
 ## Licence and credits
 
-VerseSquawk is under the [MIT licence](LICENSE). All licences, also those of the libraries, are inside the programs: `versesquawk-terminal licences` or `versesquawk-server licences` shows them, and they are in [src/licences.txt](src/licences.txt). These parts come from others and keep their own terms:
+Verseband is under the [MIT licence](LICENSE). All licences, also those of the libraries, are inside the programs: `verseband-terminal licences` or `verseband-server licences` shows them, and they are in [src/licences.txt](src/licences.txt). These parts come from others and keep their own terms:
 
 - `src/http2.rs`, `src/hpack.rs` and part of `src/game.rs`, and the idea of the updates, come from The Star Parable (MIT, see `LICENSE-star-parable`).
 - `src/telemetry.json` and `src/fields.json` are derived from the Star Citizen SDK and fall under its Developer Terms and Licence.

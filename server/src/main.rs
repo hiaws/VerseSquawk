@@ -1,21 +1,21 @@
 //! The server's window: shows the code that the clients need, then passes on sealed messages.
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use versesquawk::codes::{fingerprint_text, Address, Code, Pass, Server};
-use versesquawk::crypto::random;
-use versesquawk::fit::{About, Part};
+use verseband::codes::{fingerprint_text, Address, Code, Pass, Server};
+use verseband::crypto::random;
+use verseband::fit::{About, Part};
 use std::time::Duration;
-use versesquawk::relay::{serve, Certificate, Rules, PORT};
-use versesquawk::update::{go_on_as, Program, TRIAL, TRIAL_GOOD};
-use versesquawk::{vault, REMOTE_SERVERS};
+use verseband::relay::{serve, Certificate, Rules, PORT};
+use verseband::update::{go_on_as, Program, TRIAL, TRIAL_GOOD};
+use verseband::{vault, REMOTE_SERVERS};
 
 /// Its version is not that of the client.
-const ME: Program = Program { name: "versesquawk-server", version: env!("CARGO_PKG_VERSION") };
+const ME: Program = Program { name: "verseband-server", version: env!("CARGO_PKG_VERSION") };
 
-const USAGE: &str = "usage: versesquawk-server [--listen 127.0.0.1:8470] [--address URL] [--private] [--cloudflare] [--seat SECONDS] [--home FOLDER] [--no-auto-update] [--no-update-check]
-       versesquawk-server new-code [--home FOLDER]
-       versesquawk-server update
-       versesquawk-server licences
+const USAGE: &str = "usage: verseband-server [--listen 127.0.0.1:8470] [--address URL] [--private] [--cloudflare] [--seat SECONDS] [--home FOLDER] [--no-auto-update] [--no-update-check]
+       verseband-server new-code [--home FOLDER]
+       verseband-server update
+       verseband-server licences
 
   --listen      where to accept connections, HTTP and HTTPS on the same port. 0.0.0.0:8470 accepts
                 them from other computers.
@@ -37,7 +37,7 @@ const USAGE: &str = "usage: versesquawk-server [--listen 127.0.0.1:8470] [--addr
   licences      shows the licences of this program and of all that is built into it";
 
 fn main() {
-    versesquawk::hear_ctrl_c();
+    verseband::hear_ctrl_c();
     // The runtime has ended here, and with it the port is free for the next one.
     let end = run().and_then(|next| match next {
         Some(program) => go_on_as(&program, &std::env::args_os().skip(1).collect::<Vec<_>>()),
@@ -83,7 +83,7 @@ fn run() -> Result<Option<PathBuf>, String> {
             TRIAL => { trial = true; continue }
             "--version" => { ME.say_version(); return Ok(None) }
             "update" => return ME.update().map(|()| None),
-            "licences" => { versesquawk::show_licences(); return Ok(None) }
+            "licences" => { verseband::show_licences(); return Ok(None) }
             _ => {}
         }
         let value = args.next().ok_or(USAGE)?;
@@ -95,7 +95,7 @@ fn run() -> Result<Option<PathBuf>, String> {
             _ => return Err(USAGE.into()),
         }
     }
-    let home = home.map_or_else(|| vault::home("VerseSquawk Server", "Transponder Server"), Ok)?;
+    let home = home.map_or_else(|| vault::home("Verseband Server", &["VerseSquawk Server", "Transponder Server"]), Ok)?;
     if renew { return new_code(&home.join("pass")).map(|()| None) }
     if !listen.ip().is_loopback() && !REMOTE_SERVERS {
         return Err("This build works on this computer only.".into());
@@ -126,7 +126,7 @@ fn run() -> Result<Option<PathBuf>, String> {
     runtime.block_on(async {
         let listener = tokio::net::TcpListener::bind(listen).await.map_err(|e| format!("{listen} cannot be used: {e}"))?;
         let fingerprint = certificate.fingerprint();
-        println!("VerseSquawk server, prototype. It cannot read what it passes on, and it stores nothing.\n");
+        println!("Verseband server, prototype. It cannot read what it passes on, and it stores nothing.\n");
         println!("Listens on   {listen}, HTTP and HTTPS{}", if rules.cloudflare { ", through Cloudflare only" } else { "" });
         println!("Address      {address}");
         println!("Certificate  {}", fingerprint_text(&fingerprint));

@@ -58,7 +58,7 @@ pub enum Window {
     Status(Option<Intent>),
 }
 
-/// A new passphrase of VerseSquawk's own, and what is kept of it. It opens the API, the control and the mirror.
+/// A new passphrase of Verseband's own, and what is kept of it. It opens the API, the control and the mirror.
 pub fn passphrase() -> (Zeroizing<String>, Key) {
     let text = Zeroizing::new(BASE64URL_NOPAD.encode(&*Zeroizing::new(random::<32>())));
     let hash = hash(text.as_bytes());
@@ -175,7 +175,7 @@ impl Desk {
             return Err(Box::new(no(StatusCode::UNSUPPORTED_MEDIA_TYPE, "bad_request", "This needs Content-Type: application/json.")));
         }
         if !self.knows(headers) {
-            return Err(Box::new(no(StatusCode::UNAUTHORIZED, "unauthorized", "This needs the API key, from the main page of VerseSquawk.")));
+            return Err(Box::new(no(StatusCode::UNAUTHORIZED, "unauthorized", "This needs the API key, from the main page of Verseband.")));
         }
         if request.uri().path() != "/v1/control/cut" && !self.has_budget(Instant::now()) {
             return Err(Box::new(no(StatusCode::TOO_MANY_REQUESTS, "too_many", "Too many requests. A cut still works.")));
@@ -386,7 +386,7 @@ mod tests {
 
     impl Bench {
         fn new(name: &str) -> Bench {
-            let folder = std::env::temp_dir().join(format!("versesquawk-control-{name}-{}", std::process::id()));
+            let folder = std::env::temp_dir().join(format!("verseband-control-{name}-{}", std::process::id()));
             std::fs::create_dir_all(&folder).unwrap();
             let file = folder.join("control.json");
             let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
@@ -465,7 +465,7 @@ mod tests {
             assert!(switch.agree(Net::Tacnet, terms, By::Window));
             switch
         });
-        let folder = std::env::temp_dir().join(format!("versesquawk-control-two-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("verseband-control-two-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let ((pass, hash), port, file) = (passphrase(), listener.local_addr().unwrap().port(), folder.join("control.json"));
         let mut b = Bench { control: Some(Control::open(&file, (port, listener), hash, world.clone(), |_| ()).unwrap()), switch: switches[0].clone(), wishes: Arc::default(), said: Arc::default(), pass: pass.to_string(), port, file };

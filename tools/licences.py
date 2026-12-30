@@ -18,7 +18,7 @@ BUILDS = [
     ("server/Cargo.toml", LINUX, []),
 ]
 OURS = [
-    ("VerseSquawk", "LICENSE"),
+    ("Verseband", "LICENSE"),
     ("Parts of the telemetry and settings readers, from The Star Parable", "LICENSE-star-parable"),
     ("The Oxanium font", "src/window/oxanium-licence.txt"),
 ]
@@ -54,7 +54,7 @@ for (name, version), p in sorted(crates.items()):
             texts.setdefault(" ".join(text.split()), (text, []))[1].append(f"{name} {version}")
 
 line = "=" * 78
-out = ["VerseSquawk, its font, and the libraries that are built into its programs.", ""]
+out = ["Verseband, its font, and the libraries that are built into its programs.", ""]
 for title, file in OURS:
     out += [line, title, line, "", read(ROOT / file), ""]
 out += [line, "Libraries", line, ""]

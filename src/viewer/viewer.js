@@ -44,7 +44,7 @@ function line(body, who, notes, heard) {
 }
 
 function draw(group) {
-  document.title = group.demo ? "VerseSquawk, demo" : "VerseSquawk";
+  document.title = group.demo ? "Verseband, demo" : "Verseband";
   if (!group.me) return hide(Object.values(group.nets).some((net) => net?.connected) ? "You are not transmitting. Nobody sees you, and you see nobody." : "The server cannot be reached. Trying again.");
   const body = $("list").tBodies[0];
   body.replaceChildren();
@@ -54,7 +54,7 @@ function draw(group) {
   }
   $("list").hidden = false;
   const others = group.contacts.length;
-  $("state").textContent = group.demo ? "Demo: everybody here is made up. Switch it off in VerseSquawk to see your contacts." : Object.values(group.nets).some((net) => net && !net.connected) ? "A server cannot be reached. Trying again."
+  $("state").textContent = group.demo ? "Demo: everybody here is made up. Switch it off in Verseband to see your contacts." : Object.values(group.nets).some((net) => net && !net.connected) ? "A server cannot be reached. Trying again."
     : others === 0 ? "Nobody else is here yet." : others === 1 ? "1 other player is here." : others + " other players are here.";
   const { silent = 0, away = 0 } = group.nets.tacnet || {};
   const tuned = group.nets.stations?.silent ?? 0;
@@ -80,11 +80,11 @@ function lock(message) {
 async function look() {
   try {
     const answer = await fetch("/v1/contacts", { headers: { Authorization: "Bearer " + key } });
-    if (answer.status === 401) return lock("VerseSquawk does not take this passphrase. It may have a new one.");
+    if (answer.status === 401) return lock("Verseband does not take this API key. There may be a new one.");
     if (!answer.ok) throw new Error(answer.status);
     draw(await answer.json());
   } catch {
-    hide("VerseSquawk is not running, or its API is closed.");
+    hide("Verseband is not running, or its API is closed.");
   }
   setTimeout(look, 1000);
 }
@@ -94,7 +94,7 @@ $("ask").onsubmit = (event) => {
   key = $("key").value.trim();
   $("key").value = "";
   // Anything else cannot be a passphrase, and might not even fit into a request.
-  if (!/^[\w-]{43}$/.test(key)) return lock("This is not a passphrase of VerseSquawk. Copy it as a whole.");
+  if (!/^[\w-]{43}$/.test(key)) return lock("This is not an API key of Verseband. Copy all of it.");
   $("ask").hidden = true;
   $("state").textContent = "Looking for your contacts.";
   look();

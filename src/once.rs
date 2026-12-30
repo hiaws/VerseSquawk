@@ -1,4 +1,4 @@
-//! One VerseSquawk at a time for each folder with settings. Whoever starts it again gets the window that is
+//! One Verseband at a time for each folder with settings. Whoever starts it again gets the window that is
 //! already there. The file is only there to be locked: the system gives the lock back even after a crash.
 use std::fs::{File, TryLockError};
 use std::path::Path;
@@ -79,6 +79,7 @@ impl Bell {
         let whole = home.canonicalize().unwrap_or_else(|_| home.into()).to_string_lossy().to_lowercase();
         let id = data_encoding::HEXLOWER.encode(&Sha256::digest(whole.as_bytes())[..16]);
         let signal = |what: &str| {
+            // The old name stays, so that 0.7.0 also answers.
             let name: Vec<u16> = format!("Local\\VerseSquawk-{id}-{what}\0").encode_utf16().collect();
             // SAFETY: the name ends with a zero and lives until the call returns. The first argument may be null.
             unsafe { CreateEventW(std::ptr::null(), 0, 0, name.as_ptr()) }
@@ -141,7 +142,7 @@ mod tests {
 
     #[test]
     fn only_one_at_a_time_and_the_next_one_when_it_is_gone() {
-        let base = std::env::temp_dir().join(format!("versesquawk-once-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("verseband-once-{}", std::process::id()));
         let (home, other) = (base.join("one"), base.join("two"));
         let short = Duration::from_millis(300);
         let Claim::Mine(first) = claim(&home, short) else { panic!("the place is free") };

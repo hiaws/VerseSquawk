@@ -88,9 +88,9 @@ impl Code {
 
     pub fn read(text: &str) -> Result<Code, String> {
         let text: String = text.split_whitespace().collect();
-        let (kind, rest) = text.split_once('.').ok_or("This is not a VerseSquawk code.")?;
+        let (kind, rest) = text.split_once('.').ok_or("This is not a Verseband code.")?;
         if !["tps2", "tps3", "tpi3", "tpi4", "tpf1"].contains(&kind) {
-            return Err("This is not a VerseSquawk code, or it needs a newer version.".into());
+            return Err("This is not a Verseband code, or it needs a newer version.".into());
         }
         let bytes = BASE64URL_NOPAD.decode(rest.as_bytes()).map_err(|_| BROKEN)?;
         let (body, sum) = bytes.split_last_chunk::<4>().ok_or(BROKEN)?;

@@ -2565,7 +2565,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "versesquawk"
+name = "verseband"
 version = "0.7.0"
 dependencies = [
  "argon2",
@@ -2603,11 +2603,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "versesquawk-server"
+name = "verseband-server"
 version = "0.7.0"
 dependencies = [
  "tokio",
- "versesquawk",
+ "verseband",
 ]
 
 [[package]]

@@ -278,20 +278,22 @@ pub fn remove_addresses() {
 
 /// The folder for the settings of `name`. On Windows, only this user can read it. A folder from
 /// before the program got this name is taken over, with the player's id, friends and servers.
-pub fn home(name: &str, before: &str) -> Result<PathBuf, String> {
+pub fn home(name: &str, before: &[&str]) -> Result<PathBuf, String> {
     let base = if cfg!(windows) {
         std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
     } else {
         std::env::var_os("HOME").map(|home| Path::new(&home).join(".local/share"))
     };
     let base = base.ok_or("There is no folder for settings. Name one with --home.")?;
-    Ok(take_over(&base.join(name), base.join(before)))
+    Ok(take_over(&base.join(name), before.iter().map(|name| base.join(name))))
 }
 
-fn take_over(new: &Path, old: PathBuf) -> PathBuf {
-    match !new.exists() && old.exists() && std::fs::rename(&old, new).is_err() {
-        true => old, // such as while the old program still runs
-        false => new.into(),
+/// The first of the old ones that is there becomes the new one.
+fn take_over(new: &Path, mut before: impl Iterator<Item = PathBuf>) -> PathBuf {
+    if new.exists() { return new.into() }
+    match before.find(|old| old.exists()) {
+        Some(old) if std::fs::rename(&old, new).is_err() => old, // such as while the old program still runs
+        _ => new.into(),
     }
 }
 
@@ -367,13 +369,26 @@ mod tests {
     #[test]
     fn the_old_folder_is_taken_over_once() {
         let base = std::env::temp_dir().join(format!("transponder-move-{}", std::process::id()));
-        let (new, old) = (base.join("new"), base.join("old"));
+        let (new, old, oldest) = (base.join("new"), base.join("old"), base.join("oldest"));
+        let take_over = || take_over(&new, [old.clone(), oldest.clone()].into_iter());
+        assert_eq!(take_over(), new);
+        std::fs::create_dir_all(&oldest).unwrap();
+        std::fs::write(oldest.join("profile"), "b").unwrap();
+        assert!(take_over() == new && !oldest.exists() && std::fs::read(new.join("profile")).unwrap() == b"b");
+        std::fs::rename(&new, &oldest).unwrap();
         std::fs::create_dir_all(&old).unwrap();
         std::fs::write(old.join("profile"), "a").unwrap();
-        assert_eq!(take_over(&new, old.clone()), new);
+        // Windows moves no folder in which a program has a file open. Then it stays where it is for now.
+        #[cfg(windows)]
+        {
+            let open = std::fs::File::open(old.join("profile")).unwrap();
+            assert!(take_over() == old && !new.exists());
+            drop(open);
+        }
+        assert!(take_over() == new && oldest.exists());
         assert_eq!(std::fs::read(new.join("profile")).unwrap(), b"a");
         std::fs::create_dir_all(&old).unwrap();
-        assert!(take_over(&new, old.clone()) == new && old.exists() && new.join("profile").exists());
+        assert!(take_over() == new && old.exists() && new.join("profile").exists());
         std::fs::remove_dir_all(&base).unwrap();
     }
 

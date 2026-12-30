@@ -7,23 +7,23 @@ use std::time::{Duration, Instant};
 use tokio::io::copy_bidirectional;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, watch, Notify};
-use versesquawk::api::Board;
-use versesquawk::codes::{read_short, Code, Key, Name, Server};
-use versesquawk::comms::{self, Act, Controls, Den, Event};
-use versesquawk::crypto::{nothing_for_friends, Message, Session, State};
-use versesquawk::drawers::{self, Set, PLACE};
-use versesquawk::fit::{About, Part};
-use versesquawk::friends::{Friend, Identity};
-use versesquawk::knock::{Knocking, Place, Secret};
-use versesquawk::link::{Failure, Link};
-use versesquawk::model::{Activity, Beacon, Call, Choice, Intent, Net};
-use versesquawk::overture::{Step, Wish};
-use versesquawk::relay::{kind, serve, Certificate, Rules};
-use versesquawk::share::{Entry, Orders, Plan};
-use versesquawk::sighting::{Ending, Game, Sighting};
-use versesquawk::squad::{room_of, Newcomer, Secrets, Squad, Talk};
-use versesquawk::vault::Profile;
-use versesquawk::wire::Also;
+use verseband::api::Board;
+use verseband::codes::{read_short, Code, Key, Name, Server};
+use verseband::comms::{self, Act, Controls, Den, Event};
+use verseband::crypto::{nothing_for_friends, Message, Session, State};
+use verseband::drawers::{self, Set, PLACE};
+use verseband::fit::{About, Part};
+use verseband::friends::{Friend, Identity};
+use verseband::knock::{Knocking, Place, Secret};
+use verseband::link::{Failure, Link};
+use verseband::model::{Activity, Beacon, Call, Choice, Intent, Net};
+use verseband::overture::{Step, Wish};
+use verseband::relay::{kind, serve, Certificate, Rules};
+use verseband::share::{Entry, Orders, Plan};
+use verseband::sighting::{Ending, Game, Sighting};
+use verseband::squad::{room_of, Newcomer, Secrets, Squad, Talk};
+use verseband::vault::Profile;
+use verseband::wire::Also;
 
 const PATIENCE: Duration = Duration::from_secs(12);
 
@@ -698,7 +698,7 @@ fn each_friend_gets_what_was_chosen_for_them_and_loses_it_at_once() {
 
 #[test]
 fn a_friend_presses_only_what_they_may_and_only_with_who_allows_it() {
-    use versesquawk::hands::{Outcome, Press, Right, Rights};
+    use verseband::hands::{Outcome, Press, Right, Rights};
     let at = server();
     let (mut ada, mut bob, mut eve) = (Player::new("Ada"), Player::new("Bob"), Player::new("Eve"));
     let id = |player: &Player| Identity::new(player.profile.secret.unwrap()).id();
@@ -733,7 +733,7 @@ fn a_friend_presses_only_what_they_may_and_only_with_who_allows_it() {
     until("Bob is silent", || modules[1].count(|event| matches!(event, Event::Cut)) == 1);
     until("Ada has noticed", || !ada.names().contains("Bob"));
     modules[1].transmit();
-    until("no old answer", || lets(&bob) == versesquawk::hands::Lets { rights: some, answer: None });
+    until("no old answer", || lets(&bob) == verseband::hands::Lets { rights: some, answer: None });
     // Not allowed, a click that has waited, and a program that has nothing to do with it: nothing is even sent.
     assert_eq!(press(&mut modules[1], Press::Destruct), None);
     let _ = modules[1].acts.send(Act::Press { name: "Adele".into(), press: Press::Gear, at: Instant::now() - Duration::from_secs(5) });
@@ -848,7 +848,7 @@ fn another_version_is_named_as_that() {
     for _ in 0..5 {
         let end = at._runtime.block_on(Link::open_as(&at.server, b"transponder/3"));
         // The protocol does not fit, and still the server says what it is.
-        assert!(matches!(&end, Err(Failure::OtherVersion(Some(about))) if about.part == Part::Server && about.number() == versesquawk::update::MINE), "{:?}", end.err());
+        assert!(matches!(&end, Err(Failure::OtherVersion(Some(about))) if about.part == Part::Server && about.number() == verseband::update::MINE), "{:?}", end.err());
     }
 }
 
@@ -856,7 +856,7 @@ fn another_version_is_named_as_that() {
 fn client_and_server_tell_each_other_their_versions() {
     let at = server();
     let link = at._runtime.block_on(Link::open(&at.server)).unwrap();
-    assert_eq!(link.about, Some(About::new(Part::Server, versesquawk::update::MINE)));
+    assert_eq!(link.about, Some(About::new(Part::Server, verseband::update::MINE)));
     let ada = Player::new("Ada");
     let mut a = ada.start(Net::Tacnet, &at.server, Entry::New, None);
     assert_eq!(a.wait("the version", |event| match event { Event::Met(about) => Some(*about), _ => None }), link.about);
@@ -876,7 +876,7 @@ fn a_server_that_needs_a_newer_client_says_so_and_nothing_is_sent() {
     let mut a = ada.start(Net::Tacnet, &at.server, Entry::New, None);
     assert_eq!(a.wait("the version", |event| match event { Event::Met(about) => Some(*about), _ => None }), Some(about));
     let why = a.end.join().unwrap().0.unwrap_or_else(|why| why);
-    assert!(why.contains("needs VerseSquawk 99.1.0 or newer") && why.contains("Nothing was sent"), "{why}");
+    assert!(why.contains("needs Verseband 99.1.0 or newer") && why.contains("Nothing was sent"), "{why}");
 }
 
 #[test]
@@ -1099,4 +1099,23 @@ fn a_place_without_a_key_does_not_last() {
         assert_eq!((&body[..32], &body[32..]), (&host[..], &eve.id()[..]));
     });
     until("Ada has read it", || a.note() == "You removed a member who did not transmit from the squad.");
+}
+
+/// The version before asks for ours before it is replaced. Its settings only move once somebody really starts us.
+#[test]
+fn settings_from_before_the_new_name_move_at_the_first_real_start() {
+    let base = std::env::temp_dir().join(format!("verseband-name-{}", std::process::id()));
+    let place = if cfg!(windows) { base.clone() } else { base.join(".local/share") };
+    let (old, new) = (place.join("VerseSquawk"), place.join("Verseband"));
+    std::fs::create_dir_all(&old).unwrap();
+    std::fs::write(old.join("mark"), "").unwrap();
+    let run = |word| {
+        let done = std::process::Command::new(env!("CARGO_BIN_EXE_verseband-terminal")).arg(word).env("LOCALAPPDATA", &base).env("HOME", &base).output().unwrap();
+        assert!(done.status.success(), "{word}: {done:?}");
+    };
+    for word in ["--version", "licences"] { run(word) }
+    assert!(old.join("mark").exists() && !new.exists());
+    run("friends");
+    assert!(new.join("mark").exists() && !old.exists());
+    std::fs::remove_dir_all(&base).unwrap();
 }

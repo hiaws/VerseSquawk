@@ -197,7 +197,7 @@ function drawStrip() {
 
 const ADD = 'add';
 // Whether the server and this program fit, as far as it says.
-const runsOn = (one) => { const met = one?.own.met; return !met ? '' : met.fit === 'app' ? `Version ${met.version} needs a newer VerseSquawk.` : met.fit === 'server' ? `Version ${met.version} is too old for this VerseSquawk.` : met.version ? `Version ${met.version}, compatible.` : 'Older version, compatible.'; };
+const runsOn = (one) => { const met = one?.own.met; return !met ? '' : met.fit === 'app' ? `Version ${met.version} needs a newer Verseband.` : met.fit === 'server' ? `Version ${met.version} is too old for this Verseband.` : met.version ? `Version ${met.version}, compatible.` : 'Older version, compatible.'; };
 function drawSites() {
   const all = places(), list = JSON.stringify(all.map((one) => [one.at, one.name])); $('links').hidden = !all.length; if (!all.length) return;
   if (list !== s.siteKey) { s.siteKey = list; $('site').replaceChildren(...all.map((one) => make('option', { value: one.at, textContent: one.name })), make('option', { value: ADD, textContent: 'Add a server' })); }
@@ -545,7 +545,7 @@ function readAll() {
     line('How often', 'On every change, at most twice a second, and at least every 15 seconds.'),
     line('The server', `${here.name === bare(here.address) ? here.name : `${here.name} (${bare(here.address)})`} forwards it, encrypted. It sees when you send, your IP address and who is in a squad together. It stores nothing on disk.`),
     ...(risky.length ? [line('High risk', make('em', { textContent: `${listed(risky)} may use controls in your game.` }), ' See Advanced for which.')] : []),
-    ...(control?.on ? [line('This PC', "If you start with the mouse, apps with the API key can restart the uplink until you close VerseSquawk. You hear a sound when they do. If you stop it here, they cannot restart it.")] : []),
+    ...(control?.on ? [line('This PC', "If you start with the mouse, apps with the API key can restart the uplink until you close Verseband. You hear a sound when they do. If you stop it here, they cannot restart it.")] : []),
     line('Never', `${money ? 'Contracts' : 'Money and CrimeStat, contracts'}, cargo, or your telemetry passphrase.${others.length ? ' For friends with custom settings, see Advanced.' : ''}`),
     line('To stop', 'Click Stop or close the window. Removing something applies at once, adding something needs Refresh. If the game returns within 2 minutes, the uplink resumes.'));
   $('agree-list').hidden = true; $('show-list').textContent = 'Show the list'; sheet('agree');

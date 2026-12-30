@@ -59,7 +59,7 @@ pub struct Overlay {
 impl Overlay {
     pub fn open(events: &EventLoopWindowTarget<News>, context: &mut WebContext, news: EventLoopProxy<News>, set: Settings) -> Overlay {
         let window = WindowBuilder::new()
-            .with_title("VerseSquawk overlay")
+            .with_title("Verseband overlay")
             .with_inner_size(LogicalSize::new(250.0, 40.0))
             .with_decorations(false)
             .with_undecorated_shadow(false)

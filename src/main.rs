@@ -2,39 +2,39 @@
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use tokio::sync::{mpsc, watch};
-use versesquawk::backup::{self, Backup};
-use versesquawk::codes::{fingerprint_text, read_short, Code, Key, Server};
-use versesquawk::api::{self, Board, Place, World};
-use versesquawk::comms::{self, Controls, Event};
-use versesquawk::drawers::ITEMS;
-use versesquawk::friends::{befriend, Identity};
-use versesquawk::model::{Choice, Net};
-use versesquawk::knock::Secret;
-use versesquawk::mcp;
-use versesquawk::mirror::Mirror;
-use versesquawk::share::{self, Entry, Orders, Plan, Trust};
-use versesquawk::sighting::{attend, Ending, Game, Typed};
-use versesquawk::vault::{self, Profile};
-use versesquawk::{control, once, update, FRIENDS};
+use verseband::backup::{self, Backup};
+use verseband::codes::{fingerprint_text, read_short, Code, Key, Server};
+use verseband::api::{self, Board, Place, World};
+use verseband::comms::{self, Controls, Event};
+use verseband::drawers::ITEMS;
+use verseband::friends::{befriend, Identity};
+use verseband::model::{Choice, Net};
+use verseband::knock::Secret;
+use verseband::mcp;
+use verseband::mirror::Mirror;
+use verseband::share::{self, Entry, Orders, Plan, Trust};
+use verseband::sighting::{attend, Ending, Game, Typed};
+use verseband::vault::{self, Profile};
+use verseband::{control, once, update, FRIENDS};
 use zeroize::Zeroizing;
 
 const USAGE: &str = "usage:
-  versesquawk-terminal [options]                 share with a squad, your friends or strangers
-  versesquawk-terminal id                        show your friend code
-  versesquawk-terminal id --reroll               get a new permanent id, and lose your friends
-  versesquawk-terminal friends                   list your friends
-  versesquawk-terminal friends add NAME CODE     add a friend, or give one a new code
-  versesquawk-terminal friends remove NAME
-  versesquawk-terminal friends backup FILE       write your id and friends to a file with a password
-  versesquawk-terminal friends restore FILE      replace your id and friends with those of such a file
-  versesquawk-terminal servers                   list the servers that you trust
-  versesquawk-terminal servers forget ADDRESS
-  versesquawk-terminal mirror                    pass on your own telemetry and the game's actions to apps on this computer
-  versesquawk-terminal demo                      made-up players in the API, to try your own program with
-  versesquawk-terminal key                       make a new API key, for apps that use the API or the mirror
-  versesquawk-terminal mcp                       for an AI program that starts it: who is there, read only
-  versesquawk-terminal update                    get the newest version from GitHub
-  versesquawk-terminal licences                  show the licences of all that is built in
+  verseband-terminal [options]                 share with a squad, your friends or strangers
+  verseband-terminal id                        show your friend code
+  verseband-terminal id --reroll               get a new permanent id, and lose your friends
+  verseband-terminal friends                   list your friends
+  verseband-terminal friends add NAME CODE     add a friend, or give one a new code
+  verseband-terminal friends remove NAME
+  verseband-terminal friends backup FILE       write your id and friends to a file with a password
+  verseband-terminal friends restore FILE      replace your id and friends with those of such a file
+  verseband-terminal servers                   list the servers that you trust
+  verseband-terminal servers forget ADDRESS
+  verseband-terminal mirror                    pass on your own telemetry and the game's actions to apps on this computer
+  verseband-terminal demo                      made-up players in the API, to try your own program with
+  verseband-terminal key                       make a new API key, for apps that use the API or the mirror
+  verseband-terminal mcp                       for an AI program that starts it: who is there, read only
+  verseband-terminal update                    get the newest version from GitHub
+  verseband-terminal licences                  show the licences of all that is built in
 
 options:
   --game FOLDER      the game's folder, such as D:\\StarCitizen\\LIVE
@@ -47,7 +47,7 @@ options:
 const NO_FRIENDS: &str = "This build has no permanent id and no friends list.";
 
 fn main() {
-    versesquawk::hear_ctrl_c();
+    verseband::hear_ctrl_c();
     if let Err(why) = run(std::env::args().skip(1).collect()) {
         eprintln!("{why}");
         std::process::exit(1);
@@ -91,13 +91,18 @@ impl Options {
 
 fn run(args: Vec<String>) -> Result<(), String> {
     let o = Options::read(args)?;
-    let home = o.home.clone().map_or_else(|| vault::home("VerseSquawk", "Transponder"), Ok)?;
+    // These touch no settings. The version before starts us with --version before it gives us its place, and would
+    // not find its settings any more if we took them over then and the update failed.
+    match o.words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        ["--version"] => return Ok(update::say_version("verseband-terminal")),
+        ["update"] => return update::in_terminal("verseband-terminal"),
+        ["licences"] => return Ok(verseband::show_licences()),
+        _ => {}
+    }
+    let home = o.home.clone().map_or_else(|| vault::home("Verseband", &["VerseSquawk", "Transponder"]), Ok)?;
     let file = home.join("profile");
     let words: Vec<&str> = o.words.iter().map(String::as_str).collect();
     match words[..] {
-        ["--version"] => Ok(update::say_version("versesquawk-terminal")),
-        ["update"] => update::in_terminal("versesquawk-terminal"),
-        ["licences"] => Ok(versesquawk::show_licences()),
         [] => share_with_group(&o, &home, &file),
         ["id"] => show_id(&file),
         ["id", "--reroll"] => reroll(&file),
@@ -140,12 +145,12 @@ fn the_mirror(o: &Options, own: Option<Key>) -> Mirror {
     Mirror::new(true, own, Box::new(move || share::source(port, folder.as_deref()).ok()))
 }
 
-const NO_KEY: &str = "There is no API key yet. Make one with: versesquawk-terminal key";
+const NO_KEY: &str = "There is no API key yet. Make one with: verseband-terminal key";
 
 /// It is shown here once. After that, only its hash is there.
 fn new_key(home: &Path, file: &Path) -> Result<(), String> {
     // The window has the settings in its memory. It would go on with the old one, and write that back.
-    let Some(_only) = once::hold(home) else { return Err("The window of VerseSquawk is open. Make a new key there, on its main page, or close it first.".into()) };
+    let Some(_only) = once::hold(home) else { return Err("The window of Verseband is open. Make a new key there, on its main page, or close it first.".into()) };
     let _place = Place::take(home)?;
     let mut profile = profile(file)?;
     if profile.control.hash.is_some() && !yes("There is a key already. A new one ends it, and every app that uses it needs the new one. Make a new one?")? {
@@ -165,7 +170,7 @@ fn demo(o: &Options, home: &Path, file: &Path) -> Result<(), String> {
     let place = Place::take(home)?;
     let hash = vault::load(file)?.and_then(|profile: Profile| profile.control.hash).ok_or(NO_KEY)?;
     let board = World::default();
-    board.demo(Some(versesquawk::demo::Cast::default()), std::time::Instant::now());
+    board.demo(Some(verseband::demo::Cast::default()), std::time::Instant::now());
     let local = api::open(place, api::open_door(o.api_port)?, Some(hash), board, None)?;
     println!("The API answers with made-up players. Nothing is sent, and nobody real is in it.");
     println!("Look at them in a browser: {}", local.url);
@@ -196,7 +201,7 @@ fn show_id(file: &Path) -> Result<(), String> {
     println!("Your friend code:\n\n{}\n", Code::Friend(me.id()).write());
     println!("Give it to friends only, and add theirs. Then you recognise each other, and IFF works between you.");
     println!("Whoever has it cannot find you or read anything. They also need you to add them.");
-    println!("If you want a new one: versesquawk-terminal id --reroll");
+    println!("If you want a new one: verseband-terminal id --reroll");
     Ok(())
 }
 
@@ -218,14 +223,14 @@ fn list_friends(file: &Path) -> Result<(), String> {
     let profile = profile(file)?;
     identity(&profile)?;
     if profile.friends.is_empty() {
-        println!("You have no friends here yet. Add one: versesquawk-terminal friends add NAME CODE");
+        println!("You have no friends here yet. Add one: verseband-terminal friends add NAME CODE");
     }
     for friend in &profile.friends {
         let own = friend.gets().map(|set| format!("  gets {} of {} values on IFF", set.count(), ITEMS.len())).unwrap_or_default();
         println!("{:<24} {}{own}", friend.name, Code::Friend(friend.id).write());
     }
     if profile.friends.iter().any(|friend| friend.gives.is_some()) {
-        println!("What they get is chosen in the window of VerseSquawk, under IFF.");
+        println!("What they get is chosen in the window of Verseband, under IFF.");
     }
     Ok(())
 }
@@ -235,7 +240,7 @@ fn add_friend(file: &Path, name: &str, code: &str) -> Result<(), String> {
     let me = identity(&profile)?;
     let name = befriend(&me, &mut profile.friends, name, code)?;
     vault::save(file, &profile)?;
-    println!("{name} is added. {name} must also add your code: versesquawk-terminal id");
+    println!("{name} is added. {name} must also add your code: verseband-terminal id");
     Ok(())
 }
 
@@ -404,7 +409,7 @@ fn ask_net(profile: &Profile) -> Result<Net, String> {
             "t" | "tacnet" => return Ok(Net::Tacnet),
             "a" | "all stations" => return Ok(Net::Stations),
             "i" | "iff" if !FRIENDS => println!("{NO_FRIENDS}"),
-            "i" | "iff" if profile.friends.is_empty() => println!("You have no friends here yet. Add one first: versesquawk-terminal friends add NAME CODE"),
+            "i" | "iff" if profile.friends.is_empty() => println!("You have no friends here yet. Add one first: verseband-terminal friends add NAME CODE"),
             "i" | "iff" => return Ok(Net::Iff),
             _ => println!("Please type {letters}."),
         }
@@ -432,7 +437,7 @@ fn ask_choice(net: Net) -> Result<Choice, String> {
 fn share_with_group(o: &Options, home: &Path, file: &Path) -> Result<(), String> {
     needs_person()?;
     let mut profile = profile(file)?;
-    println!("VerseSquawk, prototype.\n");
+    println!("Verseband, prototype.\n");
     let net = ask_net(&profile)?;
     println!("\n{}", if net == Net::Iff { "Paste the code of the server where your friends are." } else if net == Net::Stations { "Paste the code of a server." } else { "Type a squad's code such as K7M2Q-83TF, paste an invite, or paste a server code to start a new squad." });
     let typed = ask("Code: ")?;
@@ -448,7 +453,7 @@ fn share_with_group(o: &Options, home: &Path, file: &Path) -> Result<(), String>
         None => match Code::read(&typed)? {
             Code::Invite(server, squad, secret) => (server, Entry::Code { squad, secret: Secret::Long(secret) }),
             Code::Server(server) => (server, Entry::New),
-            Code::Friend(_) => return Err("This is a friend code. Add it with: versesquawk-terminal friends add NAME CODE".into()),
+            Code::Friend(_) => return Err("This is a friend code. Add it with: verseband-terminal friends add NAME CODE".into()),
         },
     };
     trust(file, &mut profile, &server)?;

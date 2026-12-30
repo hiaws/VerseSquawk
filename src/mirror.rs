@@ -4,7 +4,7 @@
 //! with the game's passphrase gets the mirror there and nothing of the API, see `api`. The API key
 //! opens it as well. That one stays the same when the game makes a new one.
 //!
-//! Every frame is passed on byte by byte, as the game made it. That is more than VerseSquawk itself
+//! Every frame is passed on byte by byte, as the game made it. That is more than Verseband itself
 //! ever sends, or shows outside the advanced monitor: money, CrimeStat and all the rest. So it answers only this
 //! computer, and only who knows the passphrase or the key. The player can switch it off.
 //!
@@ -91,7 +91,7 @@ impl Way {
     }
 }
 
-const RENEWED: &str = "VerseSquawk has a new passphrase.";
+const RENEWED: &str = "Verseband has a new passphrase.";
 const OFF: &str = "The mirror was switched off.";
 
 fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {

@@ -4,16 +4,16 @@ use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::time::{sleep, timeout};
-use versesquawk::codes::{Code, Key, Name, Server};
-use versesquawk::crypto::{random, Group, Message, Session, State, SEALED_STATE};
-use versesquawk::knock::{self, Entrance, Knocking, Opening, Place, Secret};
-use versesquawk::link::{Failure, Link};
-use versesquawk::stations::{Call, Visit, SEALED_CALL, SLOT};
-use versesquawk::squad::{room_of, About, Change, Heard, Newcomer, Secrets, Squad};
-use versesquawk::model::{Beacon, Net};
-use versesquawk::relay::{kind, serve, Certificate, Rules, MAX_FRAME};
-use versesquawk::overture::{Note, Slip};
-use versesquawk::roster::{Ear, Roster};
+use verseband::codes::{Code, Key, Name, Server};
+use verseband::crypto::{random, Group, Message, Session, State, SEALED_STATE};
+use verseband::knock::{self, Entrance, Knocking, Opening, Place, Secret};
+use verseband::link::{Failure, Link};
+use verseband::stations::{Call, Visit, SEALED_CALL, SLOT};
+use verseband::squad::{room_of, About, Change, Heard, Newcomer, Secrets, Squad};
+use verseband::model::{Beacon, Net};
+use verseband::relay::{kind, serve, Certificate, Rules, MAX_FRAME};
+use verseband::overture::{Note, Slip};
+use verseband::roster::{Ear, Roster};
 
 async fn start(scheme: &str, cloudflare: bool) -> Server {
     start_with(scheme, Rules { cloudflare, seat: SEAT, ..Rules::default() }).await
@@ -221,24 +221,24 @@ async fn a_copied_certificate_without_its_key_is_refused() {
     }
     let real = rcgen::generate_simple_self_signed(vec!["a.invalid".into()]).unwrap();
     let thief = rcgen::KeyPair::generate().unwrap();
-    let provider = versesquawk::relay::provider();
+    let provider = verseband::relay::provider();
     let run = |key: Vec<u8>| {
         let provider = provider.clone();
         let certificate = real.cert.der().clone();
         async move {
-            let fingerprint = versesquawk::relay::fingerprint(&certificate);
+            let fingerprint = verseband::relay::fingerprint(&certificate);
             let key = provider.key_provider.load_private_key(PrivatePkcs8KeyDer::from(key).into()).unwrap();
             let mut config = rustls::ServerConfig::builder_with_provider(provider).with_safe_default_protocol_versions().unwrap()
                 .with_no_client_auth().with_cert_resolver(Arc::new(Always(Arc::new(CertifiedKey::new(vec![certificate], key)))));
-            config.alpn_protocols = vec![versesquawk::relay::ALPN.to_vec()];
+            config.alpn_protocols = vec![verseband::relay::ALPN.to_vec()];
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let address = format!("http://{}", listener.local_addr().unwrap());
             let accept = tokio::spawn(async move {
                 let (socket, _) = listener.accept().await.unwrap();
                 let tls = tokio_rustls::TlsAcceptor::from(Arc::new(config));
-                let (inside, _) = versesquawk::web::accept(socket, &tls, false).await.ok()?;
+                let (inside, _) = verseband::web::accept(socket, &tls, false).await.ok()?;
                 let mut tls = tls.accept(inside).await.ok()?;
-                tls.write_all(&versesquawk::relay::frame(kind::CHALLENGE, &[&[0; 32]])).await.ok()?;
+                tls.write_all(&verseband::relay::frame(kind::CHALLENGE, &[&[0; 32]])).await.ok()?;
                 tls.flush().await.ok()
             });
             let opened = Link::open(&Server { address, fingerprint, pass: None }).await.is_ok();
@@ -324,20 +324,20 @@ async fn an_address_has_a_limit_and_strangers_get_nothing() {
         }
     };
     let page = ask("GET / HTTP/1.1\r\nHost: x\r\n\r\n").await;
-    assert!(page.starts_with("HTTP/1.1 200 OK") && page.contains("VerseSquawk server"));
+    assert!(page.starts_with("HTTP/1.1 200 OK") && page.contains("Verseband server"));
     assert!(ask("GET /link HTTP/1.1\r\nHost: x\r\n\r\n").await.starts_with("HTTP/1.1 426"));
     assert!(ask("nonsense\r\n\r\n").await.starts_with("HTTP/1.1 400"));
 }
 
 #[tokio::test]
 async fn the_api_answers_only_with_the_passphrase_and_only_to_this_computer() {
-    use versesquawk::api;
+    use verseband::api;
     let group = api::Group { net: Net::Tacnet, roster: Roster::default(), me: Some(([1; 32], Beacon { callsign: "Ada".into(), ..Beacon::default() })), server: "x:1".into(), connected: true, silent: 0, away: 0, session: None, lead: None, shard: None, place: None };
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let board = api::Board::default();
     let _seat = board.seat(group);
-    let ((secret, hash), (new, new_hash)) = (versesquawk::control::passphrase(), versesquawk::control::passphrase());
+    let ((secret, hash), (new, new_hash)) = (verseband::control::passphrase(), verseband::control::passphrase());
     let (renew, now) = tokio::sync::watch::channel(hash);
     let router = api::router(api::World::of(board.clone(), "x:1"), now, port);
     tokio::spawn(async move { axum::serve(listener, router).await });
@@ -739,21 +739,21 @@ async fn nobody_gets_into_a_private_server_without_its_pass() {
     assert!(matches!(invite, Code::Invite(named, ..) if named == server));
     // Whoever leaves the pass out and only waits or knocks gets the same answer. What somebody else has shown is
     // for their connection only.
-    let old = versesquawk::relay::show_pass(&server.pass.unwrap(), &server.fingerprint, &random());
+    let old = verseband::relay::show_pass(&server.pass.unwrap(), &server.fingerprint, &random());
     for (kind, body) in [(kind::WAIT, &[][..]), (kind::JOIN, &[0; 128]), (kind::PASS, &old), (kind::PASS, &[])] {
         let mut tls = bare_link(&server).await;
-        let (first, challenge) = versesquawk::relay::read_frame(&mut tls).await.unwrap();
+        let (first, challenge) = verseband::relay::read_frame(&mut tls).await.unwrap();
         // It says its version as well, so that a program that is too old learns why it does not get in. Nothing else.
         assert_eq!((first, challenge[32], &challenge[33..]), (kind::CHALLENGE, 1, &Rules::default().about.write()[..]));
-        tls.write_all(&versesquawk::relay::frame(kind, &[body])).await.unwrap();
+        tls.write_all(&verseband::relay::frame(kind, &[body])).await.unwrap();
         tls.flush().await.unwrap();
-        assert_eq!(versesquawk::relay::read_frame(&mut tls).await.unwrap(), (kind::PRIVATE, vec![]));
-        assert!(versesquawk::relay::read_frame(&mut tls).await.is_err());
+        assert_eq!(verseband::relay::read_frame(&mut tls).await.unwrap(), (kind::PRIVATE, vec![]));
+        assert!(verseband::relay::read_frame(&mut tls).await.is_err());
     }
 }
 
 /// The server's TLS, and nothing of the client above it.
-async fn bare_link(server: &Server) -> tokio_rustls::client::TlsStream<Box<dyn versesquawk::web::Stream>> {
+async fn bare_link(server: &Server) -> tokio_rustls::client::TlsStream<Box<dyn verseband::web::Stream>> {
     use tokio_rustls::rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
     use tokio_rustls::rustls::{pki_types::*, *};
     #[derive(Debug)]
@@ -762,12 +762,12 @@ async fn bare_link(server: &Server) -> tokio_rustls::client::TlsStream<Box<dyn v
         fn verify_server_cert(&self, _: &CertificateDer<'_>, _: &[CertificateDer<'_>], _: &ServerName<'_>, _: &[u8], _: UnixTime) -> Result<ServerCertVerified, Error> { Ok(ServerCertVerified::assertion()) }
         fn verify_tls12_signature(&self, _: &[u8], _: &CertificateDer<'_>, _: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, Error> { Ok(HandshakeSignatureValid::assertion()) }
         fn verify_tls13_signature(&self, _: &[u8], _: &CertificateDer<'_>, _: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, Error> { Ok(HandshakeSignatureValid::assertion()) }
-        fn supported_verify_schemes(&self) -> Vec<SignatureScheme> { versesquawk::relay::provider().signature_verification_algorithms.supported_schemes() }
+        fn supported_verify_schemes(&self) -> Vec<SignatureScheme> { verseband::relay::provider().signature_verification_algorithms.supported_schemes() }
     }
-    let address = versesquawk::codes::Address::read(&server.address).unwrap();
-    let outside = versesquawk::web::connect(&address, server.fingerprint).await.unwrap();
-    let mut config = ClientConfig::builder_with_provider(versesquawk::relay::provider()).with_protocol_versions(&[&version::TLS13]).unwrap().dangerous().with_custom_certificate_verifier(Arc::new(Any)).with_no_client_auth();
-    config.alpn_protocols = vec![versesquawk::relay::ALPN.to_vec()];
+    let address = verseband::codes::Address::read(&server.address).unwrap();
+    let outside = verseband::web::connect(&address, server.fingerprint).await.unwrap();
+    let mut config = ClientConfig::builder_with_provider(verseband::relay::provider()).with_protocol_versions(&[&version::TLS13]).unwrap().dangerous().with_custom_certificate_verifier(Arc::new(Any)).with_no_client_auth();
+    config.alpn_protocols = vec![verseband::relay::ALPN.to_vec()];
     tokio_rustls::TlsConnector::from(Arc::new(config)).connect(ServerName::try_from("x.invalid").unwrap(), outside).await.unwrap()
 }
 

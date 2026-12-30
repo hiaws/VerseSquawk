@@ -15,8 +15,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 # The programs know these by heart. A client's release is GitHub's latest one, a server's never.
-if ($Server) { $tag, $space, $latest, $what = "server-v$Version", "versesquawk-server-release-$Version", '--latest=false', 'VerseSquawk server' }
-else { $tag, $space, $latest, $what = "v$Version", "versesquawk-release-$Version", '--latest', 'VerseSquawk' }
+if ($Server) { $tag, $space, $latest, $what = "server-v$Version", "versesquawk-server-release-$Version", '--latest=false', 'Verseband server' }
+else { $tag, $space, $latest, $what = "v$Version", "versesquawk-release-$Version", '--latest', 'Verseband' }
 $repo = 'hiaws/VerseSquawk'
 $keygen = "$env:SystemRoot\System32\OpenSSH\ssh-keygen.exe"
 function Test-Done($what) { if ($LASTEXITCODE) { throw "$what failed" } }
@@ -35,7 +35,7 @@ if ($temporary) {
     if ($here -ne $there) { throw "The tag $tag on GitHub is not the one on this computer: $there instead of $here. Do not sign this." }
     $state = gh release view $tag --repo $repo --json isDraft | ConvertFrom-Json; Test-Done "Finding the release $tag"
     if (-not $state.isDraft) { throw "$tag is already published." }
-    $Folder = Join-Path ([IO.Path]::GetTempPath()) "versesquawk-$tag-$PID"
+    $Folder = Join-Path ([IO.Path]::GetTempPath()) "verseband-$tag-$PID"
     New-Item -ItemType Directory $Folder | Out-Null
     Write-Host "Downloading the draft $tag, made from commit $($here.Substring(0, 12))."
     gh release download $tag --repo $repo --dir $Folder; Test-Done 'The download'

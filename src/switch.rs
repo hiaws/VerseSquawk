@@ -84,7 +84,7 @@ pub enum Grant {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Refusal(pub &'static str, pub &'static str);
 
-const NOT_GRANTED: Refusal = Refusal("not_granted", "The player has to start this once with the mouse in the VerseSquawk window, with \"Remote start and stop\" switched on.");
+const NOT_GRANTED: Refusal = Refusal("not_granted", "The player has to start this once with the mouse in the Verseband window, with \"Remote start and stop\" switched on.");
 const BY_CODE: Refusal = Refusal("not_granted", "A squad whose code was typed in has to be joined in the window first.");
 const SUSPENDED: Refusal = Refusal("suspended", "The player stopped the uplink in the window and has to restart it there.");
 const TERMS_CHANGED: Refusal = Refusal("terms_changed", "The terms have changed in the meantime.");

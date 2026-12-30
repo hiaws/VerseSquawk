@@ -116,7 +116,7 @@ mod tests {
 
     #[test]
     fn it_follows_the_log_and_notices_a_new_one() {
-        let folder = std::env::temp_dir().join(format!("versesquawk-gamelog-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("verseband-gamelog-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir(&folder).unwrap();
         let path = folder.join("Game.log");

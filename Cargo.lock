@@ -4172,7 +4172,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "versesquawk"
+name = "verseband"
 version = "0.7.0"
 dependencies = [
  "argon2",

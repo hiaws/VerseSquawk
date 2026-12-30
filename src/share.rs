@@ -97,7 +97,7 @@ pub fn trust(profile: &Profile, server: &Server) -> Result<Trust, String> {
         Some(known) if *known == server.fingerprint => Ok(Trust::Known),
         Some(known) => Err(format!(
             "STOP. {address} has another certificate than before, so this may be somebody else's server.\n  before  {}\n  now     {}\n\
-             Nothing was sent. If its owner confirms the new one: versesquawk-terminal servers forget {address}",
+             Nothing was sent. If its owner confirms the new one: verseband-terminal servers forget {address}",
             fingerprint_text(known), fingerprint_text(&server.fingerprint))),
         None => Ok(Trust::New),
     }

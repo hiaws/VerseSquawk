@@ -750,7 +750,7 @@ impl Place {
         let failed = |e: std::io::Error| format!("{}: {e}", home.display());
         std::fs::create_dir_all(home).map_err(failed)?;
         let held = File::create(home.join("api.lock")).map_err(failed)?;
-        if held.try_lock().is_err() { return Err("Another VerseSquawk that runs has the API.".into()) }
+        if held.try_lock().is_err() { return Err("Another Verseband that runs has the API.".into()) }
         let file = home.join("api.json");
         let _ = std::fs::remove_file(&file);
         Ok(Place { file, _held: held })
@@ -897,7 +897,7 @@ mod tests {
     fn the_games_passphrase_opens_only_the_mirror() {
         use crate::http2::{Status, Stream};
         use std::io::{Read, Write};
-        let home = std::env::temp_dir().join(format!("versesquawk-one-port-{}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("verseband-one-port-{}", std::process::id()));
         let source = || crate::sighting::Source { port: TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port(), passphrase: zeroize::Zeroizing::new("made up".into()), guard: crate::sighting::Guard::None, log: None };
         let mirror = Mirror::new(true, None, Box::new(move || Some(source())));
         let door = || { let listener = TcpListener::bind("127.0.0.1:0").unwrap(); (listener.local_addr().unwrap().port(), listener) };
@@ -928,7 +928,7 @@ mod tests {
 
     #[test]
     fn the_address_is_there_only_while_the_api_is_open() {
-        let home = std::env::temp_dir().join(format!("versesquawk-api-{}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("verseband-api-{}", std::process::id()));
         let file = home.join("api.json");
         std::fs::create_dir_all(&home).unwrap();
         // One that a crashed program has left. Whoever comes next takes it away, also without opening anything.

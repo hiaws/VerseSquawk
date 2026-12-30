@@ -34,7 +34,7 @@ const CLOUDFLARE: [&str; 22] = [
     "197.234.240.0/22", "198.41.128.0/17", "162.158.0.0/15", "104.16.0.0/13", "104.24.0.0/14", "172.64.0.0/13", "131.0.72.0/22",
     "2400:cb00::/32", "2606:4700::/32", "2803:f800::/32", "2405:b500::/32", "2405:8100::/32", "2a06:98c0::/29", "2c0f:f248::/32",
 ];
-const PAGE: &str = "This is a VerseSquawk server. Paste its server code into the program VerseSquawk.\n";
+const PAGE: &str = "This is a Verseband server. Paste its server code into the program Verseband.\n";
 
 pub trait Stream: AsyncRead + AsyncWrite + Send + Unpin {}
 impl<T: AsyncRead + AsyncWrite + Send + Unpin> Stream for T {}
@@ -210,7 +210,7 @@ pub async fn connect(address: &Address<'_>, own: Key) -> Result<Box<dyn Stream>>
         .header("Upgrade", "websocket")
         .header("Sec-WebSocket-Version", "13")
         .header("Sec-WebSocket-Key", tokio_tungstenite::tungstenite::handshake::client::generate_key())
-        .header("User-Agent", "VerseSquawk")
+        .header("User-Agent", "Verseband")
         .body(())
         .map_err(Error::other)?;
     let (socket, _) = client_async_with_config(request, stream, Some(limits())).await.map_err(Error::other)?;

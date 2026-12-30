@@ -2,7 +2,7 @@
 //! what the API has, and like that it only reads. It cannot start or stop the uplink and presses nothing.
 //!
 //!   POST http://127.0.0.1:2952/mcp           Authorization: Bearer <API key>
-//!   versesquawk-terminal mcp                 for programs that start a command. The key is in VERSESQUAWK_KEY
+//!   verseband-terminal mcp                 for programs that start a command. The key is in VERSEBAND_KEY
 //!
 //! It keeps nothing between two requests. It speaks 2026-07-28, which has no handshake, and the two versions before,
 //! which have one.
@@ -18,7 +18,7 @@ const OLD: [&str; 2] = ["2025-11-25", "2025-06-18"];
 /// More people than that would only fill the memory of the AI.
 const MOST: usize = 60;
 /// Where the command finds the key. As an argument, every program here could see it.
-pub const KEY: &str = "VERSESQUAWK_KEY";
+pub const KEY: &str = "VERSEBAND_KEY";
 
 const ABOUT: &str = "Who is with a Star Citizen player right now: friends, squad and strangers on the same server, with what each of them shares. \
 It is live and keeps no history, so ask again instead of relying on an old answer. It only reads: it cannot start or stop the uplink and presses nothing in the game. \
@@ -98,7 +98,7 @@ pub fn answer(message: &Value, heads: Option<Heads>, people: impl FnOnce() -> Re
 }
 
 fn me() -> Value {
-    json!({ "name": "versesquawk", "title": "VerseSquawk", "version": env!("CARGO_PKG_VERSION") })
+    json!({ "name": "verseband", "title": "Verseband", "version": env!("CARGO_PKG_VERSION") })
 }
 
 fn tools() -> Vec<Value> {
@@ -205,7 +205,7 @@ fn run(name: &str, given: &Value, all: &Value) -> Result<Value, String> {
     let off = nets.iter().all(|(_, net)| all["nets"][net]["on_air"] != true);
     let note = match () {
         _ if all["demo"] == true => json!("These are made-up players for a demonstration, not real ones."),
-        _ if off => json!("The player is not on air, so nobody can be seen. Only the player can change that, in the window of VerseSquawk."),
+        _ if off => json!("The player is not on air, so nobody can be seen. Only the player can change that, in the window of Verseband."),
         _ => Value::Null,
     };
     let mut result = match name {
@@ -259,8 +259,8 @@ pub fn serve(home: &Path, key: Option<&str>, input: impl BufRead, mut output: im
 
 /// Asks the window or the terminal client that runs. The key goes nowhere while there is no address.
 fn fetch(home: &Path, key: Option<&str>) -> Result<Value, String> {
-    const CLOSED: &str = "VerseSquawk does not run, or has no API key yet. Ask the player to open it.";
-    let key = key.filter(|key| !key.is_empty() && key.bytes().all(|b| b.is_ascii_graphic())).ok_or(format!("There is no API key. The player makes one in the window of VerseSquawk, and puts it into {KEY} in the settings of this AI program."))?;
+    const CLOSED: &str = "Verseband does not run, or has no API key yet. Ask the player to open it.";
+    let key = key.filter(|key| !key.is_empty() && key.bytes().all(|b| b.is_ascii_graphic())).ok_or(format!("There is no API key. The player makes one in the window of Verseband, and puts it into {KEY} in the settings of this AI program."))?;
     let file = std::fs::read(home.join("api.json")).map_err(|_| CLOSED)?;
     let port = serde_json::from_slice::<Value>(&file).ok().and_then(|file| file["url"].as_str()?.strip_prefix("http://127.0.0.1:")?.split('/').next()?.parse::<u16>().ok()).ok_or(CLOSED)?;
     let ask = || -> std::io::Result<Vec<u8>> {
@@ -273,9 +273,9 @@ fn fetch(home: &Path, key: Option<&str>) -> Result<Value, String> {
         Ok(all)
     };
     let all = ask().map_err(|_| CLOSED)?;
-    if all.starts_with(b"HTTP/1.1 401") { return Err(format!("The API key is not valid any more. The player makes a new one in the window of VerseSquawk, and puts it into {KEY} in the settings of this AI program.")) }
+    if all.starts_with(b"HTTP/1.1 401") { return Err(format!("The API key is not valid any more. The player makes a new one in the window of Verseband, and puts it into {KEY} in the settings of this AI program.")) }
     let body = all.windows(4).position(|end| end == b"\r\n\r\n").filter(|_| all.starts_with(b"HTTP/1.1 200")).map(|at| &all[at + 4..]);
-    body.and_then(|body| serde_json::from_slice(body).ok()).ok_or("VerseSquawk gave no answer that makes sense. Try again.".into())
+    body.and_then(|body| serde_json::from_slice(body).ok()).ok_or("Verseband gave no answer that makes sense. Try again.".into())
 }
 
 #[cfg(test)]
@@ -374,7 +374,7 @@ mod tests {
 
     #[test]
     fn the_command_answers_without_the_window_too() {
-        let home = std::env::temp_dir().join(format!("versesquawk-mcp-{}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("verseband-mcp-{}", std::process::id()));
         std::fs::create_dir_all(&home).unwrap();
         let say = |key: Option<&str>| {
             let mut out = Vec::new();

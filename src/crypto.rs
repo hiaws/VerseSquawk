@@ -131,6 +131,7 @@ impl Group {
     /// of its own, so those programs are not heard here.
     pub fn stations(server: &Key) -> Group {
         let mut key = [0; 32];
+        // The old name stays: a new one would be another key.
         Hkdf::<Sha256>::new(Some(b"versesquawk strangers"), server).expand(b"net", &mut key).expect("32 bytes are not too many");
         Group::new(key)
     }

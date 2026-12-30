@@ -1,12 +1,12 @@
 [package]
-name = "versesquawk"
+name = "verseband"
 version = "0.7.0"
 edition = "2021"
 rust-version = "1.94"
 description = "Shares ship, place and status with a squad, end-to-end encrypted. Unofficial prototype."
 license = "MIT"
 publish = false
-default-run = "versesquawk"
+default-run = "verseband"
 
 # Leave one out, and the program cannot do it at all:
 #   cargo build --release --no-default-features
@@ -59,17 +59,17 @@ flate2 = { version = "1", default-features = false, features = ["rust_backend"] 
 tokio = { version = "1.55.1", features = ["test-util"] }
 
 [[bin]]
-name = "versesquawk-terminal"
+name = "verseband-terminal"
 path = "src/main.rs"
 
 [[bin]]
-name = "versesquawk"
-path = "src/bin/versesquawk.rs"
+name = "verseband"
+path = "src/bin/verseband.rs"
 required-features = ["window"]
 
 # An app that uses the API, see examples/README.md.
 [[example]]
-name = "versesquawk-panel"
+name = "verseband-panel"
 path = "examples/panel/main.rs"
 required-features = ["window"]
 test = true

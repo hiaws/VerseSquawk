@@ -20,6 +20,7 @@ const PRESENT: u8 = 1 | 4;
 /// The client and the server have versions of their own, so a list of the one is none for the other.
 pub fn namespace(line: Line, version: &str) -> String {
     match line {
+        // The old name stays: versions that people have accept nothing else.
         Line::Client => format!("versesquawk-release-{version}"),
         Line::Server => format!("versesquawk-server-release-{version}"),
     }
@@ -94,7 +95,7 @@ pub mod pretend {
         let kind = if touched { TOUCHED } else { PLAIN };
         put(&mut blob, kind);
         put(&mut blob, secret.verifying_key().as_bytes());
-        if touched { put(&mut blob, b"ssh:versesquawk") }
+        if touched { put(&mut blob, b"ssh:versesquawk") } // the name in our keys
         let line = format!("{} {} a comment\n", String::from_utf8_lossy(kind), data_encoding::BASE64.encode(&blob));
         (secret, blob, line)
     }

@@ -41,14 +41,16 @@ const SUMS: &str = "SHA256SUMS";
 const PROOF: &str = "SHA256SUMS.sig";
 /// The client for Windows. All in it is in this folder.
 #[cfg(windows)]
-const BUNDLE: &str = "VerseSquawk-windows.zip";
+const BUNDLE: &str = "Verseband-windows.zip";
 #[cfg(windows)]
-const INSIDE: &str = "VerseSquawk/";
+const INSIDE: &str = "Verseband/";
 /// Where one of these is, somebody unpacked the whole .zip. The second one was in it until 0.5.2.
 #[cfg(windows)]
 const PAPERS: [&str; 2] = ["MANUAL.md", "THIRD-PARTY-LICENCES.txt"];
 /// The programs of a player. Those that are there are updated together, as they have to fit.
-const CLIENTS: [&str; 2] = ["versesquawk", "versesquawk-terminal"];
+const CLIENTS: [&str; 2] = ["verseband", "verseband-terminal"];
+/// How the names of the programs began until 0.7.0. One from then keeps its file name when it is updated.
+const NAME: [&str; 2] = ["verseband", "versesquawk"];
 const WORKPLACE: &str = "update-in-progress";
 const OLD: &str = "old-version";
 const WAITS: &str = ".waits";
@@ -88,8 +90,8 @@ struct Site {
 impl Site {
     fn new() -> Site {
         #[cfg(debug_assertions)]
-        if let Some(port) = std::env::var("VERSESQUAWK_TEST_RELEASES").ok().and_then(|port| port.parse().ok()) {
-            return Site { host: "127.0.0.1".into(), port: Some(port), keys: std::env::var("VERSESQUAWK_TEST_KEYS").unwrap_or_default() };
+        if let Some(port) = std::env::var("VERSEBAND_TEST_RELEASES").ok().and_then(|port| port.parse().ok()) {
+            return Site { host: "127.0.0.1".into(), port: Some(port), keys: std::env::var("VERSEBAND_TEST_KEYS").unwrap_or_default() };
         }
         Site { host: "github.com".into(), port: None, keys: signed::KEYS.into() }
     }
@@ -138,7 +140,7 @@ pub fn look() -> Result<Option<String>, String> {
     let head = wait(async { get(&site.host, site.port, &format!("{RELEASES}/latest"), 0, |_| Ok(())).await })?;
     match head {
         Ok(Head { status: 301..=308, location: Some(address), .. }) => Ok(newer(&site.page(), &address, MINE)),
-        Ok(_) => Err("GitHub names no release of VerseSquawk.".into()),
+        Ok(_) => Err("GitHub names no release of Verseband.".into()),
         Err(_) => Err(UNREACHABLE.into()),
     }
 }
@@ -239,7 +241,7 @@ async fn get(host: &str, port: Option<u16>, path: &str, most: u64, mut take: imp
     let wrong = || Error::from(ErrorKind::InvalidData);
     let mut stream = open(host, port).await?;
     // GitHub wants a name. This one says nothing about the player.
-    stream.write_all(format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: VerseSquawk\r\nAccept: */*\r\nConnection: close\r\n\r\n").as_bytes()).await?;
+    stream.write_all(format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: Verseband\r\nAccept: */*\r\nConnection: close\r\n\r\n").as_bytes()).await?;
     stream.flush().await?;
     let (mut bytes, mut piece) = (Vec::new(), vec![0; 64 << 10]);
     let (head, start) = loop {
@@ -303,6 +305,12 @@ fn local(program: &str) -> String {
     format!("{program}{}", std::env::consts::EXE_SUFFIX)
 }
 
+/// What a program of the client is called in this folder.
+pub fn name_in(folder: &Path, program: &str) -> String {
+    let (new, old) = (local(program), local(&program.replacen(NAME[0], NAME[1], 1)));
+    if !folder.join(&new).is_file() && folder.join(&old).is_file() { old } else { new }
+}
+
 fn checksum(list: &str, file: &str) -> Option<String> {
     list.lines().find_map(|line| {
         let (sum, name) = line.split_once(char::is_whitespace)?;
@@ -335,7 +343,8 @@ pub fn prepare(program: &str, version: &str, cancel: &AtomicBool, say: impl FnMu
     }
     let mut wanted = vec![(asset(program), mine)];
     if line == Line::Client {
-        wanted.extend(CLIENTS.iter().filter(|other| **other != program && folder.join(local(other)).is_file()).map(|other| (asset(other), local(other))));
+        let others = CLIENTS.iter().filter(|other| **other != program).map(|other| (asset(other), name_in(&folder, other)));
+        wanted.extend(others.filter(|(_, name)| folder.join(name).is_file()));
     }
     let package = Package { folder, files: wanted.iter().map(|(_, name)| name.clone()).collect(), version: version.into(), line };
     let done = package.fill(&Site::new(), &wanted, cancel, say);
@@ -398,8 +407,12 @@ impl Package {
             let path = file.name().map_err(|_| broken())?.replace('\\', "/");
             let plain = |name: &&str| !name.starts_with('.') && name.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
             let name = path.strip_prefix(INSIDE).filter(plain).ok_or_else(broken)?.to_string();
-            let to = if name == program { self.files[0].clone() } else { name.clone() };
-            if name == program { found = true } else if name.eq_ignore_ascii_case(&self.files[0]) || !whole && !self.folder.join(&name).is_file() { continue } else { self.files.push(to.clone()) }
+            let to = match CLIENTS.iter().find(|client| local(client) == name) {
+                _ if name == program => self.files[0].clone(),
+                Some(client) => name_in(&self.folder, client),
+                None => name.clone(),
+            };
+            if name == program { found = true } else if to.eq_ignore_ascii_case(&self.files[0]) || !whole && !self.folder.join(&to).is_file() { continue } else { self.files.push(to.clone()) }
             let mut out = std::fs::File::create(self.workplace().join(to)).map_err(|e| e.to_string())?;
             let size = file.size();
             let copied = std::io::copy(&mut file.take(MAX_FILE), &mut out).map_err(|_| broken())?;
@@ -419,7 +432,7 @@ impl Package {
             let mut proof = Vec::new();
             fetch(site, &tag, PROOF, 8 << 10, |piece| { proof.extend_from_slice(piece); Ok(()) }).await?;
             if !signed::is_from_us(&site.keys, self.line, &self.version, &list, &String::from_utf8_lossy(&proof)) {
-                return Err("The release is not signed by the authors of VerseSquawk. Nothing was installed.".into());
+                return Err("The release is not signed by the authors of Verseband. Nothing was installed.".into());
             }
             let list = String::from_utf8_lossy(&list).into_owned();
             // All of them are checked before the first is loaded.
@@ -540,7 +553,7 @@ pub const TRIAL_GOOD: &str = "ready";
 
 /// Not one that somebody is just working on: a release would take its place.
 fn may_replace_itself() -> bool {
-    !cfg!(debug_assertions) || std::env::var_os("VERSESQUAWK_TEST_RELEASES").is_some()
+    !cfg!(debug_assertions) || std::env::var_os("VERSEBAND_TEST_RELEASES").is_some()
 }
 
 /// Goes on as the program that was just installed, with the same arguments. Returns only if that fails.
@@ -554,7 +567,7 @@ pub fn go_on_as(program: &Path, args: &[OsString]) -> Result<(), String> {
 /// started it still has a program that runs.
 #[cfg(windows)]
 pub fn go_on_as(program: &Path, args: &[OsString]) -> Result<(), String> {
-    const FOLLOWS: &str = "VERSESQUAWK_SERVER_FOLLOWS";
+    const FOLLOWS: &str = "VERSEBAND_SERVER_FOLLOWS";
     const NEXT: i32 = 75;
     if std::env::var_os(FOLLOWS).is_some() { std::process::exit(NEXT) }
     crate::leave_ctrl_c();
@@ -719,10 +732,10 @@ mod tests {
 
     #[test]
     fn a_checksum_belongs_to_one_file() {
-        let list = format!("{}  versesquawk.exe\n{} *versesquawk-server.exe\nshort  other\n", "A".repeat(64), "b".repeat(64));
-        assert_eq!(checksum(&list, "versesquawk.exe"), Some("a".repeat(64)));
-        assert_eq!(checksum(&list, "versesquawk-server.exe"), Some("b".repeat(64)));
-        assert_eq!((checksum(&list, "squawk.exe"), checksum(&list, "other")), (None, None));
+        let list = format!("{}  verseband.exe\n{} *verseband-server.exe\nshort  other\n", "A".repeat(64), "b".repeat(64));
+        assert_eq!(checksum(&list, "verseband.exe"), Some("a".repeat(64)));
+        assert_eq!(checksum(&list, "verseband-server.exe"), Some("b".repeat(64)));
+        assert_eq!((checksum(&list, "band.exe"), checksum(&list, "other")), (None, None));
     }
 
     /// A stand-in for GitHub, for so many questions.
@@ -746,7 +759,7 @@ mod tests {
     }
 
     fn package(name: &str) -> (Package, Vec<(String, String)>) {
-        let folder = std::env::temp_dir().join(format!("versesquawk-update-{}-{name}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("verseband-update-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir(&folder).unwrap();
         std::fs::write(folder.join("one"), "old one").unwrap();
@@ -892,35 +905,37 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn the_client_takes_its_files_out_of_the_zip() {
-        let papers: [(&str, &[u8]); 3] = [("VerseSquawk/versesquawk.exe", b"new window"), ("VerseSquawk/versesquawk-terminal.exe", b"new terminal"), ("VerseSquawk/LICENSE", b"new words")];
+        let papers: [(&str, &[u8]); 3] = [("Verseband/verseband.exe", b"new window"), ("Verseband/verseband-terminal.exe", b"new terminal"), ("Verseband/LICENSE", b"new words")];
         let good = bundle(&papers);
         for (what, zip, here, expected) in [
-            ("alone and renamed", good.clone(), vec!["squawk.exe"], Ok(vec!["squawk.exe"])),
-            ("two of them", good.clone(), vec!["squawk.exe", "versesquawk-terminal.exe"], Ok(vec!["squawk.exe", "versesquawk-terminal.exe"])),
-            ("all", good.clone(), vec!["squawk.exe", PAPERS[0]], Ok(vec!["squawk.exe", "versesquawk-terminal.exe", "LICENSE"])),
-            ("all since 0.5.2", good.clone(), vec!["squawk.exe", PAPERS[1]], Ok(vec!["squawk.exe", "versesquawk-terminal.exe", "LICENSE"])),
-            ("way out", bundle(&[papers[0], ("VerseSquawk/../evil.exe", b"evil")]), vec!["squawk.exe", PAPERS[0]], Err("cannot be read")),
-            ("backslash", bundle(&[papers[0], ("VerseSquawk\\..\\evil.exe", b"evil")]), vec!["squawk.exe", PAPERS[0]], Err("cannot be read")),
-            ("elsewhere", bundle(&[papers[0], ("evil.exe", b"evil")]), vec!["squawk.exe", PAPERS[0]], Err("cannot be read")),
-            ("no program", bundle(&papers[1..]), vec!["squawk.exe"], Err("no versesquawk.exe")),
-            ("no zip", b"nonsense".to_vec(), vec!["squawk.exe"], Err("cannot be read")),
+            ("alone and renamed", good.clone(), vec!["mine.exe"], Ok(vec!["mine.exe"])),
+            ("two of them", good.clone(), vec!["mine.exe", "verseband-terminal.exe"], Ok(vec!["mine.exe", "verseband-terminal.exe"])),
+            ("all", good.clone(), vec!["mine.exe", PAPERS[0]], Ok(vec!["mine.exe", "verseband-terminal.exe", "LICENSE"])),
+            ("all since 0.5.2", good.clone(), vec!["mine.exe", PAPERS[1]], Ok(vec!["mine.exe", "verseband-terminal.exe", "LICENSE"])),
+            ("all since the old name", good.clone(), vec!["mine.exe", "versesquawk-terminal.exe", PAPERS[0]], Ok(vec!["mine.exe", "versesquawk-terminal.exe", "LICENSE"])),
+            ("one with the old name", good.clone(), vec!["mine.exe", "versesquawk-terminal.exe"], Ok(vec!["mine.exe", "versesquawk-terminal.exe"])),
+            ("way out", bundle(&[papers[0], ("Verseband/../evil.exe", b"evil")]), vec!["mine.exe", PAPERS[0]], Err("cannot be read")),
+            ("backslash", bundle(&[papers[0], ("Verseband\\..\\evil.exe", b"evil")]), vec!["mine.exe", PAPERS[0]], Err("cannot be read")),
+            ("elsewhere", bundle(&[papers[0], ("evil.exe", b"evil")]), vec!["mine.exe", PAPERS[0]], Err("cannot be read")),
+            ("no program", bundle(&papers[1..]), vec!["mine.exe"], Err("no verseband.exe")),
+            ("no zip", b"nonsense".to_vec(), vec!["mine.exe"], Err("cannot be read")),
         ] {
-            let folder = std::env::temp_dir().join(format!("versesquawk-bundle-{}-{}", std::process::id(), what.replace(' ', "-")));
+            let folder = std::env::temp_dir().join(format!("verseband-bundle-{}-{}", std::process::id(), what.replace(' ', "-")));
             let _ = std::fs::remove_dir_all(&folder);
             std::fs::create_dir(&folder).unwrap();
             for name in &here { std::fs::write(folder.join(name), "old").unwrap() }
-            let mut package = Package { folder: folder.clone(), files: vec!["squawk.exe".into()], version: "9.0.0".into(), line: Line::Client };
+            let mut package = Package { folder: folder.clone(), files: vec!["mine.exe".into()], version: "9.0.0".into(), line: Line::Client };
             std::fs::create_dir(package.workplace()).unwrap();
             let file = folder.join(WORKPLACE).join(BUNDLE);
             std::fs::write(&file, zip).unwrap();
-            match (package.unpack(&file, "versesquawk.exe"), expected) {
+            match (package.unpack(&file, "verseband.exe"), expected) {
                 (Ok(()), Ok(names)) => {
                     assert_eq!(package.files, names, "{what}");
                     package.install().unwrap();
-                    assert_eq!(std::fs::read_to_string(folder.join("squawk.exe")).unwrap(), "new window");
-                    assert_eq!(std::fs::read_to_string(folder.join("old-version/squawk.exe")).unwrap(), "old");
+                    assert_eq!(std::fs::read_to_string(folder.join("mine.exe")).unwrap(), "new window");
+                    assert_eq!(std::fs::read_to_string(folder.join("old-version/mine.exe")).unwrap(), "old");
                     assert_eq!(folder.join("LICENSE").exists(), what.starts_with("all"), "{what}");
-                    assert!(!folder.join("old-version/LICENSE").exists() && !folder.join(WORKPLACE).exists() && !folder.join("versesquawk.exe").exists());
+                    assert!(!folder.join("old-version/LICENSE").exists() && !folder.join(WORKPLACE).exists() && !folder.join("verseband.exe").exists());
                 }
                 (Err(why), Err(expected)) => {
                     assert!(why.contains(expected), "{what}: {why}");
@@ -937,7 +952,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn a_damaged_or_unsigned_zip_is_never_opened() {
-        let zip = bundle(&[("VerseSquawk/one", b"new one")]);
+        let zip = bundle(&[("Verseband/one", b"new one")]);
         let sums = format!("{}  {BUNDLE}\n", sum(&zip)).into_bytes();
         let proof = |seed| ("SHA256SUMS.sig", signed::pretend::sign(seed, Some(5), "9.0.0", &sums).into_bytes());
         let mut damaged = zip.clone();
@@ -945,7 +960,7 @@ mod tests {
         for (what, files, problem) in [
             ("damaged", vec![("SHA256SUMS", sums.clone()), proof(1), (BUNDLE, damaged)], "is damaged"),
             ("stranger", vec![("SHA256SUMS", sums.clone()), proof(2), (BUNDLE, zip.clone())], "not signed by"),
-            ("missing", vec![("SHA256SUMS", sums.clone()), proof(1)], "no VerseSquawk-windows.zip"),
+            ("missing", vec![("SHA256SUMS", sums.clone()), proof(1)], "no Verseband-windows.zip"),
             ("no program", vec![("SHA256SUMS", sums.clone()), proof(1), (BUNDLE, zip.clone())], "does not start"),
         ] {
             let (mut package, _) = package(&format!("zip-{what}"));

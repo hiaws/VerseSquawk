@@ -1,15 +1,15 @@
-//! A panel with everybody who is online, as an example of an app that uses VerseSquawk's API. It stands alone, or
+//! A panel with everybody who is online, as an example of an app that uses Verseband's API. It stands alone, or
 //! snaps to the window of another program and moves with it. That program is not changed: we only look where its
 //! window is, and it does not notice.
 //!
-//! VerseSquawk can start it, under Settings > Apps. Then it gets a key through its standard input, see `listen`.
+//! Verseband can start it, under Settings > Apps. Then it gets a key through its standard input, see `listen`.
 //!
 //! From here comes the overlay over the game, too, see `overlay`.
 //!
 //! This file does what a web page cannot: it asks the API, keeps the key and places the window. What the panel looks
 //! like is in `page`. Those files lie next to the program, so you can change them without Rust.
 //!
-//!   cargo run --release --example versesquawk-panel
+//!   cargo run --release --example verseband-panel
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod overlay;
 use overlay::Overlay;
@@ -43,25 +43,25 @@ fn main() {
     let mut started = false;
     while let Some(word) = words.next() {
         match word.as_str() {
-            // VerseSquawk looks at this before it takes a new version.
-            "--version" => return println!("versesquawk-panel {}", env!("CARGO_PKG_VERSION")),
+            // Verseband looks at this before it takes a new version.
+            "--version" => return println!("verseband-panel {}", env!("CARGO_PKG_VERSION")),
             "--key-from-stdin" => { started = true; continue }
             _ => {}
         }
         match (word.as_str(), words.next()) {
             ("--api-file", Some(file)) => address = Some(PathBuf::from(file)),
             ("--snap-to", Some(program)) => partner = (program.clone(), program.trim_end_matches(".exe").to_string()),
-            _ => return eprintln!("usage: versesquawk-panel [--snap-to PROGRAM.exe] [--api-file FILE]"),
+            _ => return eprintln!("usage: verseband-panel [--snap-to PROGRAM.exe] [--api-file FILE]"),
         }
     }
     let local = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default());
-    // VerseSquawk writes this file while its API is open.
-    let address = address.unwrap_or_else(|| local.join("VerseSquawk").join("api.json"));
+    // Verseband writes this file while its API is open.
+    let address = address.unwrap_or_else(|| local.join("Verseband").join("api.json"));
 
     let events = EventLoopBuilder::<News>::with_user_event().build();
     let window = WindowBuilder::new()
-        .with_title("VerseSquawk panel")
-        .with_window_icon(Icon::from_rgba(include_bytes!("../../src/icon/versesquawk.rgba").to_vec(), 64, 64).ok())
+        .with_title("Verseband panel")
+        .with_window_icon(Icon::from_rgba(include_bytes!("../../src/icon/verseband.rgba").to_vec(), 64, 64).ok())
         .with_inner_size(LogicalSize::new(SIZE.0, SIZE.1))
         .with_min_inner_size(LogicalSize::new(LEAST.0, LEAST.1))
         .with_decorations(false)
@@ -69,7 +69,7 @@ fn main() {
         .with_background_color((19, 20, 22, 255))
         .build(&events)
         .expect("Windows can open a window");
-    let mut context = WebContext::new(Some(local.join("VerseSquawk panel")));
+    let mut context = WebContext::new(Some(local.join("Verseband panel")));
     let proxy = events.create_proxy();
     let page = WebViewBuilder::new_with_web_context(&mut context)
         .with_devtools(true) // F12, for whoever changes the page
@@ -173,9 +173,9 @@ enum News {
     Wish(Wish),
     /// From the page of the overlay.
     Overlay(overlay::Wish),
-    /// VerseSquawk wants the panel in front.
+    /// Verseband wants the panel in front.
     Front,
-    /// VerseSquawk was closed.
+    /// Verseband was closed.
     End,
 }
 
@@ -260,8 +260,8 @@ fn serve(request: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
 
 // ---- the API
 
-/// VerseSquawk starts an app with `--key-from-stdin`. The first line is a key for as long as the app runs. It can only
-/// read. Then comes `show` whenever the player wants to see the app, and the end when VerseSquawk was closed.
+/// Verseband starts an app with `--key-from-stdin`. The first line is a key for as long as the app runs. It can only
+/// read. Then comes `show` whenever the player wants to see the app, and the end when Verseband was closed.
 fn listen(to: EventLoopProxy<News>) -> Option<String> {
     let mut lines = std::io::BufRead::lines(std::io::BufReader::new(std::io::stdin()));
     let key = lines.next()?.ok().map(|line| line.trim().to_string()).filter(|key| !key.is_empty());
@@ -282,7 +282,7 @@ fn ask_forever(file: &std::path::Path, mut given: Option<String>, keys: &mpsc::R
     loop {
         if page.send_event(News::Page(json!({ "is": "kept", "kept": kept }))).is_err() { return }
         let message = match (&key, port(file)) {
-            // The key goes only to VerseSquawk itself. Without the file, something else may listen there.
+            // The key goes only to Verseband itself. Without the file, something else may listen there.
             (_, None) => json!({ "is": "closed" }),
             (None, _) => json!({ "is": "key", "wrong": wrong }),
             (Some(secret), Some(port)) => match get(port, secret) {
@@ -351,7 +351,7 @@ mod vault {
 
     fn wide(text: &str) -> Vec<u16> { text.encode_utf16().chain([0]).collect() }
     /// Tests have a place of their own.
-    fn name() -> Vec<u16> { wide(&std::env::var("VERSESQUAWK_PANEL_KEY_NAME").unwrap_or_else(|_| "VerseSquawk panel".into())) }
+    fn name() -> Vec<u16> { wide(&std::env::var("VERSEBAND_PANEL_KEY_NAME").unwrap_or_else(|_| "Verseband panel".into())) }
 
     pub fn read() -> Option<String> {
         let mut found = null_mut();
@@ -667,7 +667,7 @@ mod tests {
 
     #[test]
     fn the_key_goes_to_this_computer_only() {
-        let file = std::env::temp_dir().join(format!("versesquawk-panel-{}.json", std::process::id()));
+        let file = std::env::temp_dir().join(format!("verseband-panel-{}.json", std::process::id()));
         for (text, expected) in [
             (r#"{"url":"http://127.0.0.1:2952/v1/contacts"}"#, Some(2952)),
             (r#"{"url":"http://192.0.2.1:2952/v1/contacts"}"#, None),

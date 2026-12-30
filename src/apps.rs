@@ -3,18 +3,18 @@
 //!
 //! Whoever starts it here needs no API key. It gets one of its own through a pipe that nobody else can read, which can
 //! only read, see `api::World::admit`, and ends with the app. The pipe stays open: a line in it brings the app to the
-//! front, and its end says that VerseSquawk was closed. Then the app closes, too, as its key opens nothing any more.
+//! front, and its end says that Verseband was closed. Then the app closes, too, as its key opens nothing any more.
 use crate::update;
 use std::io::{Error, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 
 /// Its .zip in a release, and the folder in that.
-const FILE: &str = "VerseSquawk-examples.zip";
+const FILE: &str = "Verseband-examples.zip";
 #[cfg(windows)]
-const INSIDE: &str = "VerseSquawk-examples/";
+const INSIDE: &str = "Verseband-examples/";
 const NAME: &str = "examples";
-const PROGRAM: [&str; 2] = ["panel", "versesquawk-panel.exe"];
+const PROGRAM: [&str; 2] = ["panel", "verseband-panel.exe"];
 /// Which release it is from.
 const VERSION: &str = "version.txt";
 /// This and what it does with the pipe is what an app has to know to be started here.
@@ -155,10 +155,10 @@ mod tests {
 
     #[test]
     fn a_new_one_takes_the_place_and_the_old_one_stays() {
-        let shelf = Shelf(std::env::temp_dir().join(format!("versesquawk-apps-{}", std::process::id())));
+        let shelf = Shelf(std::env::temp_dir().join(format!("verseband-apps-{}", std::process::id())));
         let _ = std::fs::remove_dir_all(&shelf.0);
         let new = shelf.0.join("new");
-        let program = "VerseSquawk-examples/panel/versesquawk-panel.exe";
+        let program = "Verseband-examples/panel/verseband-panel.exe";
         let put = |files: &[(&str, &str)], version: &str, works: Result<(), String>| {
             std::fs::create_dir_all(&new).unwrap();
             std::fs::write(new.join(FILE), zip(files)).unwrap();
@@ -169,7 +169,7 @@ mod tests {
         let read = |path: &str| std::fs::read_to_string(shelf.0.join(path)).unwrap();
         assert_eq!(shelf.version(), None);
         // PowerShell writes the names with backslashes.
-        assert_eq!(put(&[(program, "one"), ("VerseSquawk-examples\\panel\\page\\ships\\shapes.js", "page")], "0.8.0", Ok(())), Ok(None));
+        assert_eq!(put(&[(program, "one"), ("Verseband-examples\\panel\\page\\ships\\shapes.js", "page")], "0.8.0", Ok(())), Ok(None));
         assert_eq!((shelf.version().as_deref(), read("examples/panel/page/ships/shapes.js").as_str()), (Some("0.8.0"), "page"));
         // What the player has changed is still there.
         std::fs::write(shelf.0.join("examples/panel/page/ships/shapes.js"), "mine").unwrap();
@@ -180,13 +180,13 @@ mod tests {
         // Whatever is wrong with a new one, the old one stays.
         for (what, files, works) in [
             ("does not work", vec![(program, "five")], Err("no".to_string())),
-            ("way out", vec![(program, "five"), ("VerseSquawk-examples/../../evil.txt", "evil")], Ok(())),
-            ("way out with a backslash", vec![(program, "five"), ("VerseSquawk-examples\\..\\evil.txt", "evil")], Ok(())),
-            ("another drive", vec![(program, "five"), ("VerseSquawk-examples/C:/evil.txt", "evil")], Ok(())),
+            ("way out", vec![(program, "five"), ("Verseband-examples/../../evil.txt", "evil")], Ok(())),
+            ("way out with a backslash", vec![(program, "five"), ("Verseband-examples\\..\\evil.txt", "evil")], Ok(())),
+            ("another drive", vec![(program, "five"), ("Verseband-examples/C:/evil.txt", "evil")], Ok(())),
             ("elsewhere", vec![(program, "five"), ("evil.txt", "evil")], Ok(())),
         ] {
             assert!(put(&files, "1.0.0", works).is_err(), "{what}");
-            assert_eq!((shelf.version().as_deref(), read("examples/panel/versesquawk-panel.exe").as_str()), (Some("0.9.0"), "four"), "{what}");
+            assert_eq!((shelf.version().as_deref(), read("examples/panel/verseband-panel.exe").as_str()), (Some("0.9.0"), "four"), "{what}");
         }
         assert_eq!(std::fs::read_dir(&shelf.0).unwrap().count(), 4);
         assert!(!std::env::temp_dir().join("evil.txt").exists());

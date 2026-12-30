@@ -19,29 +19,29 @@ use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tao::monitor::MonitorHandle;
 use tao::window::{Icon, WindowBuilder};
 use tokio::sync::{mpsc, watch};
-use versesquawk::ally::Sight;
-use versesquawk::backup::{self, Backup};
-use versesquawk::codes::{fingerprint_text, read_short, short_text, Code, Key, Name, Server, Short};
-use versesquawk::comms::{self, Act, Controls, Den, Event};
-use versesquawk::control::{self, Control};
-use versesquawk::drawers::{self, Given, Set, GROUPS, ITEMS};
-use versesquawk::fit::{About, Fit};
-use versesquawk::friends::{self, befriend, Friend, Identity};
-use versesquawk::hands::{self, Deed, Gate, Outcome, Press, Right, Rights, ACTIONS};
-use versesquawk::mirror::Mirror;
-use versesquawk::model::{tidy, Choice, Intent, Net};
-use versesquawk::knock::Secret;
-use versesquawk::once::{self, Claim};
-use versesquawk::overture::{self, Step};
-use versesquawk::roster;
-use versesquawk::share::{self, Entry, Plan, Trust};
-use versesquawk::sighting::{attend, Ending, Game, Typed};
-use versesquawk::switch::{By, Said, Switch, What};
-use versesquawk::vault::{self, ControlChoice, Part, Profile};
-use versesquawk::apps::{self, Running, Shelf};
-use versesquawk::api::{self, Board, Door, Local, Place, Site, World, UPLINKS};
-use versesquawk::demo::Cast;
-use versesquawk::{update, FRIENDS};
+use verseband::ally::Sight;
+use verseband::backup::{self, Backup};
+use verseband::codes::{fingerprint_text, read_short, short_text, Code, Key, Name, Server, Short};
+use verseband::comms::{self, Act, Controls, Den, Event};
+use verseband::control::{self, Control};
+use verseband::drawers::{self, Given, Set, GROUPS, ITEMS};
+use verseband::fit::{About, Fit};
+use verseband::friends::{self, befriend, Friend, Identity};
+use verseband::hands::{self, Deed, Gate, Outcome, Press, Right, Rights, ACTIONS};
+use verseband::mirror::Mirror;
+use verseband::model::{tidy, Choice, Intent, Net};
+use verseband::knock::Secret;
+use verseband::once::{self, Claim};
+use verseband::overture::{self, Step};
+use verseband::roster;
+use verseband::share::{self, Entry, Plan, Trust};
+use verseband::sighting::{attend, Ending, Game, Typed};
+use verseband::switch::{By, Said, Switch, What};
+use verseband::vault::{self, ControlChoice, Part, Profile};
+use verseband::apps::{self, Running, Shelf};
+use verseband::api::{self, Board, Door, Local, Place, Site, World, UPLINKS};
+use verseband::demo::Cast;
+use verseband::{update, FRIENDS};
 use wry::http::{header, Request, Response};
 use wry::{NewWindowResponse, WebContext, WebViewBuilder};
 use zeroize::Zeroizing;
@@ -64,7 +64,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ("/sounds/cut.mp3", "audio/mpeg", include_bytes!("../window/sounds/cut.mp3")),
     ("/sounds/release.mp3", "audio/mpeg", include_bytes!("../window/sounds/release.mp3")),
     ("/sounds/relay.mp3", "audio/mpeg", include_bytes!("../window/sounds/relay.mp3")),
-    ("/licences.txt", "text/plain; charset=utf-8", versesquawk::LICENCES.as_bytes()),
+    ("/licences.txt", "text/plain; charset=utf-8", verseband::LICENCES.as_bytes()),
     ("/sounds/restore.mp3", "audio/mpeg", include_bytes!("../window/sounds/restore.mp3")),
     ("/sounds/relay2.mp3", "audio/mpeg", include_bytes!("../window/sounds/relay2.mp3")),
     ("/sounds/here.mp3", "audio/mpeg", include_bytes!("../window/sounds/here.mp3")),
@@ -402,12 +402,12 @@ fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
 
 fn main() {
     if std::env::args().nth(1).is_some_and(|arg| arg == "--version") {
-        return update::say_version("versesquawk");
+        return update::say_version("verseband");
     }
     let options = Options::read();
     let home = match &options {
         Ok(Options { home: Some(home), .. }) => Ok(home.clone()),
-        _ => vault::home("VerseSquawk", "Transponder"),
+        _ => vault::home("Verseband", &["VerseSquawk", "Transponder"]),
     };
     // Tests need several side by side, so programs that are built for debugging go on also without the place.
     let mut only = None;
@@ -423,8 +423,8 @@ fn main() {
     let events = EventLoopBuilder::<ToWindow>::with_user_event().build();
     let size = fitting(events.primary_monitor(), SIZE);
     let window = WindowBuilder::new()
-        .with_title("VerseSquawk")
-        .with_window_icon(Icon::from_rgba(include_bytes!("../icon/versesquawk.rgba").to_vec(), 64, 64).ok())
+        .with_title("Verseband")
+        .with_window_icon(Icon::from_rgba(include_bytes!("../icon/verseband.rgba").to_vec(), 64, 64).ok())
         .with_inner_size(size)
         .with_min_inner_size(fitting(events.primary_monitor(), LEAST))
         .with_decorations(false)
@@ -627,7 +627,7 @@ impl Updates {
             let show = |news: &News, note: &str, watch: bool| {
                 let (text, yes, no) = match news {
                     News::None => (String::new(), "", ""),
-                    News::Out(version) => (format!("VerseSquawk {version} is out."), "Update now", "Download page"),
+                    News::Out(version) => (format!("Verseband {version} is out."), "Update now", "Download page"),
                     News::Ready(package) => (format!("Version {} is ready. It disconnects you and starts again.", package.version), "Install", "Not now"),
                     News::Failed(_, why) => (why.clone(), "Try again", "Download page"),
                 };
@@ -668,7 +668,7 @@ impl Updates {
                         let doing = |percent: u64| { let _ = page.send_event(ToWindow::Page(json!({ "is": "update", "text": format!("Downloading version {version}: {percent} %"), "yes": "", "no": "Cancel", "watch": watch, "note": "", "mine": update::MINE }))); };
                         doing(0);
                         let mut shown = 0;
-                        match update::prepare("versesquawk", &version, &called_off, |percent| if percent != shown { shown = percent; doing(percent) }) {
+                        match update::prepare("verseband", &version, &called_off, |percent| if percent != shown { shown = percent; doing(percent) }) {
                             // Who is on a net decides when to leave it.
                             Ok(package) if RUNS.load(Ordering::SeqCst) > 0 => news = News::Ready(package),
                             Ok(package) => news = put_in_place(package, &page),
@@ -747,7 +747,7 @@ fn already() {
         fn MessageBoxW(owner: *mut std::ffi::c_void, text: *const u16, title: *const u16, kind: u32) -> i32;
     }
     let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
-    let (text, title) = (wide("VerseSquawk is already open, but does not answer. Close it first, if need be in the Task Manager."), wide("VerseSquawk"));
+    let (text, title) = (wide("Verseband is already open, but does not answer. Close it first, if need be in the Task Manager."), wide("Verseband"));
     const NOTE: u32 = 0x40;
     // SAFETY: both texts end with a zero and live until the call returns. It needs no owner.
     unsafe { MessageBoxW(null_mut(), text.as_ptr(), title.as_ptr(), NOTE); }
@@ -755,7 +755,7 @@ fn already() {
 
 #[cfg(not(windows))]
 fn already() {
-    eprintln!("VerseSquawk is already open.");
+    eprintln!("Verseband is already open.");
 }
 
 fn show_only(window: &tao::window::Window) {
@@ -826,7 +826,7 @@ fn write_backup(home: &Path, own: bool, password: &str) -> Result<PathBuf, Strin
     let bytes = backup::write(&Backup { secret, friends }, password)?;
     let user = std::env::var_os("USERPROFILE").map(PathBuf::from).filter(|_| !own);
     let folder = user.map(|user| Some(user.join("Documents")).filter(|documents| documents.is_dir()).unwrap_or(user)).unwrap_or_else(|| home.into());
-    let file = (1..1000).map(|n| folder.join(format!("versesquawk-friends-{n}.backup"))).find(|file| !file.exists()).ok_or("There are too many backups already.")?;
+    let file = (1..1000).map(|n| folder.join(format!("verseband-friends-{n}.backup"))).find(|file| !file.exists()).ok_or("There are too many backups already.")?;
     vault::write_private(&file, &bytes).map_err(|e| format!("{} cannot be written: {e}", file.display()))?;
     Ok(file)
 }
@@ -1229,7 +1229,8 @@ impl Desk {
 
     /// How an AI program starts its way in, see `mcp`.
     fn command(&self) -> Vec<String> {
-        let program = std::env::current_exe().unwrap_or_default().with_file_name(if cfg!(windows) { "versesquawk-terminal.exe" } else { "versesquawk-terminal" });
+        let me = std::env::current_exe().unwrap_or_default();
+        let program = me.with_file_name(update::name_in(me.parent().unwrap_or(&me), "verseband-terminal"));
         let mut all = vec![program.display().to_string(), "mcp".into()];
         if let Some(home) = &self.options.home { all.extend(["--home".into(), std::path::absolute(home).unwrap_or(home.clone()).display().to_string()]) }
         all
@@ -1247,7 +1248,7 @@ impl Desk {
         let file = self.home.join("control.json");
         let held = std::fs::File::create(self.home.join("control.lock")).map_err(|why| why.to_string())?;
         if held.try_lock().is_err() {
-            return if self.profile.control.on { Err("Another VerseSquawk that runs has it.".into()) } else { Ok(()) };
+            return if self.profile.control.on { Err("Another Verseband that runs has it.".into()) } else { Ok(()) };
         }
         let _ = std::fs::remove_file(&file);
         let Some(hash) = self.profile.control.hash.filter(|_| self.profile.control.on) else { return Ok(()) };
@@ -1601,7 +1602,7 @@ impl Desk {
                     }
                     taken |= before != (friend.gives, friend.lets);
                 }
-                problem = Some(if taken { format!("{why} The change applies only until you close VerseSquawk.") } else { why });
+                problem = Some(if taken { format!("{why} The change applies only until you close Verseband.") } else { why });
             }
         }
         self.tell_friends();

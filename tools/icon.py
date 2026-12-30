@@ -1,4 +1,4 @@
-"""Makes src/icon/versesquawk.ico, .res and .rgba from the drawings beside them. Needs Inkscape.
+"""Makes src/icon/verseband.ico, .res and .rgba from the drawings beside them. Needs Inkscape.
 
 The .res is what the linker puts into the programs, so building them needs no resource compiler.
 Usage: python tools/icon.py
@@ -54,11 +54,11 @@ at, table = 6 + 16 * len(SIZES), b""
 for size, png in zip(SIZES, pngs):
     table += entry(size, png) + struct.pack("<I", at)
     at += len(png)
-(HERE / "versesquawk.ico").write_bytes(struct.pack("<HHH", 0, 1, len(SIZES)) + table + b"".join(pngs))
+(HERE / "verseband.ico").write_bytes(struct.pack("<HHH", 0, 1, len(SIZES)) + table + b"".join(pngs))
 res = struct.pack("<IIHHHHIHHII", 0, 32, 0xFFFF, 0, 0xFFFF, 0, 0, 0, 0, 0, 0)  # every such file begins with an empty one
 for i, png in enumerate(pngs):
     res += resource(3, i + 1, png)
 group = struct.pack("<HHH", 0, 1, len(SIZES)) + b"".join(entry(size, png) + struct.pack("<H", i + 1) for i, (size, png) in enumerate(zip(SIZES, pngs)))
-(HERE / "versesquawk.res").write_bytes(res + resource(14, 1, group, 0x1030))
-(HERE / "versesquawk.rgba").write_bytes(pixels(pngs[SIZES.index(64)]))
+(HERE / "verseband.res").write_bytes(res + resource(14, 1, group, 0x1030))
+(HERE / "verseband.rgba").write_bytes(pixels(pngs[SIZES.index(64)]))
 print("made", ", ".join(map(str, SIZES)))
