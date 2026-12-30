@@ -88,7 +88,7 @@ pub struct Control {
 
 impl Control {
     pub fn open(file: &Path, (port, listener): Door, hash: Key, world: World, window: impl Fn(Window) + Send + Sync + 'static) -> Result<Control, String> {
-        let failed = |e: std::io::Error| format!("The control for other programs cannot be opened: {e}");
+        let failed = |e: std::io::Error| format!("Remote control cannot be opened: {e}");
         let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().map_err(failed)?;
         listener.set_nonblocking(true).map_err(failed)?;
         let listener = { let _inside = runtime.enter(); tokio::net::TcpListener::from_std(listener).map_err(failed)? };
@@ -178,7 +178,7 @@ impl Desk {
             return Err(Box::new(no(StatusCode::UNAUTHORIZED, "unauthorized", "This needs the API key, from the main page of VerseSquawk.")));
         }
         if request.uri().path() != "/v1/control/cut" && !self.has_budget(Instant::now()) {
-            return Err(Box::new(no(StatusCode::TOO_MANY_REQUESTS, "too_many", "These are too many requests. A cut still works.")));
+            return Err(Box::new(no(StatusCode::TOO_MANY_REQUESTS, "too_many", "Too many requests. A cut still works.")));
         }
         Ok(())
     }
@@ -206,6 +206,7 @@ impl Desk {
         }).collect();
         state["servers"] = json!(all);
         state["intent"] = json!(self.world.intent());
+        state["app_version"] = json!(crate::update::MINE);
         state
     }
 

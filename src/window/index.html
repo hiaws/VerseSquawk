@@ -15,7 +15,7 @@
 <body data-screen="wait">
 <header id="top">
   <div id="bar">
-    <i id="lamp" aria-hidden="true"></i><h1 id="name" class="cap"></h1><span id="who"></span>
+    <svg id="lamp" aria-hidden="true" width="26" height="18" viewBox="0 0 26 18"><path d="M13 5L17 9L13 13L9 9Z"/><path d="M7.5 3.5a8 8 0 0 0 0 11"/><path d="M18.5 3.5a8 8 0 0 1 0 11"/><path class="wave left" d="M7.5 3.5a8 8 0 0 0 0 11"/><path class="wave" d="M18.5 3.5a8 8 0 0 1 0 11"/></svg><h1 id="name" class="cap"></h1><span id="who"></span>
     <button type="button" id="halt" class="key" hidden>Stop uplink</button>
     <nav id="tabs" aria-label="Pages"><button type="button" id="to-home" class="key" data-draw="home">Home</button><button type="button" id="gear" class="key" data-draw="gear">Settings</button></nav>
     <button type="button" id="sound" class="key" aria-expanded="false"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 12 12"><path d="M1 4.2V7.8H3L6 10.3V1.7L3 4.2Z" fill="currentColor"/></svg><span id="levels" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span id="level"></span></button>
@@ -37,7 +37,7 @@
 <main id="first" class="screen">
   <form id="setup">
     <div><h2 id="first-title">See your people, and let them see you</h2>
-    <p id="first-text">VerseSquawk passes on a few things from your game: to your friends, your squad, and strangers on your shard. You choose what each of them gets. Nothing goes out before you start it yourself, every time.</p></div>
+    <p id="first-text">VerseSquawk passes on a few things from your game: to your friends, your squad, and strangers on the same server. You choose what each of them gets. Nothing goes out before you start it yourself, every time.</p></div>
     <label for="callsign" id="callsign-label"><b>Your callsign</b><input id="callsign" maxlength="24" spellcheck="false" autocomplete="off" required><small>Everybody you reach sees it, strangers too. It does not have to be your account name.</small></label>
     <label for="known" id="known-label" hidden><b>Server</b><select id="known"></select></label>
     <label for="code" id="code-label"><b>Server code, or an invite to a squad</b><input id="code" spellcheck="false" autocomplete="off"><small>You get the code from whoever runs the server, and an invite from somebody in the squad. The server passes everything on and cannot read it.</small></label>
@@ -49,10 +49,10 @@
 </main>
 
 <main id="home" class="screen">
-  <div class="grid head"><div class="fold"><h2 class="cap">They get</h2><button type="button" id="fold" class="key"></button></div><h3 class="cap"><i></i>Friends</h3><h3 class="cap"><i></i>Squad</h3><h3 class="cap"><i></i>Strangers</h3></div>
+  <div class="grid head"><div class="fold"><h2 class="cap">Outgoing</h2><button type="button" id="fold" class="key"></button></div><h3 class="cap"><i></i>Friends</h3><h3 class="cap"><i></i>Squad</h3><h3 class="cap"><i></i>Strangers</h3></div>
   <div id="sums" class="grid" hidden></div>
   <div id="rows"></div>
-  <div class="grid head" id="there"><h2 class="cap">Who is there</h2><b></b><b></b><b></b></div>
+  <div class="grid head" id="there"><h2 class="cap">Incoming</h2><b></b><b></b><b></b></div>
   <div id="lists" class="grid">
     <div id="aside"><div id="self"><b id="self-name"></b><button type="button" id="mine" class="key" aria-haspopup="dialog" aria-expanded="false"><i></i><span></span></button></div><div id="needs" role="status"></div><div id="help" role="status"></div><div class="two"><button type="button" id="less" class="key"></button><button type="button" id="advanced" class="key">Advanced</button></div></div>
     <section aria-label="Friends"><div class="list" tabindex="0"></div><div class="empty" id="no-friends"><p>Friends find you on every shard, without a code each time.</p></div><p class="extra"></p><button type="button" id="add" class="key wide">Add friend</button></section>
@@ -63,14 +63,14 @@
   </div>
   <section id="api" aria-label="API">
     <div class="row head"><h2 class="cap">API</h2><p id="api-says" role="status"></p><button type="button" id="api-copy" class="key">Copy address</button><button type="button" id="api-key" class="key"></button></div>
-    <div id="fresh" hidden><p>This is the new key. It is shown only now. An AI usually sends what it reads to the company behind it.</p><div class="row"><input id="fresh-key" type="password" readonly aria-label="API key"><button type="button" id="copy-key" class="key main">Copy key</button><button type="button" id="copy-code" class="key">For Claude Code</button><button type="button" id="copy-desktop" class="key">For Claude Desktop</button><button type="button" id="fresh-done" class="key">Done</button></div></div>
+    <div id="fresh" hidden><p>Your new key, shown only once. It also opens the telemetry mirror, including the game's actions. AI apps usually send what they read to their provider.</p><div class="row"><input id="fresh-key" type="password" readonly aria-label="API key"><button type="button" id="copy-key" class="key main">Copy key</button><button type="button" id="copy-code" class="key">For Claude Code</button><button type="button" id="copy-desktop" class="key">For Claude Desktop</button><button type="button" id="fresh-done" class="key">Done</button></div></div>
   </section>
 </main>
 
 <main id="people" class="screen"></main>
 
 <main id="settings" class="screen">
-  <nav aria-label="Settings"><button type="button" class="key" data-page="you">You</button><button type="button" class="key" data-page="programs">Other programs</button><button type="button" class="key" data-page="dev">For developers</button><p>Version <span id="mine-version"></span><br>Unofficial. Not made or endorsed by Cloud Imperium.</p></nav>
+  <nav aria-label="Settings"><button type="button" class="key" data-page="you">You</button><button type="button" class="key" data-page="programs">Apps</button><button type="button" class="key" data-page="dev">For developers</button><p>Version <span id="mine-version"></span><br>Unofficial. Not made or endorsed by Cloud Imperium.</p></nav>
   <div id="pages"></div>
 </main>
 
@@ -89,19 +89,21 @@
     <div class="inside"><button type="button" id="big-code" title="Click to show or hide it. Whoever knows it can join, so keep it out of streams"></button><div class="two"><button type="button" id="copy-code" class="key main tall">Copy code</button><button type="button" id="copy-invite" class="key tall">Copy invite</button></div>
     <p id="code-says"></p><div id="members"></div><div class="row"><p class="grow" id="lead"></p><button type="button" id="new-code" class="key">New code</button><button type="button" id="leave" class="key">Leave squad</button></div></div></section>
   <section class="sheet" id="friend-sheet" role="dialog" aria-modal="true" aria-labelledby="friend-title"><div class="head"><h2 id="friend-title" class="cap">Add friend</h2><button type="button" class="key shut">Close</button></div>
-    <div class="inside"><div><h3><i>1</i>Give them your code</h3><div class="row"><p class="grow">Send it to them only. It stays the same, and says nothing about you.</p><button type="button" id="copy-mine" class="key main">Copy my code</button></div></div>
-    <form id="befriend"><h3><i>2</i>Put theirs in here</h3><div class="row"><label for="their-code"><b>Their code</b><input id="their-code" spellcheck="false" autocomplete="off" required placeholder="Paste it"></label><label for="their-name"><b>Name, only for you</b><input id="their-name" maxlength="24" spellcheck="false" autocomplete="off" required></label></div><p id="friend-problem" class="bad" role="alert"></p><div class="row"><p class="grow">It works as soon as both of you have done this. They then get what you give to friends.</p><button type="submit" class="key tall">Add</button></div></form>
+    <div class="inside"><div><h3><i>1</i>Give them your code</h3><div class="row"><p class="grow">Send it to them only. It stays the same and contains no personal data.</p><button type="button" id="copy-mine" class="key main">Copy my code</button></div></div>
+    <form id="befriend"><h3><i>2</i>Put theirs in here</h3><div class="row"><label for="their-code"><b>Their code</b><input id="their-code" spellcheck="false" autocomplete="off" required placeholder="Paste it"></label><label for="their-name"><b>Name, only for you</b><input id="their-name" maxlength="24" spellcheck="false" autocomplete="off" required></label></div><p id="friend-problem" class="bad" role="alert"></p><div class="row"><p class="grow">It works once both of you have done this. They then get what you share with friends.</p><button type="submit" class="key tall">Add</button></div></form>
     <div id="or-squad"><h3>Or without codes: somebody in your squad</h3><div id="askable"></div></div></div></section>
   <section class="sheet narrow" id="number-sheet" role="alertdialog" aria-modal="true" aria-labelledby="number-title"><div class="head"><h2 id="number-title" class="cap"></h2></div>
-    <div class="inside"><p id="number-text"></p><strong id="number"></strong><div class="two"><button type="button" id="number-yes" class="key main tall"></button><button type="button" id="number-no" class="key tall"></button></div><p id="number-note">If it is different, somebody is in between. Then nobody is added.</p></div></section>
+    <div class="inside"><p id="number-text"></p><strong id="number"></strong><div class="two"><button type="button" id="number-yes" class="key main tall"></button><button type="button" id="number-no" class="key tall"></button></div><p id="number-note">If it differs, the connection may be intercepted. Then nobody is added.</p></div></section>
+  <section class="sheet narrow" id="duo" role="dialog" aria-modal="true" aria-labelledby="duo-title"><div class="head"><h2 id="duo-title" class="cap"></h2><button type="button" class="key shut">Close</button></div>
+    <div class="inside"><p id="duo-text"></p><div id="duo-lines" class="lines"></div><p id="duo-note"></p><div class="row"><button type="button" id="duo-go" class="key main big holds"><i></i><span></span></button><button type="button" id="duo-no" class="key tall"></button></div></div></section>
   <section class="sheet" id="last" role="dialog" aria-modal="true" aria-labelledby="last-title"><div class="head"><h2 id="last-title" class="cap">As last time?</h2></div>
-    <div class="inside"><p>This is how you were last on air. Nothing goes out yet.</p><div id="last-rows"></div><div class="row"><button type="button" id="last-go" class="key main big"><i></i><span>Hold to go on air like this</span></button><button type="button" id="last-no" class="key tall">No, start normally</button></div><div class="row"><p class="grow">By holding you agree to all of it. If the game does not run yet, it waits up to 2 minutes.</p><button type="button" id="last-read" class="key">Read all</button></div></div></section>
+    <div class="inside"><p>Your last uplink. Nothing is sent yet.</p><div id="last-rows"></div><div class="row"><button type="button" id="last-go" class="key main big"><i></i><span>Hold to go on air like this</span></button><button type="button" id="last-no" class="key tall">No, start fresh</button></div><div class="row"><p class="grow">Hold to agree to all of it. It waits up to 2 minutes for the game.</p><button type="button" id="last-read" class="key">Read all</button></div></div></section>
   <form class="sheet narrow" id="pass-sheet" role="dialog" aria-modal="true" aria-labelledby="pass-title"><div class="head"><h2 id="pass-title" class="cap">Telemetry passphrase</h2><button type="button" class="key shut">Close</button></div>
-    <div class="inside"><p id="pass-why"></p><label for="secret"><b>The passphrase from the game's telemetry settings</b><input id="secret" type="password" autocomplete="off" required></label><p>It goes to the game on this computer only, and is not saved.</p><button type="submit" class="key main tall">Use this passphrase</button></div></form>
+    <div class="inside"><p id="pass-why"></p><label for="secret"><b>The passphrase from the game's telemetry settings</b><input id="secret" type="password" autocomplete="off" required></label><p>It is only used on this computer and not saved.</p><button type="submit" class="key main tall">Use this passphrase</button></div></form>
   <form class="sheet narrow" id="site-sheet" role="dialog" aria-modal="true" aria-labelledby="site-title"><div class="head"><h2 id="site-title" class="cap">This server</h2><button type="button" class="key shut">Close</button></div>
     <div class="inside"><label for="site-name"><b>What you call it</b><input id="site-name" maxlength="32" spellcheck="false" autocomplete="off"><small>Only you see this name. Its address: <span id="site-address"></span></small></label><p id="site-problem" class="bad" role="alert"></p><button type="submit" class="key main tall">Save the name</button><div class="row"><p class="grow" id="site-note"></p><button type="button" id="site-remove" class="key">Remove server</button></div></div></form>
   <form class="sheet narrow" id="trust-sheet" role="dialog" aria-modal="true" aria-labelledby="trust-title"><div class="head"><h2 id="trust-title" class="cap">The squad is on another server</h2></div>
-    <div class="inside"><p><b id="trust-name"></b> is new to you. The invite has its key in it, so nobody can pretend to be this server. The window then shows that server, and what runs here goes on. Go on only if you got the invite from somebody you trust.</p><div class="two"><button type="submit" class="key main tall">Trust it and go on</button><button type="button" class="key tall shut">No</button></div></div></form>
+    <div class="inside"><p><b id="trust-name"></b> is new to you. The invite verifies that it is the right server. Your current uplinks keep running. Continue only if you trust the sender.</p><div class="two"><button type="submit" class="key main tall">Trust and continue</button><button type="button" class="key tall shut">No</button></div></div></form>
 </div>
 <div id="edges" aria-hidden="true"><i data-at="n"></i><i data-at="s"></i><i data-at="w"></i><i data-at="e"></i><i data-at="nw"></i><i data-at="ne"></i><i data-at="sw"></i><i data-at="se"></i></div>
 </body>

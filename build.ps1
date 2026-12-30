@@ -1,5 +1,5 @@
 # Tests and builds everything for Windows. The result is in dist: the folder VerseSquawk with the client,
-# the same as a .zip, and the server. The last two are the files of a release. With -Quick it does not run the tests.
+# the same as a .zip, the examples as another .zip, and the server. All but the folder are the files of a release. With -Quick it does not run the tests.
 # -What Client or -What Server makes only the one. They have versions of their own.
 param([switch]$Quick, [ValidateSet('All', 'Client', 'Server')][string]$What = 'All')
 $ErrorActionPreference = 'Stop'
@@ -22,12 +22,23 @@ if (Test-Path dist) { Remove-Item dist -Recurse -Force }
 New-Item -ItemType Directory dist | Out-Null
 
 if ($What -ne 'Server') {
-    Invoke-Tool cargo build --release --locked
+    Invoke-Tool cargo build --release --locked --bins --example versesquawk-panel
     $folder = New-Item -ItemType Directory dist/VerseSquawk
     Copy-Item target/release/versesquawk.exe, target/release/versesquawk-terminal.exe $folder
     Copy-Item docs/MANUAL.md, CHANGELOG.md $folder
     # The client also updates from this .zip. The names in it are part of that, see CONTRIBUTING.md.
     Compress-Archive $folder dist/VerseSquawk-windows.zip
+
+    # On its own: people change these files, so no update may touch them.
+    $folder = New-Item -ItemType Directory dist/VerseSquawk-examples/panel
+    Copy-Item target/release/examples/versesquawk-panel.exe, examples/panel/page $folder -Recurse
+    # Outside of the repository, the links need a whole address.
+    $text = (Get-Content examples/README.md -Raw -Encoding UTF8) -replace '(?m)^!\[.*\r?\n\r?\n\*.*\r?\n\r?\n', '' -replace '\]\(\.\./', '](https://github.com/hiaws/VerseSquawk/blob/main/'
+    [IO.File]::WriteAllText("$PSScriptRoot/dist/VerseSquawk-examples/README.md", $text)
+    Copy-Item LICENSE dist/VerseSquawk-examples
+    Copy-Item src/licences.txt dist/VerseSquawk-examples/LICENCES-OF-LIBRARIES.txt
+    Compress-Archive dist/VerseSquawk-examples dist/VerseSquawk-examples.zip
+    Remove-Item dist/VerseSquawk-examples -Recurse
     Write-Host "VerseSquawk $version is in dist."
 }
 if ($What -ne 'Client') {

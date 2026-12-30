@@ -34,6 +34,13 @@ pub struct Friend {
     pub lets: Rights,
 }
 
+impl Friend {
+    /// Their own choice as it goes out.
+    pub fn gets(&self) -> Option<Set> {
+        self.gives.map(Set::with_handle)
+    }
+}
+
 pub struct Identity(StaticSecret);
 
 impl Identity {

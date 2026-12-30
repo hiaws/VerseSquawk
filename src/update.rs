@@ -12,6 +12,7 @@
 //! latest one, so the server looks through the list of tags for its own.
 use crate::signed;
 use sha2::{Digest, Sha256};
+use std::ffi::OsString;
 use std::future::Future;
 use std::io::{Error, ErrorKind, Write};
 use std::path::{Path, PathBuf};
@@ -50,6 +51,9 @@ const PAPERS: [&str; 2] = ["MANUAL.md", "THIRD-PARTY-LICENCES.txt"];
 const CLIENTS: [&str; 2] = ["versesquawk", "versesquawk-terminal"];
 const WORKPLACE: &str = "update-in-progress";
 const OLD: &str = "old-version";
+const WAITS: &str = ".waits";
+/// Between two questions of a server to GitHub.
+const AGAIN: Duration = Duration::from_secs(6 * 3600);
 const PATIENCE: Duration = Duration::from_secs(20);
 const MAX_FILE: u64 = 200 << 20;
 
@@ -111,14 +115,14 @@ impl Site {
 
 // ---- the version
 
-type Version = [u32; 3];
+use crate::fit::Version;
 
-fn numbers(version: &str) -> Option<Version> {
+pub(crate) fn numbers(version: &str) -> Option<Version> {
     let parts: Option<Vec<u32>> = version.split('.').map(|part| part.parse().ok().filter(|_| part.bytes().all(|b| b.is_ascii_digit()))).collect();
     parts?.try_into().ok()
 }
 
-fn in_words([major, minor, patch]: Version) -> String {
+pub(crate) fn in_words([major, minor, patch]: Version) -> String {
     format!("{major}.{minor}.{patch}")
 }
 
@@ -339,8 +343,21 @@ pub fn prepare(program: &str, version: &str, cancel: &AtomicBool, say: impl FnMu
     done.map(|()| package)
 }
 
+/// One other file of the client's release, checked in the same way. It waits in the workplace in `folder`, until the
+/// package is forgotten.
+pub(crate) fn bring(folder: &Path, file: &str, version: &str) -> Result<Package, String> {
+    bring_from(&Site::new(), folder, file, version)
+}
+
+fn bring_from(site: &Site, folder: &Path, file: &str, version: &str) -> Result<Package, String> {
+    let package = Package { folder: folder.into(), files: vec![file.into()], version: version.into(), line: Line::Client };
+    let done = package.load(site, &[(file.into(), file.into())], &AtomicBool::new(false), |_| {});
+    if done.is_err() { package.forget() }
+    done.map(|()| package)
+}
+
 impl Package {
-    fn workplace(&self) -> PathBuf {
+    pub(crate) fn workplace(&self) -> PathBuf {
         self.folder.join(WORKPLACE)
     }
 
@@ -439,7 +456,10 @@ impl Package {
     fn swap(&self, old: &Path, new: &Path) -> Result<(), String> {
         if old.exists() {
             for name in &self.files {
+                let _ = std::fs::remove_file(old.join(format!("{name}{WAITS}")));
                 match std::fs::remove_file(old.join(name)) {
+                    // On Windows, the first server still waits for the one that runs now.
+                    Err(e) if e.kind() == ErrorKind::PermissionDenied && self.line == Line::Server && rename(&old.join(name), &old.join(format!("{name}{WAITS}"))).is_ok() => {}
                     Err(e) if e.kind() != ErrorKind::NotFound => return Err(format!("A program of the version before still runs, or {} cannot be written. Close it and try again.", old.display())),
                     _ => {}
                 }
@@ -473,7 +493,7 @@ impl Package {
 }
 
 /// A virus scanner may still look at a new file.
-fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(crate) fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
     for _ in 0..15 {
         match std::fs::rename(from, to) {
             Err(e) if e.kind() == ErrorKind::PermissionDenied => std::thread::sleep(Duration::from_millis(200)),
@@ -484,14 +504,19 @@ fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 /// Whether it starts on this computer, and is what it should be.
-fn try_out(program: &Path, version: &str) -> Result<(), String> {
+pub(crate) fn try_out(program: &Path, version: &str) -> Result<(), String> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(program, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
     }
+    run_once(program, &["--version".into()], |said| said.trim_end().ends_with(&format!(" {version}")))
+}
+
+/// Runs it to its end, which has to come soon.
+fn run_once(program: &Path, args: &[OsString], good: impl Fn(&str) -> bool) -> Result<(), String> {
     let mut command = Command::new(program);
-    command.arg("--version").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    command.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000); // no window
     let failed = || "The new version does not start on this computer. Nothing has changed.".to_string();
@@ -499,13 +524,44 @@ fn try_out(program: &Path, version: &str) -> Result<(), String> {
     for _ in 0..200 {
         if child.try_wait().map_err(|_| failed())?.is_some() {
             let said = child.wait_with_output().map_err(|_| failed())?;
-            return String::from_utf8_lossy(&said.stdout).trim_end().ends_with(&format!(" {version}")).then_some(()).ok_or_else(failed);
+            return (said.status.success() && good(&String::from_utf8_lossy(&said.stdout))).then_some(()).ok_or_else(failed);
         }
         std::thread::sleep(Duration::from_millis(100));
     }
     let _ = child.kill();
     let _ = child.wait();
     Err(failed())
+}
+
+/// A server's first argument, by which the version before finds out whether this one starts with its settings, and what
+/// it has to say then. Both must stay as they are.
+pub const TRIAL: &str = "--try";
+pub const TRIAL_GOOD: &str = "ready";
+
+/// Not one that somebody is just working on: a release would take its place.
+fn may_replace_itself() -> bool {
+    !cfg!(debug_assertions) || std::env::var_os("VERSESQUAWK_TEST_RELEASES").is_some()
+}
+
+/// Goes on as the program that was just installed, with the same arguments. Returns only if that fails.
+#[cfg(unix)]
+pub fn go_on_as(program: &Path, args: &[OsString]) -> Result<(), String> {
+    // It keeps the number of this process. So a container or a service does not even notice.
+    Err(format!("The new version does not start: {}", std::os::unix::process::CommandExt::exec(Command::new(program).args(args))))
+}
+
+/// Windows cannot put a program in the place of one that runs. So the first one waits for all that follow, and whoever
+/// started it still has a program that runs.
+#[cfg(windows)]
+pub fn go_on_as(program: &Path, args: &[OsString]) -> Result<(), String> {
+    const FOLLOWS: &str = "VERSESQUAWK_SERVER_FOLLOWS";
+    const NEXT: i32 = 75;
+    if std::env::var_os(FOLLOWS).is_some() { std::process::exit(NEXT) }
+    crate::leave_ctrl_c();
+    loop {
+        let end = Command::new(program).args(args).env(FOLLOWS, "1").status().map_err(|e| format!("The new version does not start: {e}"))?;
+        if end.code() != Some(NEXT) { std::process::exit(end.code().unwrap_or(1)) }
+    }
 }
 
 /// `--version` of a program of the client.
@@ -533,6 +589,39 @@ impl Program {
     /// For `--version`, by which the version before checks this one. It must stay the last word.
     pub fn say_version(&self) {
         let _ = writeln!(std::io::stdout(), "{} {}", self.name, self.version);
+    }
+
+    /// For a server: looks for newer versions as long as it runs. With `install`, it gets them as well and returns
+    /// the program that has to go on in place of this one. `args` are those that this one was started with.
+    /// The new one has to start with them, else the old one stays.
+    pub fn stay_new(&self, install: bool, args: &[OsString]) -> PathBuf {
+        let mut said = String::new();
+        loop {
+            if let Ok(Some(version)) = self.look() {
+                let news = format!("Version {version} is out, and this is {}. What is new in it: {}", self.version, self.page(&version));
+                let by_hand = format!("To get it, run: {} update\nThen start the server again.", self.name);
+                let done = if install && may_replace_itself() { self.replace(&version, args) } else { Err(by_hand) };
+                let text = match done {
+                    Ok(program) => {
+                        println!("\n{news}\nIt is installed, and the server starts again with it. The one before is in the folder {OLD}.");
+                        return program;
+                    }
+                    Err(why) => format!("\n{news}\n{why}"),
+                };
+                if text != said { println!("{text}"); said = text }
+            }
+            std::thread::sleep(AGAIN);
+        }
+    }
+
+    fn replace(&self, version: &str, args: &[OsString]) -> Result<PathBuf, String> {
+        let package = prepare(self.name, version, &AtomicBool::new(false), |_| {})?;
+        let trial: Vec<OsString> = std::iter::once(OsString::from(TRIAL)).chain(args.iter().cloned()).collect();
+        if run_once(&package.workplace().join(&package.files[0]), &trial, |said| said.trim_end().ends_with(TRIAL_GOOD)).is_err() {
+            package.forget();
+            return Err("The new version does not start with the settings of this server, so this one goes on. Ask the authors before you install it by hand.".into());
+        }
+        package.install()
     }
 
     /// The command `update` in a terminal.
@@ -716,6 +805,22 @@ mod tests {
     }
 
     #[test]
+    fn another_file_of_a_release_is_checked_in_the_same_way() {
+        let sums = format!("{}  app.zip\n", sum(b"app")).into_bytes();
+        let proof = |seed| ("SHA256SUMS.sig", signed::pretend::sign(seed, Some(5), "9.0.0", &sums).into_bytes());
+        let list = ("SHA256SUMS", sums.clone());
+        let (package, _) = package("app");
+        let folder = package.folder.clone();
+        let bring = |files| bring_from(&site(files), &folder, "app.zip", "9.0.0").map(|package| std::fs::read(package.workplace().join("app.zip")).unwrap());
+        for (files, problem) in [(vec![list.clone(), proof(2), ("app.zip", b"app".to_vec())], "not signed by"), (vec![list.clone(), proof(1), ("app.zip", b"bad".to_vec())], "is damaged"), (vec![list.clone(), proof(1)], "no app.zip")] {
+            assert!(bring(files).unwrap_err().contains(problem));
+            assert!(!package.workplace().exists(), "{problem}");
+        }
+        assert_eq!(bring(vec![list.clone(), proof(1), ("app.zip", b"app".to_vec())]).unwrap(), b"app");
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
     fn a_cancelled_one_ends() {
         let (package, wanted) = package("cancelled");
         let sums = format!("{}  one\n{}  two\n", sum(b"new one"), sum(b"new two")).into_bytes();
@@ -742,6 +847,35 @@ mod tests {
         assert_eq!((read("old-version/one"), read("old-version/two")), ("old one".into(), "old two".into()));
         assert!(!new.exists());
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// On Windows, the first server still runs from the folder of the old ones when the second update comes.
+    #[test]
+    fn a_server_makes_room_for_the_next_old_one() {
+        let (mut package, _) = package("again");
+        (package.line, package.files) = (Line::Server, vec!["one".into()]);
+        let (folder, old) = (package.folder.clone(), package.folder.join(OLD));
+        std::fs::create_dir(&old).unwrap();
+        std::fs::copy(std::env::current_exe().unwrap(), old.join("one")).unwrap();
+        #[cfg(windows)]
+        let mut runs = Command::new(old.join("one")).args(["--ignored", "waits_a_moment"]).stdout(Stdio::null()).spawn().unwrap();
+        std::fs::create_dir(package.workplace()).unwrap();
+        std::fs::write(package.workplace().join("one"), "new one").unwrap();
+        package.install().unwrap();
+        let read = |path: &str| std::fs::read_to_string(folder.join(path)).unwrap();
+        assert_eq!((read("one"), read("old-version/one")), ("new one".into(), "old one".into()));
+        assert_eq!(old.join(format!("one{WAITS}")).exists(), cfg!(windows));
+        #[cfg(windows)]
+        { runs.kill().unwrap(); runs.wait().unwrap(); }
+        std::thread::sleep(Duration::from_millis(300));
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// Only for the test above, which needs a program that runs.
+    #[test]
+    #[ignore]
+    fn waits_a_moment() {
+        std::thread::sleep(Duration::from_secs(20));
     }
 
     /// A .zip like that of a release.

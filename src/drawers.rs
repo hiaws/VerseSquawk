@@ -8,6 +8,7 @@ use crate::crypto::DRAWER;
 use crate::hands::{Lets, HEAD};
 use crate::model::{cut, tidy, Beacon, Choice, Condition, Craft, Intent, Net, Status, System};
 use crate::readout::{self, WORDS};
+use crate::shard::Mark;
 use crate::wire::{self, Also, ALSO, FULL, PLAIN};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -251,6 +252,12 @@ impl Set {
         Set(bits)
     }
 
+    /// The in-game handle goes to every friend, whatever was chosen for them.
+    pub fn with_handle(mut self) -> Set {
+        self.0[HANDLE / 8] |= 1 << (HANDLE % 8);
+        self
+    }
+
     /// What all friends get who have no choice of their own.
     pub fn standard(choice: Choice) -> Set {
         let Choice { handle, ship, condition, place, flight, money, .. } = choice;
@@ -344,6 +351,7 @@ pub struct Given {
     pub status: Option<Status>,
     pub condition: Option<Condition>,
     pub intent: Option<Intent>,
+    pub shard: Option<Mark>,
 }
 
 impl Given {
@@ -352,7 +360,7 @@ impl Given {
         values.resize(ITEMS.len(), None);
         for (at, text) in [(HANDLE, &beacon.handle), (PLACE, &beacon.place), (SHIP, &beacon.ship)] { values[at] = text.clone() }
         for (at, value) in values.iter_mut().enumerate() { if !set.has(at) { *value = None } }
-        Given { set, values, status: beacon.status, condition: beacon.condition.clone(), intent: beacon.intent }
+        Given { set, values, status: beacon.status, condition: beacon.condition.clone(), intent: beacon.intent, shard: beacon.shard }
     }
 }
 
@@ -391,7 +399,7 @@ fn fitting(text: &str, at: usize) -> String {
 /// Always `DRAWER` bytes: what the friend may do, how long the values are, the set, the values, and the beacon without what is a value.
 pub fn write(given: &Given, callsign: &str, also: Option<&Also>, lets: &Lets) -> Result<Vec<u8>, String> {
     let part = |at: usize| given.values.get(at).cloned().flatten().filter(|_| given.set.has(at));
-    let beacon = Beacon { callsign: callsign.into(), handle: part(HANDLE), ship: part(SHIP), place: part(PLACE), status: given.status, condition: given.condition.clone(), intent: given.intent }.tidied();
+    let beacon = Beacon { callsign: callsign.into(), handle: part(HANDLE), ship: part(SHIP), place: part(PLACE), status: given.status, condition: given.condition.clone(), intent: given.intent, shard: given.shard }.tidied();
     let room = DRAWER - HEAD - 2 - BYTES - PLAIN - ALSO;
     let after = given.set.all().filter(|at| *at > SHIP).count();
     let mut values = Vec::new();
@@ -580,7 +588,7 @@ pub(crate) mod tests {
             for at in &long { values[*at] = Some(letter.repeat(ITEMS[*at].max)) }
             values[mode] = Some("quantum navigation".into());
             let set = Set::of(long.iter().copied().chain([mode, place("actor.state.uec_balance")]));
-            let (back, ..) = read_drawer(&write(&Given { set, values, status: None, condition: None, intent: None }, "Ada", None, &Lets::default()).unwrap()).unwrap();
+            let (back, ..) = read_drawer(&write(&Given { set, values, status: None, condition: None, intent: None, shard: None }, "Ada", None, &Lets::default()).unwrap()).unwrap();
             assert_eq!((back.values[mode].as_deref(), back.values[place("actor.state.uec_balance")].as_deref()), (Some("quantum navigation"), Some("7")));
             for at in long.into_iter().filter(|at| *at > SHIP) {
                 let text = back.values[at].as_deref().unwrap();

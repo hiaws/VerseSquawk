@@ -1,0 +1,115 @@
+/* The look. Three colours come from themes.js, everything else is mixed from them here. */
+@font-face { font-family: Oxanium; src: url(oxanium.woff2) format("woff2"); font-weight: 200 800; }
+:root {
+  color-scheme: dark; --bg: #131416; --ink: #eceded; --accent: #c9ced4;
+  --card: color-mix(in srgb, var(--bg) 93%, var(--ink)); --key: color-mix(in srgb, var(--bg) 86%, var(--ink)); --line: color-mix(in srgb, var(--bg) 80%, var(--ink));
+  --dim: color-mix(in srgb, var(--ink) 70%, var(--bg)); --head: color-mix(in srgb, var(--bg) 84%, var(--accent));
+  --bad: #ff9d8a; --alarm: #6d2014; --alarm-ink: #ffe9e4; --wait: #ffd978; --live: #7be389;
+}
+:root.light { color-scheme: light; --bad: #a92a12; --alarm: #b4331b; --alarm-ink: #fff; --wait: #7a5600; --live: #17803a; --card: #fff; }
+* { box-sizing: border-box; min-width: 0; }
+[hidden] { display: none !important; }
+html, body { height: 100%; margin: 0; overflow: hidden; }
+body { display: flex; flex-direction: column; background: var(--bg); color: var(--ink); font: 500 15px/1.35 Oxanium, "Segoe UI", sans-serif; user-select: none; cursor: default; border: 1px solid var(--line); }
+h1, h2, h3, p, ul { margin: 0; padding: 0; font: inherit; list-style: none; }
+button { font: inherit; color: inherit; border: 0; padding: 0; background: none; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+svg { fill: none; stroke: currentColor; stroke-width: 1.5; }
+.bad { color: var(--bad); } .bad:empty { display: none; }
+
+.key { min-height: 36px; padding: 6px 14px; background: var(--key); font-size: 14px; font-weight: 600; clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 8px 100%, 0 calc(100% - 8px)); }
+.key:hover, .bare:hover { background: var(--line); }
+.key.main, .key[aria-pressed=true] { background: var(--accent); color: var(--on-accent, var(--bg)); }
+.bare { flex: none; width: 32px; height: 36px; display: grid; place-items: center; } .bare svg { width: 16px; height: 16px; }
+.bare[aria-pressed=true], .bare[aria-expanded=true] { color: var(--accent); }
+
+/* Title */
+#bar { flex: none; display: flex; align-items: center; gap: 2px; min-height: 48px; padding: 0 6px 0 16px; background: linear-gradient(90deg, var(--head), color-mix(in srgb, var(--head) 55%, var(--bg))); box-shadow: inset 0 -1px color-mix(in srgb, var(--accent) 45%, transparent); }
+#lamp { flex: none; width: 27px; height: 18px; margin-right: 10px; color: var(--dim); } body.live #lamp { color: var(--live); }
+#title { flex: 1; font-size: 17px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#snap { margin-right: 6px; white-space: nowrap; }
+
+/* A faint grid lies behind everything. */
+#all { flex: 1; background: linear-gradient(color-mix(in srgb, var(--accent) 5%, transparent) 1px, transparent 1px) 0 -1px / 28px 28px, linear-gradient(90deg, color-mix(in srgb, var(--accent) 5%, transparent) 1px, transparent 1px) -1px 0 / 28px 28px; overflow-y: auto; padding: 14px 16px 18px; scrollbar-width: thin; scrollbar-color: var(--line) transparent; container: all / inline-size; }
+#made-up { margin-bottom: 12px; color: var(--wait); font-size: 14px; }
+#notice { max-width: 420px; margin: 8vh auto 0; } #notice h2 { font-size: 24px; font-weight: 600; line-height: 1.15; margin-bottom: 8px; } #notice p { color: var(--dim); } #notice .bad { color: var(--bad); }
+#ask { display: grid; gap: 10px; margin-top: 18px; justify-items: start; }
+#key { width: 100%; height: 42px; padding: 0 12px; font: inherit; font-size: 16px; color: var(--ink); background: var(--card); border: 1px solid var(--line); }
+.tick { display: flex; align-items: center; gap: 8px; } input[type=checkbox] { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
+
+/* You: the picture, who and where you are, and how your ship is. */
+#me { position: relative; display: grid; grid-template-columns: 264px 1fr; grid-template-rows: auto 1fr auto; gap: 10px 20px; align-items: start; margin-bottom: 12px; padding: 14px 16px 14px 8px; background: linear-gradient(100deg, color-mix(in srgb, var(--accent) 11%, transparent), color-mix(in srgb, var(--accent) 3%, transparent) 60%); }
+/* Brackets at its corners. */
+#me::before, #me::after { content: ''; position: absolute; width: 14px; height: 14px; border: 2px solid var(--accent); pointer-events: none; } #me::before { top: 0; left: 0; border-width: 2px 0 0 2px; } #me::after { right: 0; bottom: 0; border-width: 0 2px 2px 0; }
+#stage { grid-row: 1 / -1; width: 264px; height: 172px; align-self: center; } #stage[hidden] ~ * { grid-column: 1 / -1; padding-left: 8px; }
+#self h2 { font-size: 26px; font-weight: 600; line-height: 1.1; margin-bottom: 3px; } #self p { color: var(--dim); font-size: 14px; } #self .ship { color: var(--ink); font-size: 15px; } #self .wish { color: var(--accent); }
+#gauges { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 18px; align-self: center; width: 100%; }
+#nets { display: flex; flex-wrap: wrap; gap: 2px 16px; } .net { font-size: 13px; color: var(--dim); white-space: nowrap; } .net::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--line); } .net.on { color: var(--ink); } .net.on::before { background: var(--live); } .net.lost { color: var(--wait); } .net.lost::before { background: var(--wait); }
+
+/* A sign, a name, a number, and a bar of blocks. */
+.sign { width: 15px; height: 15px; flex: none; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; vertical-align: -2px; }
+.gauge { --tone: var(--accent); display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 3px 6px; font-size: 13px; color: var(--dim); } .gauge b { font-weight: 500; } .gauge em { font-style: normal; font-weight: 600; color: var(--ink); } .gauge .sign { color: var(--tone); }
+.gauge i { grid-column: 1 / -1; height: 5px; background: linear-gradient(90deg, var(--tone) var(--full), var(--line) 0); mask: repeating-linear-gradient(90deg, #000 0 5px, #0000 5px 7px); }
+.gauge.warn { --tone: var(--wait); } .gauge.bad { --tone: var(--bad); } .gauge.bad em { color: var(--bad); }
+
+#alarms { position: relative; display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); margin-bottom: 12px; padding-left: 12px; background: var(--alarm); color: var(--alarm-ink); } #alarms li { padding: 8px 12px; font-size: 14px; } #alarms b { font-weight: 700; } #alarms .sign { margin-right: 6px; }
+#alarms::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 8px; background: repeating-linear-gradient(135deg, var(--bad) 0 6px, transparent 6px 12px); animation: beat 1.8s steps(9) infinite; } @keyframes beat { 50% { opacity: .35; } }
+
+#sort { display: flex; gap: 4px; margin-bottom: 4px; }
+
+/* People */
+#people h3 { display: flex; align-items: baseline; gap: 8px; margin: 16px 0 8px; font-size: 16px; font-weight: 600; } #people h3 span { color: var(--dim); font-size: 14px; font-weight: 500; }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 8px; }
+.card { position: relative; display: grid; grid-template-columns: 84px 1fr; gap: 4px 14px; align-content: center; align-items: center; min-height: 104px; padding: 12px 14px; background: linear-gradient(105deg, color-mix(in srgb, var(--accent) 7%, var(--card)), var(--card) 55%); clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 0 100%); }
+.card.bare-one { grid-template-columns: 1fr; min-height: 0; }
+.card.hot { background: linear-gradient(105deg, color-mix(in srgb, var(--card) 35%, var(--alarm)), color-mix(in srgb, var(--card) 72%, var(--alarm)) 70%); } .light .card.hot { background: color-mix(in srgb, #fff 82%, var(--alarm)); }
+.card.hot::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 4px; background: repeating-linear-gradient(135deg, var(--bad) 0 5px, transparent 5px 10px); }
+/* Who has just come, and who was just hit. */
+.card.new { animation: come .7s ease-out; } @keyframes come { from { opacity: 0; transform: translateX(-12px); } } .card.hit .ring { animation: hit .7s ease-out; } @keyframes hit { 0% { filter: brightness(2.6); transform: translateX(-3px); } 25% { transform: translateX(3px); } 50% { transform: translateX(-2px); } }
+.card.lost > * { opacity: .55; }
+.card h4 { margin: 0; font-size: 17px; font-weight: 600; line-height: 1.2; overflow-wrap: anywhere; } .card h4 small { font-size: 13px; font-weight: 500; color: var(--dim); }
+.card p { font-size: 14px; color: var(--dim); overflow-wrap: anywhere; } .card .ship { color: var(--ink); } .card .alert { color: var(--bad); font-weight: 600; } .card .wish { color: var(--accent); } .card p .sign { margin-right: 5px; }
+.broken { display: flex; flex-wrap: wrap; gap: 2px 12px; } .card .broken { color: var(--bad); font-weight: 600; font-size: 13px; }
+.tanks { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 6px; max-width: 260px; } .tanks .gauge i { height: 4px; }
+
+/* The ring: a side of the shield is one arc, the ship in it drains with the hull. On foot it is the health. */
+.ring { --tone: var(--accent); width: 84px; height: 84px; stroke-width: 5; overflow: visible; } .ring.warn { --tone: var(--wait); } .ring.bad { --tone: var(--bad); }
+.ring .back { stroke: var(--line); } .ring .front { stroke: var(--accent); } .ring .front.bad { stroke: var(--bad); } .ring .person { stroke: var(--tone); stroke-width: 1.8; }
+.shape { stroke: none; } .full { stop-color: var(--tone, var(--accent)); } .empty { stop-color: color-mix(in srgb, var(--ink) 26%, var(--card)); }
+.ring text { fill: var(--ink); stroke: none; font: 600 18px Oxanium, "Segoe UI", sans-serif; text-anchor: middle; } .ring.bad text { fill: var(--bad); }
+
+/* The map. What moves all the time moves in steps: a smooth light would keep the graphics card busy beside the game. */
+#map > svg { display: block; width: 100%; margin-top: 4px; stroke-width: 1; } #map > p { color: var(--dim); font-size: 14px; } .systems { display: flex; gap: 4px; margin-top: 10px; } .systems span { margin-left: 7px; opacity: .75; }
+#map ellipse { stroke: var(--accent); opacity: .28; } #map .star { fill: #ffd98a; stroke: none; } #map .glow { fill: #ffd98a; opacity: .16; stroke: none; } .light #map .star { fill: #d98a00; }
+#map .planet { fill: color-mix(in srgb, var(--accent) 55%, var(--bg)); stroke: var(--accent); } #map .station { fill: var(--dim); stroke: none; opacity: .6; }
+#map .spot { stroke: var(--accent); stroke-width: 2; } #map .wave { stroke: var(--accent); transform-box: fill-box; transform-origin: center; animation: wave 3s steps(36) infinite; } #map .hot:is(.spot, .wave) { stroke: var(--bad); } #map .wave.hot { animation: wave 1.5s steps(18) infinite; } @keyframes wave { from { transform: scale(1); opacity: .8; } 80%, to { transform: scale(2.4); opacity: 0; } }
+#map text { fill: var(--dim); stroke: var(--bg); stroke-width: 3px; paint-order: stroke; font: 500 14px Oxanium, "Segoe UI", sans-serif; } #map text.name { fill: var(--accent); font-weight: 600; } #map text.quiet { fill: var(--dim); font-weight: 500; font-size: 13px; } #map text.mate { fill: var(--ink); } #map text.me { fill: var(--ink); font-weight: 700; } #map text.hot { fill: var(--bad); font-weight: 600; }
+.light #map text { stroke-width: 0; }
+
+/* Colours */
+.sheet { position: fixed; z-index: 5; top: 49px; right: 1px; width: min(372px, calc(100% - 2px)); max-height: calc(100% - 50px); overflow-y: auto; padding: 14px; display: grid; gap: 12px; background: var(--key); box-shadow: 0 14px 34px #0008; }
+.sheet .key { background: var(--line); } .sheet .key[aria-pressed=true] { background: var(--accent); }
+.sheet p { font-size: 14px; color: var(--dim); } .sheet h3 { margin-bottom: -6px; font-weight: 600; }
+.choice { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; } .choice.three { grid-template-columns: repeat(3, 1fr); } .choice .key { padding: 6px 4px; }
+.slide { display: grid; grid-template-columns: 1fr auto; } .slide input { grid-column: 1 / -1; width: 100%; height: 26px; margin: 0; accent-color: var(--accent); } .slide output { color: var(--dim); }
+#themes { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 6px; }
+.theme { height: 50px; padding: 0 10px; text-align: left; font-size: 14px; font-weight: 600; color: var(--t-ink); background: linear-gradient(90deg, var(--t-bg) calc(100% - 22px), var(--t-accent) 0); } .theme[aria-pressed=true] { outline: 2px solid var(--ink); outline-offset: 1px; }
+#own { display: flex; align-items: center; justify-content: space-between; } #accent { width: 64px; height: 34px; padding: 2px; border: 1px solid var(--dim); background: none; }
+#side { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; } #side .key { padding: 6px 4px; }
+
+/* Beside another window: one column, small rings, and nothing to move or resize. */
+@container all (max-width: 420px) {
+  .cards { grid-template-columns: 1fr; gap: 6px; } .card { grid-template-columns: 60px 1fr; gap: 2px 12px; min-height: 0; padding: 9px 12px; } .ring { width: 60px; height: 60px; } .ring text { font-size: 22px; } .tanks { display: none; }
+  #me { grid-template-columns: 112px 1fr; gap: 6px 10px; padding: 10px; } #stage { grid-row: auto; width: 112px; height: 84px; } #self h2 { font-size: 19px; } #self p, #self .ship { font-size: 13px; } #gauges, #nets { grid-column: 1 / -1; } #gauges { gap: 6px 14px; } #sort .key, .systems .key { flex: 1; padding: 6px 4px; }
+}
+#fold, #tab { display: none; }
+body:not([data-form=free]) :is(#pin, #low, #edges) { display: none; }
+body[data-form=over] #fold { display: grid; }
+body[data-form=tab] > :not(#tab):not(script) { display: none; }
+body[data-form=tab] #tab { display: flex; flex-direction: column; align-items: center; gap: 10px; width: 100%; height: 100%; padding-top: 14px; background: var(--head); } #tab:hover { background: var(--line); }
+#tab-count { font-size: 18px; font-weight: 700; } .up { writing-mode: vertical-rl; font-size: 14px; font-weight: 600; } body[data-form=tab] #tab.hot { background: var(--alarm); color: var(--alarm-ink); }
+
+#edges i { position: fixed; z-index: 9; } #edges [data-at=n], #edges [data-at=s] { left: 8px; right: 8px; height: 5px; cursor: ns-resize; } #edges [data-at=w], #edges [data-at=e] { top: 8px; bottom: 8px; width: 5px; cursor: ew-resize; }
+#edges [data-at=n], #edges [data-at=nw], #edges [data-at=ne] { top: 0; } #edges [data-at=s], #edges [data-at=sw], #edges [data-at=se] { bottom: 0; } #edges [data-at=w], #edges [data-at=nw], #edges [data-at=sw] { left: 0; } #edges [data-at=e], #edges [data-at=ne], #edges [data-at=se] { right: 0; }
+#edges [data-at=nw], #edges [data-at=se] { width: 9px; height: 9px; cursor: nwse-resize; } #edges [data-at=ne], #edges [data-at=sw] { width: 9px; height: 9px; cursor: nesw-resize; }
+.still *, .still *::before { animation: none !important; }

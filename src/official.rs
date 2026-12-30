@@ -153,6 +153,7 @@ mod tests {
             callsign: "Ada".into(), handle: Some("Ada_L".into()), ship: Some("Drake Cutlass Black".into()), place: Some("Stanton > Hurston".into()), status: Some(Status::Flying),
             condition: Some(Condition { hp: Some(87), role: Some(Role::Pilot), alert: None, craft: Some(craft) }),
             intent: None,
+            shard: None,
         };
         let f = frame(&full, &ABOUT);
         for (path, value) in [

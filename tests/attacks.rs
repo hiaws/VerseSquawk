@@ -12,6 +12,7 @@ use versesquawk::stations::{Call, Visit, SEALED_CALL, SLOT};
 use versesquawk::squad::{room_of, About, Change, Heard, Newcomer, Secrets, Squad};
 use versesquawk::model::{Beacon, Net};
 use versesquawk::relay::{kind, serve, Certificate, Rules, MAX_FRAME};
+use versesquawk::overture::{Note, Slip};
 use versesquawk::roster::{Ear, Roster};
 
 async fn start(scheme: &str, cloudflare: bool) -> Server {
@@ -331,7 +332,7 @@ async fn an_address_has_a_limit_and_strangers_get_nothing() {
 #[tokio::test]
 async fn the_api_answers_only_with_the_passphrase_and_only_to_this_computer() {
     use versesquawk::api;
-    let group = api::Group { net: Net::Tacnet, roster: Roster::default(), me: Some(([1; 32], Beacon { callsign: "Ada".into(), ..Beacon::default() })), server: "x:1".into(), connected: true, silent: 0, away: 0, session: None, lead: None };
+    let group = api::Group { net: Net::Tacnet, roster: Roster::default(), me: Some(([1; 32], Beacon { callsign: "Ada".into(), ..Beacon::default() })), server: "x:1".into(), connected: true, silent: 0, away: 0, session: None, lead: None, shard: None };
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let board = api::Board::default();
@@ -666,12 +667,12 @@ fn a_key_does_not_show_in_the_room() {
     assert_ne!(Group::new(key).room(), &key);
 }
 
-/// Two who are tuned in, and a third who has the shard's id and sits in the room, but says no hello. And a
+/// Two who are tuned in, and a third who sits in the room, but says no hello. And a
 /// server that gives everything to everybody.
 #[tokio::test]
 async fn on_all_stations_a_key_reaches_only_its_listener() {
     let server = server().await;
-    let group = Group::stations(&server.fingerprint, "made_up_1").unwrap();
+    let group = Group::stations(&server.fingerprint);
     let (ada, bob, eve) = (Session::new(), Session::new(), Session::new());
     let now = Instant::now();
     let (mut adas, mut bobs, mut eves) = (Visit::new(ada.id(), now), Visit::new(bob.id(), now), Visit::new(eve.id(), now));
@@ -698,6 +699,17 @@ async fn on_all_stations_a_key_reaches_only_its_listener() {
     assert!(matches!(bobs.take(&group, &id, &key), Call::Early));
     let (_, message) = hear(&mut b, kind::MESSAGE).await;
     assert!(matches!(bobs.hear(&group, &id, &message), Call::Message(Message::State(state)) if state.beacon.callsign == "Ada"));
+    // Something for Bob alone goes the same way. The server takes it for a key, and so does Eve's program.
+    let slip = Slip { number: 7, note: Note::Ask("Ada_L".into()) };
+    let sealed = adas.slip(&bob.id(), &slip).unwrap();
+    assert_eq!(sealed.len(), keys.len());
+    a.write(kind::KEYS, &[&sealed]).await.unwrap();
+    let (id, slot) = hear(&mut b, kind::KEYS).await;
+    assert_eq!(bobs.read_slip(&id, &slot), Some(slip));
+    // The server cannot say that it is from somebody else, or change it.
+    let mut broken = slot.clone();
+    broken[30] ^= 1;
+    assert!(bobs.read_slip(&eve.id(), &slot).is_none() && bobs.read_slip(&id, &broken).is_none());
     // Eve has heard both hellos and the message, but no key.
     let mut heard = Vec::new();
     while let Ok(Some(frame)) = timeout(Duration::from_millis(300), e.from.recv()).await { heard.push(frame) }
@@ -731,7 +743,8 @@ async fn nobody_gets_into_a_private_server_without_its_pass() {
     for (kind, body) in [(kind::WAIT, &[][..]), (kind::JOIN, &[0; 128]), (kind::PASS, &old), (kind::PASS, &[])] {
         let mut tls = bare_link(&server).await;
         let (first, challenge) = versesquawk::relay::read_frame(&mut tls).await.unwrap();
-        assert_eq!((first, challenge.len(), challenge[32]), (kind::CHALLENGE, 33, 1));
+        // It says its version as well, so that a program that is too old learns why it does not get in. Nothing else.
+        assert_eq!((first, challenge[32], &challenge[33..]), (kind::CHALLENGE, 1, &Rules::default().about.write()[..]));
         tls.write_all(&versesquawk::relay::frame(kind, &[body])).await.unwrap();
         tls.flush().await.unwrap();
         assert_eq!(versesquawk::relay::read_frame(&mut tls).await.unwrap(), (kind::PRIVATE, vec![]));
@@ -796,12 +809,12 @@ async fn one_member_cannot_flood_the_changes() {
     assert!(all(&mut b).await.1);
     assert!(!all(&mut a).await.1);
     // After a restart Bob is first, and tries to push out what Ada needs: with large changes, and with many.
-    for (server, count, size) in [(&servers[1], 7, 48_000), (&servers[2], 300, 1)] {
+    for (server, count, size) in [(&servers[1], 12, 48_000), (&servers[2], 300, 1)] {
         let mut b = back(server, name, &bob, &two).await;
         assert_eq!(next(&mut b).await.unwrap().0, kind::JOINED);
         for n in 0..count { if b.change(bob.epoch() + n, None, &vec![0; size], &[]).await.is_err() { break } }
         let (frames, ended) = all(&mut b).await;
-        assert!(ended && frames.iter().filter(|(kind, _)| *kind == kind::CHANGE).count() < 100);
+        assert!(ended && frames.iter().filter(|(kind, _)| *kind == kind::CHANGE).count() < 200);
         let (frames, ended) = all(&mut back(server, name, &ada, &one).await).await;
         assert!(!ended && frames.contains(&(kind::JOINED, vec![1])));
     }

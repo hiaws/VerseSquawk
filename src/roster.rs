@@ -172,7 +172,7 @@ impl Roster {
                 None => (before.map(|member| member.beacon.clone()).unwrap_or_default(), None),
             },
             // Whatever else somebody puts in there does not belong on this net.
-            Net::Stations => (Beacon { callsign: beacon.callsign, place: beacon.place, intent: beacon.intent, ..Beacon::default() }, None),
+            Net::Stations => (Beacon { callsign: beacon.callsign, place: beacon.place, intent: beacon.intent, shard: beacon.shard, ..Beacon::default() }, None),
         };
         // Anybody can name the id of a stranger there. Only the stranger can sign for it.
         let also = also.filter(|also| also.is_true(room, from)).map(|also| also.id).or(before.and_then(|member| member.also));
@@ -415,7 +415,7 @@ mod tests {
         let sealed = group.seal(&eve, &Message::State(State { number: 1, time_ms: 5, mark: random(), for_friends: vec![], beacon: beacon.clone(), also: Some(Session::new().vouch(group.room(), &eve.id())) })).unwrap();
         hear(&mut roster, &group, &Ear { net: Net::Stations, circle: None }, &eve.id(), &sealed, 5, now).unwrap();
         let member = &roster.members[&eve.id()];
-        assert_eq!((&member.beacon, member.also), (&Beacon { callsign: beacon.callsign, place: beacon.place, intent: beacon.intent, ..Beacon::default() }, None));
+        assert_eq!((&member.beacon, member.also), (&Beacon { callsign: beacon.callsign, place: beacon.place, intent: beacon.intent, shard: beacon.shard, ..Beacon::default() }, None));
         assert!(beacon.intent.is_some());
         roster.away(&eve.id());
         assert!(roster.members[&eve.id()].is_lost(now));

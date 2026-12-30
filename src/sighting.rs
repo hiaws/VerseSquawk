@@ -183,7 +183,7 @@ impl Sighting {
         self.frame.clone()
     }
 
-    /// Not sent as it is, see `Group::stations`. The log comes first, so that everybody gets it from the
+    /// Not sent as it is, see `shard`. The log comes first, so that everybody gets it from the
     /// same place.
     pub fn shard(&self) -> Option<&str> {
         if self.logged.is_some() { return self.logged.as_deref() }
@@ -268,6 +268,7 @@ pub fn words(seen: Option<&Sighting>, net: Net, callsign: &str, choice: Choice, 
         status: Some(seen.map_or(Status::NoSignal, Sighting::status)),
         condition: playing.map(Sighting::condition),
         intent: playing.and(intent),
+        shard: None, // depends on who says it, see `shard`
     };
     let beacon = whole.only(choice, Some(seen.map_or(Status::NoSignal, Sighting::about)));
     match net {
@@ -465,12 +466,12 @@ impl Ending {
     pub fn text(self) -> &'static str {
         match self {
             Ending::WrongPassphrase => "The game refused the telemetry passphrase.",
-            Ending::NotRunning => "The game does not answer. Is it running, with Game Telemetry set to Yes in Options > Comms, FOIP, VR & Head Tracking?",
+            Ending::NotRunning => "No answer from the game. Is it running with Game Telemetry set to Yes in Options > Comms, FOIP, VR & Head Tracking?",
             Ending::Closed => "The game ended the telemetry.",
             Ending::SwitchedOff => "Game Telemetry is off. Set it to Yes in Options > Comms, FOIP, VR & Head Tracking.",
             Ending::NoPassphrase => "The telemetry passphrase cannot be read from the game's settings.",
-            Ending::NotTheGame => "Another program listens on the port of the game's telemetry. It did not get your passphrase.",
-            Ending::Unreadable => "The game sent something that this version cannot read.",
+            Ending::NotTheGame => "Another app is using the game's telemetry port. It did not get your passphrase.",
+            Ending::Unreadable => "This version cannot read the game's data.",
         }
     }
 }
@@ -483,7 +484,7 @@ impl Ending {
             Ending::WrongPassphrase => "The game has another passphrase",
             Ending::NoPassphrase => "The game's passphrase is not known",
             Ending::SwitchedOff => "Telemetry is off in the game's options",
-            Ending::NotTheGame => "Another program is on the game's port",
+            Ending::NotTheGame => "Another app uses the game's port",
             Ending::Unreadable => "This version cannot read the game",
         }
     }
@@ -622,9 +623,9 @@ mod tests {
     fn the_tacnet_gets_what_belongs_to_it_and_what_was_chosen() {
         let s = Sighting::from_frame(&frame()).unwrap();
         let craft = r#"{"hull":90,"shields":[100,50],"hydrogen":40,"quantum":100,"mode":"NAV","decoys":50,"noise":10,"warnings":["power"]"#;
-        // Friends always get the handle, and nobody else does.
-        assert_eq!(json(&words(Some(&s), Net::Tacnet, "Ada", NOTHING, None)), (r#"{"callsign":"Ada"}"#.into(), Some(r#"{"handle":"Ada_L"}"#.into())));
-        let get = |s: &Sighting, choice| json(&words(Some(s), Net::Tacnet, "Ada", choice, None)).0;
+        // The handle always goes along.
+        assert_eq!(json(&words(Some(&s), Net::Tacnet, "Ada", NOTHING, None)), (r#"{"callsign":"Ada","handle":"Ada_L"}"#.into(), Some(r#"{"handle":"Ada_L"}"#.into())));
+        let get = |s: &Sighting, choice| json(&words(Some(s), Net::Tacnet, "Ada", choice, None)).0.replace(r#""handle":"Ada_L","#, "").replace(r#","handle":"Ada_L""#, "");
         assert_eq!(get(&s, Choice { ship: true, condition: true, ..NOTHING }), format!(r#"{{"callsign":"Ada","ship":"Cutlass","status":"quantum travel","condition":{{"hp":82,"role":"pilot","craft":{craft}}}}}}}"#));
         // The one does not give away the other.
         let (ship, condition) = (Choice { ship: true, ..NOTHING }, Choice { condition: true, ..NOTHING });
@@ -674,8 +675,8 @@ mod tests {
     fn iff_says_nothing_to_strangers() {
         let s = Sighting::from_frame(&frame()).unwrap();
         let get = |choice| { let (all, friends) = json(&words(Some(&s), Net::Iff, "Ada", choice, None)); assert_eq!(all, "{}"); friends.unwrap() };
-        assert_eq!(get(NOTHING), r#"{"callsign":"Ada"}"#);
-        assert_eq!(get(Choice { handle: true, ship: true, place: true, ..NOTHING }), r#"{"callsign":"Ada","handle":"Ada_L","ship":"Cutlass","place":"Stanton > Hurston"}"#);
+        assert_eq!(get(NOTHING), r#"{"callsign":"Ada","handle":"Ada_L"}"#);
+        assert_eq!(get(Choice { ship: true, place: true, ..NOTHING }), r#"{"callsign":"Ada","handle":"Ada_L","ship":"Cutlass","place":"Stanton > Hurston"}"#);
         assert!(get(ALL).contains(r#""status":"quantum travel","condition":{"hp":82,"role":"pilot","craft":{"hull":90"#));
     }
 

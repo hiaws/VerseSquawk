@@ -88,7 +88,7 @@ jobs:
             printf '%s\n' 'Only for those who run a server. Players do not need it.' '' 'Whoever has 0.7.0 or newer gets it with `versesquawk-server update`, and then starts the server again.' '' 'See CHANGELOG.md for what is new.' > ../notes
           else
             title="VerseSquawk $GITHUB_REF_NAME"
-            printf '%s\n' 'Players download **VerseSquawk-windows.zip** and unpack it. Whoever has 0.5.2 or newer gets the next versions with *Update now*. For Linux there is a client for the terminal.' '' 'See CHANGELOG.md for what is new.' > ../notes
+            printf '%s\n' 'Players download **VerseSquawk-windows.zip** and unpack it. Whoever has 0.5.2 or newer gets the next versions with *Update now*. For Linux there is a client for the terminal.' '' '**VerseSquawk-examples.zip** has a panel for your second screen, with an overlay for the game. It also snaps to Spooner Systems, and is a start for your own app. You can get it in VerseSquawk, too, under *Settings > Apps*.' '' 'See CHANGELOG.md for what is new.' > ../notes
           fi
           # Only a client's release may ever be the latest one: the clients look there. publish.ps1 does that.
           gh release create "$GITHUB_REF_NAME" * --repo "$GITHUB_REPOSITORY" --draft --latest=false --verify-tag --title "$title" --notes-file ../notes

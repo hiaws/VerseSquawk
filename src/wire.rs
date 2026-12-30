@@ -3,6 +3,7 @@
 //! protocol. Only at the end something can be added: older versions do not look at it, and what they send has
 //! nothing but zeros there. See docs/MESSAGES.md.
 use crate::codes::Key;
+use crate::shard::MARK;
 use crate::model::{Activity, Alert, Beacon, Call, Condition, Craft, Intent, Mode, Role, Status, System};
 
 const NONE: u8 = u8::MAX;
@@ -24,11 +25,12 @@ pub struct Also {
 pub const ALSO: usize = 32 + 64;
 /// The most that `write` makes of a beacon with everything in it, and of one without a condition. Both
 /// without an `Also`.
-pub const FULL: usize = 1 + 49 + 33 + 65 + 129 + 1 + 1 + 3 + 1 + 1 + 1 + FACES + 2 + 1 + 2 + 2 + 1 + 65 + 4 + INTENT;
-pub const PLAIN: usize = 1 + 49 + 33 + 65 + 129 + 1 + 1 + INTENT;
+pub const FULL: usize = 1 + 49 + 33 + 65 + 129 + 1 + 1 + 3 + 1 + 1 + 1 + FACES + 2 + 1 + 2 + 2 + 1 + 65 + 4 + LATE;
+pub const PLAIN: usize = 1 + 49 + 33 + 65 + 129 + 1 + 1 + LATE;
 /// The same with nothing but the handle.
-pub const HANDLE: usize = 1 + 1 + 33 + 1 + 1 + 1 + 1 + INTENT;
-const INTENT: usize = 2;
+pub const HANDLE: usize = 1 + 1 + 33 + 1 + 1 + 1 + 1 + LATE;
+/// What was added at the end after 0.7.0: the status that the player sets, and the mark of the shard.
+const LATE: usize = 2 + MARK;
 
 struct Writer(Vec<u8>);
 
@@ -91,6 +93,7 @@ pub fn write(beacon: &Beacon, also: Option<&Also>) -> Vec<u8> {
     let Intent { call, activity } = beacon.intent.unwrap_or_default();
     to.late(call, &Call::ALL);
     to.late(activity, &Activity::ALL);
+    to.0.extend(beacon.shard.unwrap_or_default());
     to.0
 }
 struct Reader<'a>(&'a [u8]);
@@ -139,7 +142,7 @@ impl Reader<'_> {
 pub fn read(bytes: &[u8]) -> Option<(Beacon, Option<Also>)> {
     let mut from = Reader(bytes);
     let also = if from.byte()? != 0 { Some(Also { id: from.part()?, proof: from.part()? }) } else { None };
-    let mut beacon = Beacon { callsign: from.text()?.unwrap_or_default(), handle: from.text()?, ship: from.text()?, place: from.text()?, status: from.one(&STATUS, Status::Unknown)?, condition: None, intent: None };
+    let mut beacon = Beacon { callsign: from.text()?.unwrap_or_default(), handle: from.text()?, ship: from.text()?, place: from.text()?, status: from.one(&STATUS, Status::Unknown)?, condition: None, intent: None, shard: None };
     if from.byte()? != 0 {
         let mut condition = Condition { hp: from.percent()?, role: from.one(&ROLES, Role::Unknown)?, alert: from.one(&ALERTS, Alert::Unknown)?, craft: None };
         if from.byte()? != 0 {
@@ -156,6 +159,7 @@ pub fn read(bytes: &[u8]) -> Option<(Beacon, Option<Also>)> {
         beacon.condition = Some(condition);
     }
     beacon.intent = Some(Intent { call: from.late(&Call::ALL), activity: from.late(&Activity::ALL) });
+    beacon.shard = from.part().filter(|mark| *mark != [0; MARK]);
     Some((beacon.tidied(), also))
 }
 
@@ -175,6 +179,7 @@ pub(crate) mod tests {
             callsign: wide(MAX_CALLSIGN_BYTES), handle: Some(wide(MAX_HANDLE)), ship: Some(wide(MAX_SHIP)), place: Some(wide(MAX_PLACE)), status: Some(Status::NoSignal),
             condition: Some(Condition { hp: Some(100), role: Some(Role::Crew), alert: Some(Alert::Damage), craft: Some(craft) }),
             intent: Some(Intent { call: Some(Call::Busy), activity: Some(Activity::Roleplay) }),
+            shard: Some([9; MARK]),
         }
     }
 
@@ -198,10 +203,10 @@ pub(crate) mod tests {
     fn a_status_from_another_version_is_left_out() {
         let full = longest();
         let bytes = write(&full, None);
-        let old = Beacon { intent: None, ..full.clone() };
+        let old = Beacon { intent: None, shard: None, ..full.clone() };
         // Up to 0.7.0 nothing or zeros are there, and a newer version may have words of its own.
         for end in [vec![], vec![0; 9], vec![0, 0], vec![200, 99]] {
-            assert_eq!(read(&[&bytes[..bytes.len() - INTENT], &end].concat()), Some((old.clone(), None)));
+            assert_eq!(read(&[&bytes[..bytes.len() - LATE], &end].concat()), Some((old.clone(), None)));
         }
         let half = Beacon { intent: Some(Intent { call: Some(Call::Lfg), activity: None }), ..Beacon::default() };
         assert_eq!(read(&write(&half, None)), Some((half, None)));
@@ -211,7 +216,7 @@ pub(crate) mod tests {
     #[test]
     fn a_broken_one_does_no_harm() {
         let bytes = write(&longest(), None);
-        (0..bytes.len() - INTENT).for_each(|end| assert_eq!(read(&bytes[..end]), None, "{end}"));
+        (0..bytes.len() - LATE).for_each(|end| assert_eq!(read(&bytes[..end]), None, "{end}"));
         for at in 0..bytes.len() {
             let mut other = bytes.clone();
             other[at] = other[at].wrapping_add(200);

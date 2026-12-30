@@ -164,7 +164,7 @@ impl Ally {
             if differ {
                 *self.strikes.entry(talk.with).or_default() += 1;
             }
-            let why = if differ { "The numbers were not the same, so you did not add them. Somebody may sit in between." } else { "Not added." };
+            let why = if differ { "The numbers do not match, so nobody was added. The connection may be intercepted." } else { "Not added." };
             self.talk = None;
             return (vec![Step::No], Some(Sight::Over(why)));
         }
@@ -184,7 +184,7 @@ impl Ally {
 
     /// `from` said this to us. The squad has made sure that it was them.
     pub fn hear(&mut self, mine: &Identity, me: &Key, from: &Key, step: Step) -> Said {
-        const BROKEN: Sight = Sight::Over("It did not fit, so you did not add them. Somebody may sit in between and try to pass for one of you.");
+        const BROKEN: Sight = Sight::Over("The check failed, so nobody was added. The connection may be intercepted.");
         let current = self.talk.as_mut().filter(|talk| talk.with == *from);
         let result: Option<Said> = match (step, current) {
             (Step::Ask { promise }, None) => {
@@ -235,7 +235,7 @@ impl Ally {
             (Step::More, Some(talk)) => return (talk.show(mine), None),
             (Step::More, None) => return (self.done.as_ref().filter(|(with, _)| with == from).map(|(_, steps)| steps.clone()).unwrap_or_default(), None),
             (Step::No, Some(talk)) => {
-                let why = if talk.shared.is_some() { "They did not confirm the number, so you did not add them." } else { "They did not accept." };
+                let why = if talk.shared.is_some() { "They did not confirm the number, so nobody was added." } else { "They did not accept." };
                 Some((vec![], Some(Sight::Over(why))))
             }
             (_, None) => return (vec![], None),

@@ -2,7 +2,7 @@
 
 # VerseSquawk
 
-VerseSquawk reads Star Citizen's own telemetry and shows your friends and your squad live what you fly, how you are doing and where you are, as much of it as you choose. What you send to your squad and your friends is end-to-end encrypted: the server in between passes your messages on, but cannot read them. Strangers on your shard see your callsign, and more only if you want: that part is public.
+VerseSquawk reads Star Citizen's own telemetry and shows your friends and your squad live what you fly, how you are doing and where you are, as much of it as you choose. What you send to your squad and your friends is end-to-end encrypted: the server in between passes your messages on, but cannot read them. Strangers on the same server see your callsign, and more only if you want: that part is public.
 
 > [!IMPORTANT]
 > **This is a prototype.** What has not been tested yet is listed [below](#not-tested-yet).
@@ -15,8 +15,8 @@ VerseSquawk reads Star Citizen's own telemetry and shows your friends and your s
 
 ## What it does
 
-- **Three groups, one window.** Friends, your squad and strangers on your shard. For each you choose what they get, in one table.
-- **See who is there.** Ship, health, hull, shields, alerts and the place, as far as they share it. Who needs help is red and comes first.
+- **Three groups, one window.** Friends, your squad and strangers on the same server. For each you choose what they get, in one table.
+- **See who is there.** Ship, health, hull, shields, alerts and the place, as far as they share it. Who needs help is red and comes first. Who is on another shard is greyed and marked *Different shard*.
 - **Join a squad with a short code.** Read out something like `K7M2Q-83TF`, and they are in. They need the server's code too, but only once.
 - **Find your friends.** Friends see each other on any server they share, without a squad code. For each one you can choose something else, up to everything the game says about you.
 - **Know what you send.** Green means that somebody can see it now. *Read all* has the exact list.
@@ -24,22 +24,24 @@ VerseSquawk reads Star Citizen's own telemetry and shows your friends and your s
 - **Change it while it runs.** What you switch off stops at once. What you switch on waits for one click on *Refresh uplink*.
 - **Pick up where you left off.** At the next start, one hold brings back what you last had on air.
 - **Be on several servers.** Up to 5 at once, such as your org's and a friend's. Each gets a name from you, a squad and choices of its own.
-- **Ask your AI.** "Who in my squad needs help?" An AI program on your computer, such as Claude, can read who is there through a built-in MCP server. It only reads. It usually sends what it reads to the company behind it, so connecting one is up to you.
-- **Build on it.** A read-only API, always open on your own computer, offers your contacts in the shape of the game's telemetry. A demo mode fills it with as many made-up players as you like, so you can test an overlay alone. A mirror passes on your own telemetry unchanged, so tools made for the game work with it as they are.
-- **Switch it from elsewhere.** If you allow it, other programs on your computer, such as one for a Stream Deck, can start and stop what you have started once yourself.
+- **Ask your AI.** "Who in my squad needs help?" An AI app on your computer, such as Claude, can see who is online through a built-in MCP server. It usually sends what it reads to its provider, so connecting one is up to you.
+- **Build on it.** A read-only API, always open on your own computer, offers your contacts in the shape of the game's telemetry. A demo mode fills it with as many made-up players as you like, so you can test an overlay alone. A mirror passes on your own telemetry and the game's actions unchanged, so tools made for the game work with it as they are. A [panel for your second screen, with an overlay](examples/README.md), shows how: get it with a click under *Settings > Apps*. You can change its look without programming tools.
+- **Switch it from elsewhere.** If you allow it, apps on your computer, such as one for a Stream Deck, can stop your uplink and restart what you started yourself.
 - **Stay up to date.** Client and server tell you about a new version, and install it when you say so.
 
-From the game it reads only the telemetry, the passphrase for it from the game's settings, and the shard from the game's log. It never presses anything in the game by itself. Only if you switch it on in the mirror, other programs on your computer can.
+From the game it reads only the telemetry, the passphrase for it from the game's settings, and the shard from the game's log. It never presses anything in the game by itself. Apps on your computer can use the game's actions through the mirror, if you have switched these on in the game.
 
 ## Who gets what
 
 | | Who they are | Always sent | You choose |
 |---|---|---|---|
-| **Friends** | Only people who added each other | Callsign | Name, ship, condition, place, status, flight and weapons, money and record. For each friend also something else |
-| **Squad** | Everyone who came in with the squad code, up to 32 people | Callsign. Your name, sealed for friends | Name, ship, condition, place, status |
-| **Strangers** | Everyone with VerseSquawk on your shard and server, up to 100 people | Callsign | Place, status |
+| **Friends** | Only people who added each other | Callsign, in-game name | Ship, condition, place, status, flight and weapons, money and record. For each friend also something else |
+| **Squad** | Everyone who came in with the squad code, up to 100 people | Callsign, in-game name | Ship, condition, place, status |
+| **Strangers** | Everyone with VerseSquawk on the same server, on any shard, up to 100 people | Callsign | Place, status |
 
-For strangers, VerseSquawk looks up your shard in the game's log. In the menu you are on none, and they follow once you enter the game world. The shard's ID never leaves your computer. On another shard, strangers see you only after another click.
+All of them also see whether you are on their shard, but not which one it is. VerseSquawk looks it up in the game's log. The ID itself never leaves your computer, only a mark made from it. In the menu you are on no shard.
+
+**A squad with a stranger:** click *Squad* beside them. They see your in-game name first, and you see theirs once they accept. Both of you hold a button for it, and nobody has to read out a code.
 
 Inside, these are three separate connections: IFF, Tacnet and All stations. The API, the terminal client and the rest of this page call them that.
 
@@ -51,21 +53,21 @@ Inside, these are three separate connections: IFF, Tacnet and All stations. The 
 
 Two things save you a hold, and *Read all* names both:
 
-- **The game is back within 2 minutes,** for example after a crash. The uplink goes on by itself, with a sound. For strangers only on the same shard.
-- **Other programs,** only if you have switched that on. They can start again what you have started, until you stop it or close VerseSquawk.
+- **The game is back within 2 minutes,** for example after a crash. The uplink goes on by itself, with a sound.
+- **Apps on your computer,** only if you have switched that on. They can restart what you started, until you stop it or close VerseSquawk.
 
 ## Security
 
 Each message is sealed in layers. Every stop on the way can open only the layer that is meant for it. Anyone can run a server, with or without a CDN in front, so neither of them gets the keys to read you.
 
-![Diagram: a message is sealed with HTTPS, the server's own TLS, the squad key and the friends' key. An optional CDN or proxy opens only HTTPS, the server only its own TLS. Squad members open the squad key and read the callsign and, if chosen, ship, condition and place. Only friends open the last layer with the in-game handle.](docs/images/security.png)
+![Diagram: a message is sealed with HTTPS, the server's own TLS, the squad key and the friends' key. An optional CDN or proxy opens only HTTPS, the server only its own TLS. Squad members open the squad key and read the callsign, the in-game name and, if chosen, ship, condition and place. Only friends open the last layer, by which they recognise each other.](docs/images/security.png)
 
 | Layer | Protects against | Built with |
 |---|---|---|
 | **HTTPS** | Others on your network. Used if the server's address starts with `https` | TLS |
 | **Server's own TLS** | A CDN or proxy in front, or anyone who poses as the server | TLS 1.3 with a pinned, self-signed certificate |
 | **Squad key** | The server, and people who are not in the squad | MLS (RFC 9420) through OpenMLS |
-| **Listeners' keys**, on All stations | Recordings, and everybody who is not tuned in. Not strangers on your shard: see below | A new key for each listener and transmission (X25519), in a room worked out from the shard's ID (Argon2id) |
+| **Listeners' keys**, on All stations | Recordings, and everybody who is not tuned in. Not strangers on the server: see below | A new key for each listener and transmission (X25519) |
 | **Friends' key** | Squad members who are not your friends | X25519 and XChaCha20-Poly1305 |
 | **Signature** | Squad members who pretend to be you | Ed25519, with a temporary key |
 
@@ -98,7 +100,7 @@ Everything between newcomer and member goes through the server.
 
 ### What the server still knows
 
-It sees internet addresses, times, temporary IDs, and who is in a squad together. Because messages go out when something changes, many in a short time look like a fight. It could also hold messages back. As built, it keeps squads in memory only and writes no log. So that a squad outlives a restart, its members keep a note signed by the server that says who is in it, and show it afterwards. The note has no key in it. Only its certificate, with the key to it, is on its disk, and the secret of a private server. Whoever runs a changed server could record what it sees, but still not read your messages.
+It sees internet addresses, times, the version of each client, temporary IDs, and who is in a squad together. Because messages go out when something changes, many in a short time look like a fight. It could also hold messages back. As built, it keeps squads in memory only and writes no log. So that a squad outlives a restart, its members keep a note signed by the server that says who is in it, and show it afterwards. The note has no key in it. Only its certificate, with the key to it, is on its disk, and the secret of a private server. Whoever runs a changed server could record what it sees, but still not read your messages.
 
 A CDN or proxy sees internet addresses, times and amounts of data.
 
@@ -106,9 +108,11 @@ A CDN or proxy sees internet addresses, times and amounts of data.
 
 **Nobody outside the project has reviewed the encryption.** OpenMLS had an outside audit, the `spake2` library did not, and the combination is our own. Our own audit of version 0.4 found 17 weak points. Version 0.5 fixes most of them. What remains:
 
-- **All stations is public.** Whoever learns the ID of a shard can listen, without being on it. Everybody on a shard can find out its ID. You see how many listen, and nobody can open later what was said before they came.
-- A dishonest server that knows the shard's ID could put its own keys in the place of the listeners' on All stations, and read along unseen.
+- **All stations is public.** Everybody on the server can listen, on any shard, and so can the server's owner. You see how many listen, and nobody can open later what was said before they came.
+- **Your shard can be guessed.** Whoever sees you and tries out all shard IDs, slowly on purpose, can find out which one you are on. A changed program can also claim to be on another one.
+- A dishonest server could put its own keys in the place of the listeners' on All stations, and read along unseen.
 - **Anybody can take any callsign.** VerseSquawk marks copies of your friends' and your squad's callsigns, but only friends are really recognised.
+- **In-game names cannot be verified,** also when a stranger asks you for a squad.
 - **Every member of a squad can let others in,** and pass the code on. Only who has been in it the longest can take others out. The server says who that is, so a dishonest one could name somebody else, or shut members out by itself. It still cannot read anything or let anybody in.
 - A dishonest server can hide that somebody has left, or not take them out. They can then go on reading. The clients notice after about 8 minutes and say so.
 - A member with a changed program can throw another one out of the squad by a broken key change. They can come back with the code.
@@ -147,7 +151,7 @@ For a server that others can reach, or only those whom you give its code (`--pri
 
 The client asks GitHub every 15 minutes whether there is a newer version, and the server every 6 hours. GitHub sees your internet address then, and nothing else about you. You can switch it off: in the client's settings, for the server with `--no-update-check`.
 
-Nothing is installed by itself, and nothing without the signature of the project's own security key. So the GitHub account alone is not enough to send you a program. In the client you click *Update now*, and it takes the whole `.zip`. The server has versions and releases of its own, because it changes less often. In the [list of releases](https://github.com/hiaws/VerseSquawk/releases) they are called *VerseSquawk server*. A running server says when there is a newer one. To install it, run this and then start the server again:
+Nothing is installed without the signature of the project's own security key. So the GitHub account alone is not enough to send you a program. In the client nothing is installed by itself: you click *Update now*, and it takes the whole `.zip`. **The server installs new versions by itself** and starts again with them. With `--no-auto-update` it only tells you. The server has versions and releases of its own, because it changes less often. In the [list of releases](https://github.com/hiaws/VerseSquawk/releases) they are called *VerseSquawk server*. To install one by hand, as you have to with 0.7.0, run this and then start the server again:
 
 ```powershell
 versesquawk-server.exe update
@@ -155,7 +159,7 @@ versesquawk-server.exe update
 
 The client 0.5.0 cannot do that step, because it came in single files then. Download the newest `.zip` once by hand. A server from before 0.7.0 finds only 0.7.0 this way. If there is a newer client by then, download the server once by hand.
 
-Client and server need not have the same version, but they have to speak the same protocol. If they do not, the client says so. The version before stays in the folder `old-version`.
+Client and server need not have the same version. They tell each other theirs, and if one is too old for the other, the client says which one needs the update. The version before stays in the folder `old-version`.
 
 ## Not tested yet
 

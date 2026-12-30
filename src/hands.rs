@@ -164,7 +164,7 @@ impl Outcome {
             Outcome::TooMany => "Too many presses. Wait a moment.",
             Outcome::NotNow => "The game does not do that now.",
             Outcome::SwitchedOff => "The game does not take actions: \"Game Telemetry Actions\" is off there.",
-            Outcome::Unknown => "The game did not answer, so nobody knows whether it happened.",
+            Outcome::Unknown => "No answer from the game. It is unknown whether it happened.",
             Outcome::NoPass => "The game did not accept the telemetry passphrase.",
         }
     }

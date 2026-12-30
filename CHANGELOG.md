@@ -6,38 +6,58 @@
 
 - **Friends, Squad and Strangers** take the place of IFF, Tacnet and All stations. All three are in one window, and one button starts
   and stops them.
-- **One table says what they get.** *Ready*, *Goes out*, *Waits*, *Off* or *never*. Ship and condition can now be switched off for the squad too,
+- **One table, *Outgoing*, says what they get.** *Ready*, *Sending*, *Waits*, *Off* or *never*. Ship and condition can now be switched off for the squad too,
   and friends can get condition, flight and weapons, and money without a choice for each one.
 - **Change it while it runs.** Less counts at once. More waits for one click on *Refresh uplink*, without a break.
 - **Your callsign always goes along,** to strangers too. The program needs one now.
-- **Who is there** in three columns. Who needs help is red and comes first. *Less detail* makes it shorter, *Advanced* shows everything,
-  and what one friend gets is there as well. Your in-game name can now be left out for one friend, too.
+- ***Incoming* shows who is there,** in three columns. Who needs help is red and comes first. *Less detail* makes it shorter, *Advanced* shows everything,
+  and what one friend gets is there as well.
+- **Your in-game name always goes to friends and squad.** There is no switch for it any more. Strangers never get it.
+- **A squad with a stranger.** Click *Squad* beside them. They see your in-game name first, you see theirs once they accept, and they get the code
+  automatically. Both hold a button for it. If somebody declines, the other is not notified.
+- **Strangers from every shard.** You see everybody on the server, and who is on another shard is greyed and marked *Different shard*, friends and squad
+  too. Up to now only strangers on your own shard were there. The others learn whether you are on their shard, but not which one. The room for
+  strangers has 100 places for each server now. Changing the shard no longer interrupts anything. The API has it as `shard`.
+- **Up to 100 people in a squad.** It was 32. The server needs this version for it. 0.7.0 can still join.
+- **The telemetry mirror is on by default,** and passes on everything: all of your telemetry and the game's actions. The switch for actions is gone. What
+  counts is "Game Telemetry Actions" in the game. The API key opens the mirror too, so an app with your key can now use actions if they are on in the game.
+  *Settings > Apps* switches the mirror off, and it stays off.
+- **Shorter, simpler texts** everywhere, and switching the server keeps you in the settings.
 - **A start takes 1.2 seconds,** and Stop is one click.
 - **The sound starts at a quarter of its volume,** and has a slider.
 - **Your status.** Say how you want to play and what: *Looking for group: Mining*, *Can help: Medical*. You pick it from a list and a wheel,
   so nobody can send texts with it. Friends and squad get it, strangers only if you switch that on. If you made your choices with 0.7.0, it is
-  off until you switch it on. The API has it as `intent`, and another program can set it.
+  off until you switch it on. The API has it as `intent`, and an app can set it.
 - **Full screen,** which shows more people and more about each of them, with the table always beside them. *Dock* leaves only the big button. In between, the window has a smallest size now.
 - **What to do next** stands out: a checklist while the uplink is off, and a frame around what is missing or waits for you.
 - ***Home* and *Settings*** are side by side at the top, and small signs show how each connection is.
-- **Other programs** may start what you have started once with the mouse, if you have switched that on. There is no second hold for it any more.
+- **Apps** can restart what you started with the mouse, if you have switched that on. There is no second hold for it any more.
 - **The API is always open** while the window is, also without the uplink, and has its place on the main page, with its key. *New key*
   ends the old one at once. The switch for it is gone: if you had it off, it opens again, but only with a key. The passphrase from
   0.7.0 is called *API key* now and goes on working.
 - **The API's port is 2952 now,** ten more than the game's own telemetry. It was 8480. A program that reads the address from `api.json` finds it by
-  itself. In others, change the port, or set 8480 under *Settings > Other programs*. A port you chose yourself stays.
+  itself. In others, change the port, or set 8480 under *Settings > Apps*. A port you chose yourself stays.
 - **No sound any more** when you get into a ship or change it. The colours still follow.
 - **For an AI:** a program such as Claude can ask who is there and who needs help, through a built-in MCP server. It only reads. An AI
-  usually sends what it reads to the company behind it, so what you agree to says now that programs of the others can do that too.
+  usually sends what it reads to its provider, so what you agree to now says that apps of others can do that too.
+- **A panel for your second screen,** as an example of what the API can do: who is online, in 16 colour themes or the colours of your ship,
+  with your ship on a turning table and a map. It can snap to Spooner Systems, and has a small see-through overlay for the game. Get it
+  with a click under *Settings > Apps* and start it there. It then needs no key: it gets one of its own that can only read, and that ends with it.
+  You can change its look. It is also a download of its own, *VerseSquawk-examples.zip*.
 - **Several servers at once,** up to 5. Give each a name that only you see, such as *Steven's Org Server*. A list at the top chooses which one you
   look at, and what is on always stands beside it. Each has its own squad and its own choices. A friend who is on two of them is one contact in
   the API. An invite to another server does not end your squad any more. In the API, `servers` is new, and all the rest is as it was.
+- **The server updates itself.** It gets new signed versions and starts again with them, and squads go on. `--no-auto-update` switches that off. A
+  server with 0.7.0 needs `versesquawk-server update` one last time.
+- **Client and server compare their versions.** If one is too old for the other, you read which one, and nothing is sent. The settings
+  show the version of each server.
 - **A port that is taken** does not keep you off air any more. The main page says so.
 - **Gone:** the monitor, the wall of instruments, the scope, the log and the Board. If you updated, `versesquawk-board.exe` is still in
   your folder. You can delete it. The demo now shows its made-up players in the window.
 
 It understands 0.7.0, and 0.7.0 understands it. Friends with 0.7.0 do not see the condition, flight and money that they get without a
-choice of their own. Nobody with 0.7.0 sees your status.
+choice of their own. Nobody with 0.7.0 sees your status. Strangers
+with 0.7.0 and with this version do not see each other, because the older one still has a room for each shard.
 
 ## 0.7.0
 

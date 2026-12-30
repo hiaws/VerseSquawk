@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VerseSquawk panel</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="panel.css">
+<body data-form="free">
+
+<button id="tab" title="Show the panel"><span id="tab-count">0</span><span class="up">Online</span></button>
+
+<header id="bar">
+  <svg id="lamp" viewBox="0 0 24 16" aria-hidden="true"><path d="M9.5 8a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0M6.5 12a6 6 0 0 1 0-8M17.5 4a6 6 0 0 1 0 8M3.5 14.500a9.5 9.5 0 0 1 0-13M20.5 1.500a9.5 9.5 0 0 1 0 13"/></svg>
+  <h1 id="title" role="status">Starting</h1>
+  <button id="snap" class="key" hidden></button>
+  <button id="undock" class="bare" title="Undock" aria-label="Undock" hidden><svg viewBox="0 0 16 16"><path d="M7 3H3V13H13V9M9.5 3H13V6.5M13 3L7.5 8.5"/></svg></button>
+  <button id="over" class="bare" title="Overlay" aria-label="Overlay" aria-expanded="false"><svg viewBox="0 0 16 16"><path d="M2 3H14V13H2ZM8.5 5.5H11.5M8.5 8H11.5"/></svg></button>
+  <button id="colours" class="bare" title="Colours" aria-label="Colours" aria-expanded="false"><svg viewBox="0 0 16 16"><path d="M8 2a6 6 0 1 0 0 12c1.5 0 1.7-1 1.2-1.900c-.6-1.1.1-2.1 1.3-2.100h1.500c1.3 0 2-1 2-2.200C14 4.6 11.3 2 8 2ZM4.8 8.200v.1M6.3 5v.1M9.7 5v.1"/></svg></button>
+  <button id="pin" class="bare" title="Always on top" aria-label="Always on top" aria-pressed="false"><svg viewBox="0 0 16 16"><path d="M5.5 2H10.500M6.5 2V7L4 9.500H12L9.5 7V2M8 9.500V14"/></svg></button>
+  <button id="low" class="bare" title="Minimise" aria-label="Minimise"><svg viewBox="0 0 16 16"><path d="M3 12H13"/></svg></button>
+  <button id="fold" class="bare" title="Fold to the edge" aria-label="Fold to the edge"><svg viewBox="0 0 16 16"><path d="M6 3L11 8L6 13"/></svg></button>
+  <button id="close" class="bare" title="Close" aria-label="Close"><svg viewBox="0 0 16 16"><path d="M4 4L12 12M12 4L4 12"/></svg></button>
+</header>
+
+<main id="all">
+  <p id="made-up" hidden></p>
+
+  <section id="notice" hidden>
+    <h2></h2>
+    <p></p>
+    <form id="ask" hidden>
+      <label for="key">API key</label>
+      <input id="key" type="password" autocomplete="off" spellcheck="false">
+      <label class="tick"><input id="keep" type="checkbox"> Remember it on this computer</label>
+      <button class="key main">Connect</button>
+      <p id="wrong" class="bad" role="alert"></p>
+    </form>
+  </section>
+
+  <section id="me" hidden>
+    <canvas id="stage" aria-hidden="true"></canvas>
+    <div id="self"></div>
+    <div id="gauges"></div>
+    <div id="nets"></div>
+  </section>
+  <ul id="alarms" hidden></ul>
+
+  <div id="sort" role="group" aria-label="Sort by" hidden>
+    <button class="key" data-by="who">By group</button><button class="key" data-by="where">By place</button><button class="key" data-by="map">Map</button>
+  </div>
+  <section id="map" hidden aria-label="Map"></section>
+  <div id="people"></div>
+</main>
+
+<section id="overlay" class="sheet" hidden aria-label="Overlay">
+  <button id="over-on" class="key" aria-pressed="false">Show the overlay</button>
+  <p>It lies over the game and lets every click through. Star Citizen has to run in Borderless.</p>
+  <button id="over-move" class="key" aria-pressed="false">Move it</button>
+  <h3>Who</h3>
+  <div class="choice" data-of="show"><button class="key" data-to="help">Only who needs help</button><button class="key" data-to="squad">Squad</button><button class="key" data-to="friends">Squad and friends</button><button class="key" data-to="all">Everyone</button></div>
+  <h3>Under the name</h3>
+  <div class="choice three" data-of="detail"><button class="key" data-to="none">Nothing</button><button class="key" data-to="ship">Ship</button><button class="key" data-to="place">Place</button></div>
+  <label class="slide">Background <output id="ground-says"></output><input id="ground" type="range" min="0" max="100" step="5"></label>
+  <label class="slide">Size <output id="zoom-says"></output><input id="zoom" type="range" min="70" max="200" step="10"></label>
+  <label class="tick"><input id="over-game" type="checkbox"> Only while Star Citizen is in front</label>
+</section>
+
+<section id="palette" class="sheet" hidden aria-label="Colours">
+  <button id="match" class="key" aria-pressed="false">Match my ship</button>
+  <div id="themes"></div>
+  <label id="own">Your own accent <input id="accent" type="color"></label>
+  <label class="tick"><input id="still" type="checkbox"> No moving effects</label>
+  <div id="side" role="group" aria-label="Side" hidden><button class="key" data-side="auto">Any side</button><button class="key" data-side="left">Left</button><button class="key" data-side="right">Right</button></div>
+  <button id="forget" class="key" hidden>Forget the API key</button>
+</section>
+
+<div id="edges" aria-hidden="true"><i data-at="n"></i><i data-at="s"></i><i data-at="w"></i><i data-at="e"></i><i data-at="nw"></i><i data-at="ne"></i><i data-at="sw"></i><i data-at="se"></i></div>
+<script src="themes.js"></script>
+<script src="shared.js"></script>
+<script src="symbols.js"></script>
+<script src="ships.js"></script>
+<script src="ships/shapes.js"></script>
+<script src="stage.js"></script>
+<script src="places.js"></script>
+<script src="map.js"></script>
+<script src="sample.js"></script>
+<script src="panel.js"></script>
+</html>

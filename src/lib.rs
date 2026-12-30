@@ -2,6 +2,7 @@
 //! them passes on sealed messages. Unofficial prototype, not made or endorsed by Cloud Imperium.
 pub mod ally;
 pub mod api;
+pub mod apps;
 pub mod backup;
 pub mod codes;
 pub mod comms;
@@ -9,6 +10,7 @@ pub mod control;
 pub mod crypto;
 pub mod demo;
 pub mod drawers;
+pub mod fit;
 pub mod friends;
 pub mod game;
 pub mod hands;
@@ -21,6 +23,7 @@ pub mod mcp;
 pub mod mirror;
 pub mod model;
 mod names;
+pub mod overture;
 pub mod pace;
 mod port;
 pub mod readout;
@@ -28,6 +31,7 @@ pub mod relay;
 pub mod official;
 pub mod once;
 pub mod roster;
+pub mod shard;
 pub mod share;
 pub mod sighting;
 pub mod signed;
@@ -55,13 +59,22 @@ pub fn show_licences() {
 /// Makes sure that Ctrl+C arrives. Windows lets a program inherit "ignore Ctrl+C" from the one
 /// that started it, and then the player could not stop the sharing with it.
 pub fn hear_ctrl_c() {
+    mind_ctrl_c(true);
+}
+
+/// For a program that only waits for another one in the same terminal, which then decides.
+pub fn leave_ctrl_c() {
+    mind_ctrl_c(false);
+}
+
+fn mind_ctrl_c(#[allow(unused)] yes: bool) {
     #[cfg(windows)]
     {
         #[link(name = "kernel32")]
         extern "system" {
             fn SetConsoleCtrlHandler(handler: Option<unsafe extern "system" fn(u32) -> i32>, add: i32) -> i32;
         }
-        // SAFETY: without a handler, this only clears the inherited setting.
-        unsafe { SetConsoleCtrlHandler(None, 0) };
+        // SAFETY: without a handler, this only sets whether Ctrl+C is ignored.
+        unsafe { SetConsoleCtrlHandler(None, (!yes).into()) };
     }
 }

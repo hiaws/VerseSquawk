@@ -15,6 +15,7 @@
 //! A server that is full first lets go of connections that are in no group. A squad's member whose
 //! connection was lost gets in even then. A private server turns away who does not have its pass.
 use crate::codes::{letters, Key, Pass};
+use crate::fit::{self, About, Fit, Part};
 use crate::crypto::{may_join, random, Group, MARKS, SEALED_DRAWER, SEALED_HELLO, SEALED_MARKS, SEALED_STATE};
 use crate::squad::room_of;
 use crate::stations::{MAX_KEYS, SEALED_CALL, SLOT};
@@ -67,7 +68,7 @@ pub mod kind {
     pub const WELCOME: u8 = 16; // server, to a newcomer: the member, the way in
     pub const AWAY: u8 = 17; // server: somebody has lost the connection
     pub const NOBODY: u8 = 18; // server: there is no such squad, or nobody of it is connected
-    pub const TUNE: u8 = 19; // client: All stations of one shard, begins like JOIN
+    pub const TUNE: u8 = 19; // client: a room for strangers, begins like JOIN. Up to 0.7.0 each shard has one
     pub const KEYS: u8 = 20; // client: a nonce, then an id and a sealed key for each listener
                              // server, to a listener: the sender, the nonce, the key
     pub const PASS: u8 = 21; // client: shows that it has the pass of a private server; server: come in
@@ -75,12 +76,13 @@ pub mod kind {
     pub const LEAD: u8 = 23; // server: who has been in the squad the longest, and may take others out
     pub const TAKE: u8 = 24; // client, who leads: takes these out; server: who did it, and whom
     pub const PAPER: u8 = 25; // server: what to show if the server was restarted, see `Office`
+    pub const ABOUT: u8 = 26; // both: the version, see `fit`. The client says it once, and only to a server that did
 }
 
 const MAX_SQUADS: usize = 256;
 const MAX_SHARDS: usize = 256;
 /// In a squad, with those at its door. And in a room for everybody.
-const MAX_MEMBERS: usize = 32;
+const MAX_MEMBERS: usize = 100;
 const MAX_OPEN: usize = 100;
 const MAX_CONNECTIONS: usize = 1024;
 /// More than that, for members of a squad who have lost the connection. Whoever comes from an address where
@@ -98,10 +100,10 @@ const MAX_PLACES: usize = 4;
 const MAX_FOUNDED: usize = 4;
 const MAX_ALONE: usize = 8; // shards with nobody from another address
 const MAX_KNOCKING: usize = 4; // at a squad at the same time
-const MAX_KEPT: usize = 256 * 1024; // bytes of changes, for members who are away
+const MAX_KEPT: usize = 1024 * 1024; // bytes of changes, for members who are away
 /// What one member may have in there. Else they could push out what the others need to come back. Somebody
-/// who lets in a full squad needs a quarter of it.
-const MAX_OWN: (usize, usize) = (100, MAX_KEPT / 2);
+/// who lets in a full squad alone needs almost half of it.
+const MAX_OWN: (usize, usize) = (200, MAX_KEPT / 2);
 /// What waits for one connection that does not keep up, and for all together.
 const MAX_WAITING: usize = 512 * 1024;
 const MAX_WAITING_ALL: usize = 256 << 20;
@@ -115,13 +117,13 @@ const AT_DOOR: Duration = Duration::from_secs(30);
 /// How many a second, and how many at once: the messages of a connection.
 const MESSAGES: (f64, f64) = (4.0, 10.0);
 /// Bytes that an address makes the server send: the length, for everybody who gets it.
-const UPLOAD: (f64, f64) = (256.0 * 1024.0, 4.0 * 1024.0 * 1024.0);
+const UPLOAD: (f64, f64) = (512.0 * 1024.0, 4.0 * 1024.0 * 1024.0);
 /// New connections of one address. After a restart of the server a whole household comes back at once, each
 /// with up to three nets. Does not count for the server's own computer.
 const ARRIVALS: (f64, f64) = (1.0, 40.0);
 /// Knocks at a squad: from one address, and from all.
 const KNOCKS: (f64, f64) = (1.0 / 3.0, 3.0);
-const KNOCKS_ALL: (f64, f64) = (1.0, 5.0);
+const KNOCKS_ALL: (f64, f64) = (2.0, 10.0);
 
 /// How much somebody may still do. It fills up again with time.
 #[derive(Clone, Copy)]
@@ -224,12 +226,12 @@ impl Certificate {
         Sha256::new().chain_update(b"transponder v5 papers").chain_update(&self.key).finalize().into()
     }
 
-    fn acceptor(&self, protocol: &[u8]) -> Result<TlsAcceptor, String> {
+    fn acceptor(&self, protocols: &[&[u8]]) -> Result<TlsAcceptor, String> {
         let config = rustls::ServerConfig::builder_with_provider(provider())
             .with_protocol_versions(&[&rustls::version::TLS13])
             .and_then(|config| config.with_no_client_auth().with_single_cert(vec![self.certificate.clone().into()], PrivatePkcs8KeyDer::from(self.key.clone()).into()));
         let mut config = config.map_err(|e| format!("The certificate cannot be used: {e}"))?;
-        config.alpn_protocols = vec![protocol.to_vec()];
+        config.alpn_protocols = protocols.iter().map(|protocol| protocol.to_vec()).collect();
         Ok(TlsAcceptor::from(Arc::new(config)))
     }
 }
@@ -292,16 +294,18 @@ struct Member {
     since: Instant,
     /// The last marks and the last state, in a room for everybody.
     last: [Option<Arc<[u8]>>; 2],
+    /// How often they were asked to let somebody in.
+    asked: usize,
 }
 
 impl Member {
     fn new(id: Key, address: IpAddr, line: Line) -> Member {
-        Member { id, address, line: Some(line), since: Instant::now(), last: [None, None] }
+        Member { id, address, line: Some(line), since: Instant::now(), last: [None, None], asked: 0 }
     }
 
     /// Somebody who has not come back yet after a restart. Nobody told us from where they were.
     fn away(id: Key) -> Member {
-        Member { id, address: Ipv6Addr::UNSPECIFIED.into(), line: None, since: Instant::now(), last: [None, None] }
+        Member { id, address: Ipv6Addr::UNSPECIFIED.into(), line: None, since: Instant::now(), last: [None, None], asked: 0 }
     }
 }
 
@@ -329,7 +333,6 @@ struct Squad {
     /// The last changes, for members who come back.
     changes: VecDeque<(u64, Arc<[u8]>, Instant)>,
     guests: Vec<Guest>,
-    turn: usize,
     founder: IpAddr,
     /// Whether there was ever a second member.
     grown: bool,
@@ -525,7 +528,7 @@ impl Rooms {
         self.addresses.entry(address).or_insert_with(|| Visitor { connections: 0, upload: Bucket::new(UPLOAD), arrivals: Bucket::new(ARRIVALS) })
     }
 
-    /// Enters somebody who transmits into the room of the IFF net, or of a shard, and introduces
+    /// Enters somebody who transmits into the room of the IFF net, or of strangers, and introduces
     /// everybody. A connection with the same id is an old one of the same player, since only that
     /// player can sign for it.
     fn join(&mut self, kind: u8, key: Key, id: Key, address: IpAddr, mut line: Line) -> Result<u64, u8> {
@@ -582,15 +585,15 @@ impl Rooms {
         if !squad.knockers.entry(address).or_insert_with(|| Bucket::new(KNOCKS)).take(1.0) || !squad.knocks.take(1.0) {
             return Err(kind::FULL);
         }
-        let here: Vec<(&Key, &Line)> = room.members.iter().filter_map(|m| Some((&m.id, m.line.as_ref()?))).collect();
+        let here = room.members.iter().filter(|m| m.line.is_some()).count();
         // Who is back first after a restart is not alone with somebody who has an old code.
-        if squad.base.is_some_and(|(.., at)| at.elapsed() < AT_DOOR) && here.len() == 1 && room.members.len() > 1 { return Err(kind::FULL) }
-        squad.turn = squad.turn.wrapping_add(1);
-        let (host, to) = here.get(squad.turn % here.len().max(1)).ok_or(kind::NOBODY)?;
-        if !to.put(frame(kind::KNOCK, &[&id, first])) {
+        if squad.base.is_some_and(|(.., at)| at.elapsed() < AT_DOOR) && here == 1 && room.members.len() > 1 { return Err(kind::FULL) }
+        let host = room.members.iter_mut().filter(|m| m.line.is_some()).min_by_key(|m| m.asked).ok_or(kind::NOBODY)?;
+        host.asked += 1;
+        if !host.line.as_ref().is_some_and(|to| to.put(frame(kind::KNOCK, &[&id, first]))) {
             return Err(kind::NOBODY);
         }
-        squad.guests.push(Guest { id, address, line, host: **host, since: Instant::now(), answers: 0 });
+        squad.guests.push(Guest { id, address, line, host: host.id, since: Instant::now(), answers: 0 });
         Ok(connection)
     }
 
@@ -791,7 +794,7 @@ impl Rooms {
 
 impl Squad {
     fn new(founder: IpAddr) -> Squad {
-        Squad { epoch: 0, changes: VecDeque::new(), guests: Vec::new(), turn: 0, founder, grown: false, mark: random::<16>(), papers: 0, base: None, waits: None, knocks: Bucket::new(KNOCKS_ALL), knockers: HashMap::new() }
+        Squad { epoch: 0, changes: VecDeque::new(), guests: Vec::new(), founder, grown: false, mark: random::<16>(), papers: 0, base: None, waits: None, knocks: Bucket::new(KNOCKS_ALL), knockers: HashMap::new() }
     }
 
     fn trim(&mut self, seat: Duration) {
@@ -871,7 +874,9 @@ impl Room {
         if let Some(Guest { id: new, address, line, .. }) = guest {
             line.put(frame(kind::WELCOME, &[id, way_in]));
             self.introduce(&new, &line);
-            self.members.push(Member::new(new, address, line));
+            // Who is new is not asked before the others have had their turn.
+            let asked = self.members.iter().map(|member| member.asked).max().unwrap_or(0);
+            self.members.push(Member { asked, ..Member::new(new, address, line) });
             self.tell(Some(&new), frame(kind::HERE, &[&new]));
         }
         Some(true)
@@ -944,15 +949,17 @@ pub struct Rules {
     pub pass: Option<Pass>,
     /// How many connections there can be.
     pub places: usize,
+    /// What this server says about itself.
+    pub about: About,
 }
 
 impl Default for Rules {
     fn default() -> Rules {
-        Rules { cloudflare: false, seat: SEAT, pass: None, places: MAX_CONNECTIONS }
+        Rules { cloudflare: false, seat: SEAT, pass: None, places: MAX_CONNECTIONS, about: About::new(Part::Server, crate::update::MINE) }
     }
 }
 
-/// What the challenge says besides: a private server wants to see the pass, or there is only room for who comes
+/// What the challenge says besides, before the version: a private server wants to see the pass, or there is only room for who comes
 /// back to a squad.
 pub const PRIVATE: u8 = 1;
 pub const ONLY_BACK: u8 = 2;
@@ -969,9 +976,9 @@ fn shown(pass: &Pass, certificate: &Key, challenge: &Key) -> Hmac<Sha256> {
 
 /// Serves until something breaks.
 pub async fn serve(listener: TcpListener, certificate: &Certificate, rules: Rules) -> Result<(), String> {
-    let (outside, inside) = (certificate.acceptor(b"http/1.1")?, certificate.acceptor(ALPN)?);
+    let (outside, inside) = (certificate.acceptor(&[b"http/1.1"])?, certificate.acceptor(&[ALPN, fit::ASK])?);
     let fingerprint = certificate.fingerprint();
-    let Rules { cloudflare, seat, pass, places } = rules;
+    let Rules { cloudflare, seat, pass, places, about } = rules;
     let rooms: Shared = Arc::new(Mutex::new(Rooms::new(*Group::iff(&fingerprint).room(), places, certificate.office_key())));
     let doors = Arc::new(Semaphore::new(MAX_ARRIVING));
     let swept = Arc::downgrade(&rooms);
@@ -1006,9 +1013,15 @@ pub async fn serve(listener: TcpListener, certificate: &Certificate, rules: Rule
                 };
                 let seat = seat.ok_or(std::io::ErrorKind::ConnectionRefused)?;
                 match inside.accept(stream).into_fallible().await {
+                    // Somebody who does not speak our protocol asks why.
+                    Ok(mut tls) if tls.get_ref().1.alpn_protocol() == Some(fit::ASK) => {
+                        tls.write_all(&frame(kind::ABOUT, &[&about.write()])).await?;
+                        tls.shutdown().await?;
+                        Err(std::io::ErrorKind::ConnectionAborted.into())
+                    }
                     Ok(mut tls) => {
                         let challenge = random();
-                        let ticket = receive(&mut tls, &rooms, &fingerprint, &challenge, pass.as_ref(), seat.address).await?;
+                        let ticket = receive(&mut tls, &rooms, &fingerprint, &challenge, pass.as_ref(), seat.address, &about).await?;
                         Ok::<_, std::io::Error>((tls, seat, ticket, challenge))
                     }
                     Err((why, mut stream)) => {
@@ -1022,7 +1035,7 @@ pub async fn serve(listener: TcpListener, certificate: &Certificate, rules: Rule
             let connected = connected.await;
             drop(door);
             if let Ok(Ok((tls, seat, ticket, challenge))) = connected {
-                let _ = client(tls, &ticket, &fingerprint, &challenge, seat.address).await;
+                let _ = client(tls, &ticket, &fingerprint, &challenge, seat.address, &about).await;
             }
         });
     }
@@ -1030,9 +1043,9 @@ pub async fn serve(listener: TcpListener, certificate: &Certificate, rules: Rule
 
 /// Says hello to a new connection, or why it cannot stay. A private server asks for the pass first, so that
 /// nobody without it takes a place.
-async fn receive(tls: &mut (impl AsyncRead + AsyncWrite + Unpin), rooms: &Shared, fingerprint: &Key, challenge: &Key, pass: Option<&Pass>, address: IpAddr) -> std::io::Result<Ticket> {
+async fn receive(tls: &mut (impl AsyncRead + AsyncWrite + Unpin), rooms: &Shared, fingerprint: &Key, challenge: &Key, pass: Option<&Pass>, address: IpAddr, about: &About) -> std::io::Result<Ticket> {
     if let Some(pass) = pass {
-        tls.write_all(&frame(kind::CHALLENGE, &[challenge, &[PRIVATE]])).await?;
+        tls.write_all(&frame(kind::CHALLENGE, &[challenge, &[PRIVATE], &about.write()])).await?;
         tls.flush().await?;
         let (kind, shows) = read_frame(tls).await?;
         if kind != kind::PASS || shown(pass, fingerprint, challenge).verify_slice(&shows).is_err() {
@@ -1041,7 +1054,7 @@ async fn receive(tls: &mut (impl AsyncRead + AsyncWrite + Unpin), rooms: &Shared
     }
     let Some((number, go, trial)) = lock(rooms).admit(address) else { return refuse(tls, kind::FULL).await };
     let ticket = Ticket { rooms: rooms.clone(), number, go };
-    let welcome = if pass.is_some() { frame(kind::PASS, &[&[trial.into()]]) } else { frame(kind::CHALLENGE, &[challenge, &[u8::from(trial) * ONLY_BACK]]) };
+    let welcome = if pass.is_some() { frame(kind::PASS, &[&[trial.into()]]) } else { frame(kind::CHALLENGE, &[challenge, &[u8::from(trial) * ONLY_BACK], &about.write()]) };
     tls.write_all(&welcome).await?;
     tls.flush().await?;
     Ok(ticket)
@@ -1054,12 +1067,13 @@ async fn refuse(tls: &mut (impl AsyncWrite + Unpin), why: u8) -> std::io::Result
 }
 
 /// One connection. The client enters a room, leaves it, and may enter again.
-async fn client(tls: impl AsyncRead + AsyncWrite, ticket: &Ticket, fingerprint: &Key, challenge: &Key, address: IpAddr) -> std::io::Result<()> {
+async fn client(tls: impl AsyncRead + AsyncWrite, ticket: &Ticket, fingerprint: &Key, challenge: &Key, address: IpAddr, about: &About) -> std::io::Result<()> {
     let refused = || std::io::Error::from(std::io::ErrorKind::PermissionDenied);
     let rooms = &ticket.rooms;
     let (mut from, mut to) = tokio::io::split(Box::pin(tls));
     let mut budget = Bucket::new(MESSAGES);
     let everything = lock(rooms).waiting.clone();
+    let mut introduced = false;
     loop {
         let trial = lock(rooms).places.get(&ticket.number).map(|place| place.trial).ok_or_else(refused)?;
         let (kind, enter) = tokio::select! {
@@ -1072,6 +1086,13 @@ async fn client(tls: impl AsyncRead + AsyncWrite, ticket: &Ticket, fingerprint: 
         };
         if !budget.take(1.0) {
             return Err(refused());
+        }
+        // Our own client compares the versions itself and goes. This is for one that does not. Nothing of it is kept.
+        if kind == kind::ABOUT && !std::mem::replace(&mut introduced, true) {
+            let client = About::read(&enter).filter(|client| client.part != Part::Server).ok_or_else(refused)?;
+            if about.fits(&client) == Fit::Good { continue }
+            to.write_all(&frame(kind::ABOUT, &[&about.write()])).await?;
+            return to.shutdown().await;
         }
         if trial && kind != kind::RESUME {
             to.write_all(&frame(kind::FULL, &[])).await?;
@@ -1168,6 +1189,31 @@ mod tests {
 
     fn kinds(waiting: &mut mpsc::Receiver<Arc<[u8]>>) -> Vec<u8> {
         std::iter::from_fn(|| waiting.try_recv().ok()).map(|frame| frame[4]).collect()
+    }
+
+    /// Our own client goes by itself. This is one that does not.
+    #[tokio::test]
+    async fn a_client_that_is_too_old_is_sent_away() {
+        let about = Rules::default().about.needing([0, 9, 0]);
+        for (version, stays) in [("0.9.0", true), ("0.10.0", true), ("0.8.9", false)] {
+            let all: Shared = Arc::new(Mutex::new(rooms().0));
+            let (number, go, _) = lock(&all).admit(HERE).unwrap();
+            let ticket = Ticket { rooms: all, number, go };
+            let (mut client_end, server_end) = tokio::io::duplex(4096);
+            let served = tokio::spawn(async move { client(server_end, &ticket, &[1; 32], &[2; 32], HERE, &about).await });
+            client_end.write_all(&frame(kind::ABOUT, &[&About::new(Part::Client, version).write()])).await.unwrap();
+            if stays {
+                client_end.write_all(&frame(kind::WAIT, &[])).await.unwrap();
+                assert!(timeout(Duration::from_millis(200), read_frame(&mut client_end)).await.is_err(), "{version}");
+                // Once is enough. Else a connection without a place could stay for ever.
+                client_end.write_all(&frame(kind::ABOUT, &[&about.write()])).await.unwrap();
+                assert!(served.await.unwrap().is_err());
+            } else {
+                let (kind, said) = read_frame(&mut client_end).await.unwrap();
+                assert_eq!((kind, About::read(&said)), (kind::ABOUT, Some(about)));
+                assert!(served.await.unwrap().is_ok());
+            }
+        }
     }
 
     #[tokio::test]
@@ -1330,6 +1376,64 @@ mod tests {
         drop((slow, end));
         backlog.give_up();
         assert_eq!(before - rooms.waiting.load(Ordering::SeqCst), fits * 40_000);
+    }
+
+    /// A hundred people come in one after the other, and everybody transmits. The key changes are as large as real ones,
+    /// see `squad`.
+    #[tokio::test(start_paused = true)]
+    async fn a_full_squad_stays_within_the_limits() {
+        let (mut rooms, line) = rooms();
+        let address = |at: usize| from((at / 2) as u8); // two in each household
+        let id = |at: usize| [at as u8 + 1; 32];
+        struct One { connection: u64, end: mpsc::Receiver<Arc<[u8]>>, backlog: Backlog, bytes: usize, messages: usize }
+        let (one, end) = line();
+        let backlog = one.backlog();
+        let (room, connection) = rooms.found(id(0), address(0), one).unwrap();
+        let mut all = vec![One { connection, end, backlog, bytes: 0, messages: 0 }];
+        let read = |all: &mut [One]| for one in all.iter_mut() {
+            loop {
+                match one.end.try_recv() {
+                    Ok(frame) => { one.backlog.written(frame.len()); one.bytes += frame.len(); one.messages += usize::from(frame[4] == kind::MESSAGE) }
+                    Err(why) => { assert_eq!(why, mpsc::error::TryRecvError::Empty, "nobody is thrown out"); break }
+                }
+            }
+        };
+        let speak = |rooms: &mut Rooms, all: &mut [One], marks: bool| {
+            for at in 0..all.len() {
+                for length in [SEALED_MARKS, SEALED_STATE].into_iter().skip(usize::from(!marks)) {
+                    assert_eq!(rooms.pass(&room, all[at].connection, &id(at), address(at), kind::MESSAGE, &vec![0; length]), Passed::Yes);
+                }
+            }
+            read(all);
+        };
+        for new in 1..MAX_MEMBERS {
+            let (line, end) = line();
+            let backlog = line.backlog();
+            let connection = rooms.knock(&room, id(new), address(new), &[0], line).unwrap();
+            let host = rooms.rooms[&room].squad.as_ref().unwrap().guests[0].host;
+            let at = usize::from(host[0] - 1);
+            let (change, way_in) = (vec![0; 9000], vec![0; 29_000 * new / MAX_MEMBERS]);
+            let body = [&(new as u64 - 1).to_be_bytes()[..], &id(new), &(change.len() as u32).to_be_bytes(), &change, &way_in].concat();
+            assert_eq!(rooms.pass(&room, all[at].connection, &host, address(at), kind::CHANGE, &body), Passed::Yes);
+            all.push(One { connection, end, backlog, bytes: 0, messages: 0 });
+            assert_eq!(rooms.rooms[&room].members.len(), new + 1);
+            speak(&mut rooms, &mut all, new % 3 == 0);
+            tokio::time::advance(Duration::from_secs(3)).await;
+        }
+        let (more, _end) = line();
+        assert_eq!(rooms.knock(&room, [200; 32], from(200), &[0], more), Err(kind::FULL));
+        // Who was away since the middle still finds all changes.
+        assert!(rooms.rooms[&room].squad.as_ref().unwrap().changes.len() > MAX_MEMBERS / 2);
+        assert!(rooms.rooms[&room].members.iter().all(|member| member.asked <= 20), "they take turns");
+        // A long fight: everybody twice a second, for two minutes. Nothing is left out.
+        tokio::time::advance(Duration::from_secs(10)).await;
+        all.iter_mut().for_each(|one| (one.bytes, one.messages) = (0, 0));
+        for _ in 0..240 {
+            speak(&mut rooms, &mut all, false);
+            tokio::time::advance(Duration::from_millis(500)).await;
+        }
+        println!("a second for one member: {} bytes", all[0].bytes / 120);
+        assert!(all.iter().all(|one| one.messages == 240 * (MAX_MEMBERS - 1)), "{:?}", all.iter().map(|one| one.messages).collect::<Vec<_>>());
     }
 
     /// The room of a shard with everybody in it who fits. Everybody transmits, and somebody comes or goes.

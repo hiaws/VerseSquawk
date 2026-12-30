@@ -2,6 +2,7 @@
 //! the player trusts. No authority and no name can stand in for it.
 use crate::codes::{Address, Key, Server};
 use crate::crypto::Session;
+use crate::fit::{self, About, Fit};
 use crate::relay::{fingerprint, frame, kind, provider, read_frame, show_pass, ALPN, ONLY_BACK, PRIVATE};
 use crate::web;
 use std::sync::{Arc, Mutex};
@@ -57,8 +58,8 @@ impl ServerCertVerifier for Pinned {
 pub enum Failure {
     /// The certificate is not the one that the player trusts. Trying again is no use.
     NotTrusted,
-    /// It speaks another protocol, so one of the two is of another version.
-    OtherVersion,
+    /// One of the two is too old for the other. None if the server does not say what it is.
+    OtherVersion(Option<About>),
     /// It is private, and we have no pass for it or an old one.
     Private,
     /// It has no place for us at the moment.
@@ -79,6 +80,8 @@ pub struct Link {
     pub wrote: Instant,
     /// The server is full, and takes only those who come back to their squad.
     pub only_back: bool,
+    /// What the server says about itself. One before 0.8.0 says nothing.
+    pub about: Option<About>,
 }
 
 impl Link {
@@ -89,7 +92,10 @@ impl Link {
     /// As a client of another version would. Only tests need that.
     #[doc(hidden)]
     pub async fn open_as(server: &Server, protocol: &[u8]) -> Result<Link, Failure> {
-        timeout(PATIENCE, connect(server, protocol)).await.unwrap_or(Err(Failure::Unreachable))
+        match timeout(PATIENCE, connect(server, protocol)).await.unwrap_or(Err(Failure::Unreachable)) {
+            Err(Failure::OtherVersion(None)) => Err(Failure::OtherVersion(ask(server).await)),
+            done => done,
+        }
     }
 
     /// Into a room: JOIN, TUNE, FOUND, KNOCK or RESUME.
@@ -139,8 +145,49 @@ impl Link {
     }
 }
 
+/// What a server is that does not speak our protocol.
+async fn ask(server: &Server) -> Option<About> {
+    let asked = timeout(PATIENCE, async {
+        let mut tls = secure(server, fit::ASK).await.ok()?;
+        read_frame(&mut tls).await.ok()
+    });
+    asked.await.ok()?.filter(|(kind, _)| *kind == kind::ABOUT).and_then(|(_, said)| About::read(&said))
+}
+
 async fn connect(server: &Server, protocol: &[u8]) -> Result<Link, Failure> {
     let gone = |_: std::io::Error| Failure::Unreachable;
+    let (mut from, mut to) = tokio::io::split(secure(server, protocol).await?);
+    let (first, body) = read_frame(&mut from).await.map_err(gone)?;
+    let (challenge, says, about) = match (first, body.split_first_chunk::<32>()) {
+        (kind::CHALLENGE, Some((challenge, says))) => (*challenge, says.first().copied().unwrap_or(0), says.get(1..).and_then(About::read)),
+        (kind::FULL, _) => return Err(Failure::Full),
+        _ => return Err(Failure::Unreachable),
+    };
+    let me = About::client();
+    if about.is_some_and(|about| me.fits(&about) != Fit::Good) { return Err(Failure::OtherVersion(about)) }
+    let mut only_back = says & ONLY_BACK != 0;
+    if says & PRIVATE != 0 {
+        let pass = server.pass.as_ref().ok_or(Failure::Private)?;
+        to.write_all(&frame(kind::PASS, &[&show_pass(pass, &server.fingerprint, &challenge)])).await.map_err(gone)?;
+        to.flush().await.map_err(gone)?;
+        match read_frame(&mut from).await.map_err(gone)? {
+            (kind::PASS, trial) => only_back = trial == [1],
+            (kind::FULL, _) => return Err(Failure::Full),
+            _ => return Err(Failure::Private),
+        }
+    }
+    // An older server would take this for nonsense and hang up.
+    if about.is_some() {
+        to.write_all(&frame(kind::ABOUT, &[&me.write()])).await.map_err(gone)?;
+        to.flush().await.map_err(gone)?;
+    }
+    let (pass_on, frames) = mpsc::channel(64);
+    tokio::spawn(receive(from, pass_on));
+    Ok(Link { to, server: server.fingerprint, challenge, from: frames, wrote: Instant::now(), only_back, about })
+}
+
+/// The server's own TLS, with the one certificate that the player trusts.
+async fn secure(server: &Server, protocol: &[u8]) -> Result<Stream, Failure> {
     let address = Address::read(&server.address).map_err(|_| Failure::Unreachable)?;
     let outside = web::connect(&address, server.fingerprint).await.map_err(|e| match e.kind() {
         std::io::ErrorKind::PermissionDenied => Failure::NotTrusted,
@@ -159,32 +206,11 @@ async fn connect(server: &Server, protocol: &[u8]) -> Result<Link, Failure> {
     config.resumption = rustls::client::Resumption::disabled();
     let name = ServerName::try_from(SERVER_NAME).map_err(|_| Failure::Unreachable)?;
     let tls = TlsConnector::from(Arc::new(config)).connect(name, outside).await;
-    let tls = tls.map_err(|e| match e.get_ref().and_then(|e| e.downcast_ref()) {
+    tls.map_err(|e| match e.get_ref().and_then(|e| e.downcast_ref()) {
         _ if mismatch.lock().is_ok_and(|m| *m) => Failure::NotTrusted,
-        Some(rustls::Error::AlertReceived(rustls::AlertDescription::NoApplicationProtocol)) => Failure::OtherVersion,
+        Some(rustls::Error::AlertReceived(rustls::AlertDescription::NoApplicationProtocol)) => Failure::OtherVersion(None),
         _ => Failure::Unreachable,
-    })?;
-    let (mut from, mut to) = tokio::io::split(tls);
-    let (first, body) = read_frame(&mut from).await.map_err(gone)?;
-    let (challenge, says) = match (first, body.split_first_chunk::<32>()) {
-        (kind::CHALLENGE, Some((challenge, says))) => (*challenge, says.first().copied().unwrap_or(0)),
-        (kind::FULL, _) => return Err(Failure::Full),
-        _ => return Err(Failure::Unreachable),
-    };
-    let mut only_back = says & ONLY_BACK != 0;
-    if says & PRIVATE != 0 {
-        let pass = server.pass.as_ref().ok_or(Failure::Private)?;
-        to.write_all(&frame(kind::PASS, &[&show_pass(pass, &server.fingerprint, &challenge)])).await.map_err(gone)?;
-        to.flush().await.map_err(gone)?;
-        match read_frame(&mut from).await.map_err(gone)? {
-            (kind::PASS, trial) => only_back = trial == [1],
-            (kind::FULL, _) => return Err(Failure::Full),
-            _ => return Err(Failure::Private),
-        }
-    }
-    let (pass_on, frames) = mpsc::channel(64);
-    tokio::spawn(receive(from, pass_on));
-    Ok(Link { to, server: server.fingerprint, challenge, from: frames, wrote: Instant::now(), only_back })
+    })
 }
 
 async fn receive(mut from: ReadHalf<Stream>, pass_on: mpsc::Sender<(u8, Vec<u8>)>) {

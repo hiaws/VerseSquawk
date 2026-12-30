@@ -49,8 +49,16 @@ Versions that people already have install the new one, so some things must never
   what they have
 - the file `versesquawk-terminal-linux-x86_64` in a release of the client
 - the files `versesquawk-server.exe` and `versesquawk-server-linux-x86_64` in a release of the server
+- the file `VerseSquawk-examples.zip` in a release of the client. The client of the same version gets it from there, so what is in it may change together with
+  `src/apps.rs`
 - at least one of the keys in `release-keys.pub`, until everybody has a version with a newer one
 - that each program answers `--version` with its name and version, and exits
+- that the server, called with `--try` before its other options, says `ready` as its last word and exits, or fails. It changes nothing then
+
+**Servers install a new version by themselves,** most of them within six hours. A server that no longer understands the clients that people have would cut
+them off. So before a change of the protocol, publish the client first, and let the server understand both for a while.
+`OLDEST` in `src/fit.rs` says what the oldest client and server are that still work with this version. Raise it only when they really do
+not work any more. The name `versesquawk-about/1` and what a server answers there must never change.
 
 ## The keys for releases
 

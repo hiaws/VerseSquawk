@@ -1,4 +1,5 @@
 //! What one player tells the others.
+use crate::shard::Mark;
 use serde::{Deserialize, Serialize};
 use unicode_normalization::char::{decompose_canonical, decompose_compatible, is_combining_mark};
 use unicode_normalization::UnicodeNormalization;
@@ -23,7 +24,7 @@ pub enum Net {
     Tacnet,
     /// Only friends, wherever they are on this server.
     Iff,
-    /// Everybody who is on the same shard of the game.
+    /// Everybody with the program who is on air on the same server, on whatever shard of the game.
     Stations,
 }
 
@@ -52,7 +53,7 @@ impl Net {
         match self {
             Net::Tacnet => ["Short for tactical network: a squad's own radio net.", "Only who has its code gets in and can read it."],
             Net::Iff => ["Identification, friend or foe: how a military transponder", "tells friends from strangers. Only people you both added can read it."],
-            Net::Stations => ["The radio call to everybody who listens. It reaches players on your", "shard of the game. Treat it as public: strangers can read it."],
+            Net::Stations => ["The radio call to everybody who listens. It reaches all players on", "this server. Treat it as public: strangers can read it."],
         }
     }
 }
@@ -312,6 +313,10 @@ pub struct Beacon {
     pub condition: Option<Condition>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub intent: Option<Intent>,
+    /// By this the others see whether they are on the same shard, see `shard`. It says nothing by itself, so
+    /// what others show is only the answer.
+    #[serde(skip)]
+    pub shard: Option<Mark>,
 }
 
 impl Beacon {
@@ -326,6 +331,7 @@ impl Beacon {
             place: text(self.place, MAX_PLACE),
             status: self.status,
             intent: self.intent.and_then(Intent::some),
+            shard: self.shard,
             condition: self.condition.map(|c| Condition {
                 hp: percent(c.hp),
                 craft: c.craft.map(|mut craft| {
@@ -430,6 +436,9 @@ impl Words {
             (Some(friends), _) => format!("{}\nOnly for friends: {}", json(&self.all), json(friends)),
             (None, _) => json(&self.all),
         };
+        if self.main().shard.is_some() {
+            text += "\nAnd a mark by which they see whether they are on your shard";
+        }
         if self.also.is_some() {
             text += "\nAnd your temporary id on All stations";
         }
@@ -517,8 +526,8 @@ impl Choice {
     /// With what always belongs to the net. This is the one place that says so.
     pub fn on(self, net: Net) -> Choice {
         match net {
-            Net::Tacnet => Choice { callsign: true, flight: false, money: false, friends: crate::FRIENDS, ..self },
-            Net::Iff => Choice { callsign: true, friends: true, ..self },
+            Net::Tacnet => Choice { callsign: true, handle: true, flight: false, money: false, friends: crate::FRIENDS, ..self },
+            Net::Iff => Choice { callsign: true, handle: true, friends: true, ..self },
             // Nothing else goes to strangers, whatever was asked for.
             Net::Stations => Choice { callsign: true, place: self.place, intent: self.intent, ..Choice::default() },
         }
@@ -526,10 +535,8 @@ impl Choice {
 
     /// Where somebody begins who uses the program for the first time.
     pub fn first(net: Net) -> Choice {
-        let most = Choice { handle: true, ship: true, condition: true, place: true, flight: true, intent: true, ..Choice::default() };
         match net {
-            Net::Tacnet => Choice { handle: false, ..most },
-            Net::Iff => most,
+            Net::Tacnet | Net::Iff => Choice { ship: true, condition: true, place: true, flight: true, intent: true, ..Choice::default() },
             Net::Stations => Choice::default(),
         }.on(net)
     }
@@ -538,8 +545,7 @@ impl Choice {
     pub fn as_before(self, net: Net) -> Choice {
         match net {
             Net::Tacnet => Choice { ship: true, condition: true, ..self },
-            Net::Iff => Choice { handle: true, ..self },
-            Net::Stations => self,
+            Net::Iff | Net::Stations => self,
         }.on(net)
     }
 
@@ -579,6 +585,7 @@ impl Beacon {
             ship: self.ship.filter(|_| ship),
             place: self.place.filter(|_| place),
             intent: self.intent.filter(|_| choice.intent),
+            shard: self.shard,
             status: match (ship, condition) {
                 (true, true) => self.status,
                 (true, false) => about,
@@ -619,12 +626,12 @@ mod tests {
     fn a_choice_knows_whether_it_is_less() {
         for net in Net::ALL {
             let (first, all) = (Choice::first(net), Choice { callsign: true, handle: true, ship: true, condition: true, place: true, flight: true, money: true, intent: true, friends: true }.on(net));
-            assert!(first.callsign && first.on(net) == first && first.is_within(all) && !all.is_within(first));
+            assert!(first.callsign && first.on(net) == first && first.is_within(all) && first.handle == (net != Net::Stations));
             assert_eq!((first.and(all), all.and(first), Choice::default().and(all)), (first, first, Choice::default()));
         }
         // What the versions before always sent is in it, and nothing of what they could not send.
         let before = Net::ALL.map(|net| Choice::default().as_before(net));
-        assert!(before[0].ship && before[0].condition && !before[0].handle && !before[0].place);
+        assert!(before[0].ship && before[0].condition && before[0].handle && !before[0].place);
         assert!(before[1].handle && !before[1].has_more() && !before[1].ship);
         assert_eq!(before[2], Choice { callsign: true, ..Choice::default() });
     }

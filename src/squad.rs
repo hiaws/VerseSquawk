@@ -496,13 +496,13 @@ mod tests {
     fn a_full_squad_fits_into_the_frames() {
         let mut ada = Squad::found(Session::new()).unwrap();
         let mut largest = 0;
-        for _ in 0..31 {
+        for _ in 0..99 {
             let new = Newcomer::new(Session::new()).unwrap();
             let (commit, welcome) = ada.add(&new.me.id(), &new.package).unwrap();
             ada.accepted().unwrap();
             largest = largest.max(commit.len() + welcome.len());
         }
-        let gone: Vec<Key> = ada.members()[2..30].to_vec();
+        let gone: Vec<Key> = ada.members()[2..98].to_vec();
         largest = largest.max(ada.remove(&gone).unwrap().len());
         assert!(largest + 2000 < crate::relay::MAX_CHANGE, "{largest}");
     }

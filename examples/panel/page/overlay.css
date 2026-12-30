@@ -1,0 +1,36 @@
+/* The overlay over the game. `--ground` is how much of the background can be seen, from 0 to 100 %. */
+@font-face { font-family: Oxanium; src: url(oxanium.woff2) format("woff2"); font-weight: 200 800; }
+:root { --bg: #131416; --ink: #eceded; --accent: #c9ced4; --ground: 45%; --bad: #ff8f7a; --warn: #ffd061; --alarm: #7c2213; --halo: #000; color-scheme: dark; }
+:root.light { --bad: #b02a10; --warn: #8a5c00; --alarm: #b4331b; --halo: #fff; }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+[hidden] { display: none !important; }
+html { background: transparent; } body { overflow: hidden; background: transparent; color: var(--ink); font: 600 15px/1.2 Oxanium, "Segoe UI", sans-serif; user-select: none; cursor: default; }
+/* As large as what is in it. The window takes its size from here. */
+#box { position: absolute; top: 0; left: 0; width: 250px; }
+ul { list-style: none; }
+
+.row { display: grid; position: relative; grid-template-columns: 20px 1fr auto; align-items: center; gap: 1px 9px; min-height: 32px; padding: 5px 10px 5px 9px; background: color-mix(in srgb, var(--bg) var(--ground), transparent); text-shadow: 0 0 3px var(--halo), 0 0 2px var(--halo); }
+.row + .row { margin-top: 2px; }
+.row b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.icon { width: 20px; height: 20px; filter: drop-shadow(0 0 1.5px var(--halo)); } .shape { stroke: none; } .full { stop-color: var(--accent); } .empty { stop-color: color-mix(in srgb, var(--ink) 38%, transparent); } .sign { fill: none; stroke: currentColor; stroke-width: 1.8; opacity: .7; }
+.row small { grid-column: 2 / -1; font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .82; } .row small:empty { display: none; }
+.row.lost > * { opacity: .5; }
+/* How they are: the shields above, the hull below. On foot only the health. The number comes when something is broken. */
+.how { display: flex; align-items: center; gap: 7px; font-size: 14px; }
+.bars { display: grid; gap: 2px; width: 46px; filter: drop-shadow(0 0 1.5px var(--halo)); } .bars i { height: 4px; background: linear-gradient(90deg, var(--tone) var(--full), color-mix(in srgb, var(--ink) 28%, transparent) 0); } .bars .shields { height: 2px; }
+.how, .bars i { --tone: var(--accent); } .bars .warn { --tone: var(--warn); } .bars .bad { --tone: var(--bad); } .how span.warn { color: var(--warn); } .how span.bad { color: var(--bad); }
+
+/* The highlights: who needs help, and who has just come. */
+.row.hot { background: color-mix(in srgb, var(--alarm) max(var(--ground), 72%), transparent); color: #fff; text-shadow: 0 0 3px #000; } .row.hot small { opacity: 1; font-weight: 600; } .row.hot .how span { color: #fff; }
+.row.hot .full { stop-color: #fff; } .row.hot::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 3px; background: var(--bad); animation: beat 1.6s steps(6) infinite; } @keyframes beat { 50% { opacity: .25; } }
+.still *, .still *::before { animation: none !important; }
+.row.new { animation: come 5s ease-out; } @keyframes come { 0% { opacity: 0; box-shadow: inset 3px 0 var(--accent); } 12%, 75% { opacity: 1; box-shadow: inset 3px 0 var(--accent); } 100% { box-shadow: inset 3px 0 transparent; } }
+@media (prefers-reduced-motion: reduce) { .row.new { animation: none; } }
+
+#says, #more { width: fit-content; padding: 5px 10px; font-size: 13px; background: color-mix(in srgb, var(--bg) var(--ground), transparent); text-shadow: 0 0 3px var(--halo); } #more { margin-top: 2px; }
+/* On the right half of the screen, short lines keep to the right. */
+.right :is(#says, #more) { margin-left: auto; }
+
+/* While the player moves it. */
+.moving { cursor: move; } .moving #box { outline: 2px dashed var(--accent); outline-offset: -2px; background: color-mix(in srgb, var(--bg) 80%, transparent); min-height: 60px; }
+#hold { padding: 10px 12px; }

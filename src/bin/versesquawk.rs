@@ -21,21 +21,24 @@ use tao::window::{Icon, WindowBuilder};
 use tokio::sync::{mpsc, watch};
 use versesquawk::ally::Sight;
 use versesquawk::backup::{self, Backup};
-use versesquawk::codes::{fingerprint_text, read_short, Code, Key, Server};
+use versesquawk::codes::{fingerprint_text, read_short, short_text, Code, Key, Name, Server, Short};
 use versesquawk::comms::{self, Act, Controls, Den, Event};
 use versesquawk::control::{self, Control};
 use versesquawk::drawers::{self, Given, Set, GROUPS, ITEMS};
+use versesquawk::fit::{About, Fit};
 use versesquawk::friends::{self, befriend, Friend, Identity};
 use versesquawk::hands::{self, Deed, Gate, Outcome, Press, Right, Rights, ACTIONS};
 use versesquawk::mirror::Mirror;
 use versesquawk::model::{tidy, Choice, Intent, Net};
 use versesquawk::knock::Secret;
 use versesquawk::once::{self, Claim};
+use versesquawk::overture::{self, Step};
 use versesquawk::roster;
 use versesquawk::share::{self, Entry, Plan, Trust};
 use versesquawk::sighting::{attend, Ending, Game, Typed};
 use versesquawk::switch::{By, Said, Switch, What};
 use versesquawk::vault::{self, ControlChoice, Part, Profile};
+use versesquawk::apps::{self, Running, Shelf};
 use versesquawk::api::{self, Board, Door, Local, Place, Site, World, UPLINKS};
 use versesquawk::demo::Cast;
 use versesquawk::{update, FRIENDS};
@@ -145,7 +148,7 @@ enum Ask {
     Agree { net: Net, terms: u64 },
     /// The player presses a button that has to be held, or lets it go.
     Hold { on: bool },
-    /// The player clicked to go on air again, on another shard. Good only while the module runs with these terms.
+    /// The player clicked to go on air again. Good only while the module runs with these terms.
     Transmit { net: Net, terms: u64 },
     /// Ends everything on this server, or on all of them.
     Stop,
@@ -187,6 +190,9 @@ enum Ask {
     Ally { id: String },
     /// A yes to the number has to name it.
     Answer { id: String, yes: bool, number: Option<String> },
+    /// To a stranger, about forming a squad: "ask", "yes", "no" or "off". The first two came from a hold, and tell
+    /// them the player's in-game handle.
+    Overture { id: String, wish: String },
     /// Takes a member out of the squad, or all who are there and do not transmit.
     Remove { id: String },
     Silent,
@@ -196,13 +202,15 @@ enum Ask {
     /// Whether to show what strangers call themselves.
     Callsigns { on: bool },
     /// The player's own telemetry for other programs on this computer.
-    Mirror { on: bool, actions: bool },
+    Mirror { on: bool, port: u16 },
     /// The API for other programs on this computer, and made-up players in it.
     Api { port: u16 },
     Demo { on: bool, cast: Option<Cast> },
     /// Whether other programs here can switch the nets, and a new passphrase for them.
     Control { on: bool, port: u16 },
     Rekey,
+    /// The example app, see `apps`.
+    Example { wish: Example },
     /// The same hold also lets them do it with these terms, until this program closes or the player stops in the
     /// window. Only if they may do such things at all.
     Lend { net: Net, terms: u64 },
@@ -212,6 +220,8 @@ enum Ask {
     Sound { level: u8, muted: bool },
     /// No, do not bring back what was on air last. It is forgotten then.
     Forget,
+    /// The same, if the player has not switched it off: a server says that this version is too old.
+    Soon,
     /// Asks GitHub for a newer version now, or switches asking on and off.
     Look,
     Watch { on: bool },
@@ -228,6 +238,14 @@ enum Ask {
     /// The window fills the screen, or not any more.
     Full,
     Dock { on: bool },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Example {
+    Get,
+    Start,
+    Folder,
 }
 
 /// What the page asks for, and about which server: its place in the list.
@@ -266,6 +284,10 @@ enum Job {
     Over { id: u64 },
     /// IFF is silent, so what friends asked for is void.
     Silent,
+    /// The example app is here, or why not. With the name of the folder that the one before has now.
+    Got(Result<Option<String>, String>),
+    /// The example app has ended, and with it its key.
+    Closed(Key),
 }
 
 /// Whose press it is that goes to the game.
@@ -526,6 +548,10 @@ fn main() {
                 Ask::NewCode => act(site, Act::NewCode),
                 Ask::Ally { id } => if let Some(id) = member(&id) { act(site, Act::Ally(id)) },
                 Ask::Answer { id, yes, number } => if let Some(id) = member(&id) { act(site, Act::Answer(id, yes, number)) },
+                Ask::Overture { id, wish } => {
+                    let wish = match wish.as_str() { "ask" => Some(overture::Wish::Ask), "yes" => Some(overture::Wish::Yes), "no" => Some(overture::Wish::No), "off" => Some(overture::Wish::CallOff), _ => None };
+                    if let (Some(id), Some(wish)) = (member(&id), wish) { overture(site, id, wish) }
+                }
                 Ask::Remove { id } => if let Some(id) = member(&id) { act(site, Act::Remove(id)) },
                 Ask::Silent => act(site, Act::RemoveSilent),
                 // Not through the queue either: it changes nothing, so the module can go on.
@@ -538,6 +564,7 @@ fn main() {
                     });
                 }
                 Ask::Look => updates.ask(Wish::Look),
+                Ask::Soon => updates.ask(Wish::Soon),
                 Ask::Watch { on } => updates.ask(Wish::Watch(on)),
                 Ask::Update { yes } => updates.ask(if yes { Wish::Yes } else { Wish::No }),
                 other => {
@@ -565,6 +592,8 @@ fn main() {
 enum Wish {
     Show,
     Look,
+    /// A server says that this version is too old. If the player lets us look at all, now is the time.
+    Soon,
     Watch(bool),
     Yes,
     No,
@@ -622,6 +651,7 @@ impl Updates {
                 note.clear();
                 match (wish, std::mem::replace(&mut news, News::None)) {
                     (Wish::Show, before) => news = before,
+                    (Wish::Soon, before) => { if matches!(before, News::None) { next = std::time::Instant::now() } news = before }
                     (Wish::Watch(on), before) => {
                         (watch, next, news) = (on, std::time::Instant::now(), before);
                         if !on && matches!(news, News::Out(_)) { news = News::None }
@@ -747,6 +777,40 @@ fn act(at: usize, act: Act) {
     }
 }
 
+/// Hands it to the module among the strangers on this server, if one runs.
+fn overture(at: usize, id: Key, wish: overture::Wish) {
+    if let Some(acts) = lock(&CALLS).get(&at) { let _ = acts.send(Act::Overture(id, wish)); }
+}
+
+/// Between the strangers and the squad on one server: who has said yes gets the code, as soon as there is one.
+#[derive(Default)]
+struct Bridge {
+    door: Option<(Name, Short)>,
+    /// Too many wrong codes were tried, so it takes a new one.
+    closed: bool,
+    waits: Option<Key>,
+}
+
+impl Bridge {
+    fn hear(&mut self, at: usize, net: Net, event: &Event) {
+        match event {
+            Event::Door { code, closed, .. } if net == Net::Tacnet => {
+                (self.door, self.closed) = (read_short(code).filter(|_| !closed), *closed);
+            }
+            Event::Overture { id, step: Step::Agreed(_), .. } => {
+                self.waits = Some(*id);
+                if self.closed { act(at, Act::NewCode) }
+            }
+            Event::Overture { id, step: Step::Over(_), .. } if self.waits == Some(*id) => self.waits = None,
+            _ => return,
+        }
+        if let (Some(id), Some((name, secret))) = (self.waits, self.door) {
+            self.waits = None;
+            overture(at, id, overture::Wish::Code(name, secret));
+        }
+    }
+}
+
 /// The server of an invite, if it is not the one with this address.
 fn elsewhere(code: &str, address: &str) -> Option<Server> {
     match Code::read(code.trim()) { Ok(Code::Invite(server, ..)) if server.address != address => Some(server), _ => None }
@@ -787,6 +851,8 @@ static CLOSING: AtomicBool = AtomicBool::new(false);
 type Modules = Mutex<BTreeMap<usize, mpsc::UnboundedSender<Act>>>;
 /// To the module in the squad, for each server.
 static ACTS: Modules = Mutex::new(BTreeMap::new());
+/// To the module among the strangers, for squads with them.
+static CALLS: Modules = Mutex::new(BTreeMap::new());
 /// To the module on IFF, for presses.
 static HANDS: Modules = Mutex::new(BTreeMap::new());
 
@@ -835,6 +901,7 @@ struct Link {
     seats: [Seat; 3],
     /// Who is there, from all nets of this server.
     board: Board,
+    bridge: Arc<Mutex<Bridge>>,
 }
 
 /// Does what the page asks for, one thing after the other.
@@ -866,6 +933,10 @@ struct Desk {
     /// later it counts from the next start on, so that nothing opens in the middle of a connection.
     dev: bool,
     hands: Hands,
+    shelf: Shelf,
+    /// The example app comes just now, or runs.
+    getting: bool,
+    running: Option<Running>,
 }
 
 impl Desk {
@@ -885,7 +956,7 @@ impl Desk {
         let dev = FRIENDS && broken.is_none() && hands::is_allowed(&home);
         lock(&watched).hands = dev;
         let friends = watch::channel(known(&profile, dev)).0;
-        let mut desk = Desk { options, broken, home, profile, page, links: Vec::new(), at: 0, world, jobs, watched, next: None, typed: Arc::default(), local: None, control: None, friends, dev, hands: Hands::default() };
+        let mut desk = Desk { options, broken, home, profile, page, links: Vec::new(), at: 0, world, jobs, watched, next: None, typed: Arc::default(), local: None, control: None, friends, dev, hands: Hands::default(), shelf: Shelf::new(), getting: false, running: None };
         let known: Vec<String> = desk.profile.servers.keys().cloned().collect();
         for address in &known { desk.link_to(address); }
         if known.is_empty() { desk.add_link(""); }
@@ -919,7 +990,7 @@ impl Desk {
         switch.open(self.control.is_some());
         switch.intend(self.world.intent());
         self.world.add(Site { name: String::new(), address: String::new(), board: board.clone(), switch: Some(switch.clone()), gone: true });
-        self.links.push(Link { address: address.into(), switch, seats: Default::default(), board });
+        self.links.push(Link { address: address.into(), switch, seats: Default::default(), board, bridge: Default::default() });
         at
     }
 
@@ -958,8 +1029,10 @@ impl Desk {
                 Job::Hand { terms, friend, press, number, at } => { self.hand(terms, friend, press, number, at); continue }
                 Job::Triggered { deed, press, by, outcome } => { self.triggered(&deed, press, by, outcome); continue }
                 Job::Over { id } => { self.over(id); continue }
+                Job::Got(done) => { self.getting = false; self.show_example(done); continue }
+                Job::Closed(key) => { self.closed(&key); continue }
                 Job::Silent => { self.nobody_asks(|asking| asking.at == at, Outcome::No); continue }
-                Job::Control => { let late = self.open_local().err(); self.show_api(late); let problem = self.start_control().err(); self.show_control(problem); continue }
+                Job::Control => { let taken = self.start_mirror().err(); self.show_mirror(taken); let late = self.open_local().err(); self.show_api(late); let problem = self.start_control().err(); self.show_control(problem); continue }
             };
             let mut net = None;
             let result = match (&self.broken, ask) {
@@ -987,11 +1060,12 @@ impl Desk {
                 (_, Ask::Agree { net, terms }) => { self.agree(net, terms, By::Window); Ok(()) }
                 (_, Ask::Leave { net: None }) => { self.everywhere(|desk| desk.leave(None)); Ok(()) }
                 (_, Ask::Leave { net }) => { self.leave(net); Ok(()) }
-                (_, Ask::Mirror { on, actions }) => { self.mirror(on, actions); Ok(()) }
+                (_, Ask::Mirror { on, port }) => { self.set_mirror(on, port); Ok(()) }
                 (_, Ask::Api { port }) => { self.set_api(port); Ok(()) }
                 (_, Ask::Demo { on, cast }) => { self.demo(on.then(|| cast.unwrap_or_default())); Ok(()) }
                 (_, Ask::Control { on, port }) => { self.set_control(on, port); Ok(()) }
                 (_, Ask::Rekey) => { self.rekey(); Ok(()) }
+                (_, Ask::Example { wish }) => { self.example(wish); Ok(()) }
                 (_, Ask::Befriend { name, code }) => { self.befriend(&name, &code); Ok(()) }
                 (_, Ask::Unfriend { name }) => { self.unfriend(&name); Ok(()) }
                 (_, Ask::Give { name, values, lets, agreed }) => { self.give(&name, values.map(Set::of), lets, agreed); Ok(()) }
@@ -1028,17 +1102,19 @@ impl Desk {
         let last = self.profile.last.clone().filter(|last| self.profile.servers.contains_key(last));
         self.say(json!({ "is": "start", "groups": groups, "rows": rows, "server": last, "callsign": callsign, "less": self.profile.less, "sound": self.profile.sound, "muted": self.profile.muted, "nocallsigns": self.profile.no_callsigns, "problem": self.broken, "recall": recall }));
         self.show_friends(None);
-        self.show_mirror(None);
+        let taken = self.start_mirror().err();
+        self.show_mirror(taken.clone());
         self.say(json!({ "is": "key", "known": self.profile.control.hash.is_some() }));
         let late = self.open_local().err();
         self.show_api(late.clone());
         let problem = self.start_control().err();
-        if problem.is_some() || late.is_some() {
+        if problem.is_some() || late.is_some() || taken.is_some() {
             // After an update, the old program may still have to close.
             let jobs = self.jobs.clone();
             std::thread::spawn(move || { std::thread::sleep(Duration::from_secs(2)); jobs.send((0, Job::Control)) });
         }
         self.show_control(problem);
+        self.show_example(Ok(None));
         if let (None, Some(last), Some(callsign)) = (&self.broken, last, callsign) {
             // All of them are ready to start, and none connects before the player holds the button.
             let done = self.set_up(&last, &callsign, None);
@@ -1066,29 +1142,45 @@ impl Desk {
         self.recalled(Vec::new());
     }
 
-    /// It is off at every start, and works without any net.
-    fn mirror(&mut self, on: bool, actions: bool) {
+    /// An option at the start counts more than what is saved.
+    fn mirror_port(&self) -> u16 {
+        self.options.mirror_port.or(self.profile.mirror.port).unwrap_or(versesquawk::mirror::PORT)
+    }
+
+    /// It works without any net. The game is asked only when a program comes that knows a passphrase.
+    fn start_mirror(&mut self) -> Result<(), String> {
         let mut watched = lock(&self.watched);
-        let mut problem = None;
-        match (&watched.mirror, on) {
-            (_, false) => watched.mirror = None,
-            (Some(mirror), true) => mirror.allow_actions(actions),
-            (None, true) => {
-                let (port, folder, typed) = (self.options.game_port, self.options.game.clone(), self.typed.clone());
-                let find = move || { let by_hand = lock(&typed).clone(); by_hand.or_else(|| share::source(port, folder.as_deref()).ok()) };
-                match Mirror::open(self.options.mirror_port, actions, self.profile.control.hash, Box::new(find)) {
-                    Ok(mirror) => watched.mirror = Some(mirror),
-                    Err(why) => problem = Some(why),
-                }
-            }
+        if watched.mirror.is_some() || self.broken.is_some() || !self.profile.mirror.on { return Ok(()) }
+        let (port, folder, typed) = (self.options.game_port, self.options.game.clone(), self.typed.clone());
+        let find = move || { let by_hand = lock(&typed).clone(); by_hand.or_else(|| share::source(port, folder.as_deref()).ok()) };
+        let mirror = Mirror::open(Some(self.mirror_port()), self.profile.control.hash, Box::new(find));
+        watched.mirror = Some(mirror.map_err(|why| why.lines().next().unwrap_or_default().to_string())?);
+        Ok(())
+    }
+
+    /// Off, on, or on another port. It is kept.
+    fn set_mirror(&mut self, on: bool, port: u16) {
+        let (old, option, running) = (self.profile.mirror.clone(), self.options.mirror_port, lock(&self.watched).mirror.take());
+        let same = running.is_some() && port == self.mirror_port();
+        if option != Some(port) {
+            self.options.mirror_port = None;
+            self.profile.mirror.port = Some(port).filter(|port| *port != versesquawk::mirror::PORT);
         }
-        drop(watched);
-        self.show_mirror(problem);
+        self.profile.mirror.on = on;
+        let result = if on && same { Ok(()) } else { self.start_mirror() };
+        let result = result.and_then(|()| vault::save(&self.home.join("profile"), &self.profile));
+        if result.is_err() {
+            // What ran before goes on.
+            (self.profile.mirror, self.options.mirror_port) = (old, option);
+            lock(&self.watched).mirror = running;
+        } else if on && same {
+            lock(&self.watched).mirror = running;
+        }
+        self.show_mirror(result.err());
     }
 
     fn show_mirror(&self, problem: Option<String>) {
-        let port = self.options.mirror_port.unwrap_or(versesquawk::mirror::PORT);
-        self.say(json!({ "is": "mirror", "on": lock(&self.watched).mirror.is_some(), "port": port, "problem": problem }));
+        self.say(json!({ "is": "mirror", "on": lock(&self.watched).mirror.is_some(), "port": self.mirror_port(), "problem": problem }));
     }
 
     /// The port of the API. An option at the start counts more than what is saved, and only an option can switch it off.
@@ -1099,7 +1191,12 @@ impl Desk {
 
     /// The same, but None also without a key: then nobody could ask, so the API stays closed.
     fn api_door(&self) -> Option<u16> {
-        self.api_port().filter(|_| self.profile.control.hash.is_some())
+        self.api_port().filter(|_| self.has_askers())
+    }
+
+    /// Whoever has the player's key, or an app that was started here.
+    fn has_askers(&self) -> bool {
+        self.profile.control.hash.is_some() || self.world.has_guests()
     }
 
     /// Another port. It counts at once and is kept. The same one again is another try, if it was taken before.
@@ -1107,11 +1204,11 @@ impl Desk {
         let mut problem = None;
         let before = self.api_port();
         if self.profile.control.on && port == self.control_port() {
-            problem = Some("The control for other programs uses this port.".into());
+            problem = Some("Remote start and stop uses this port.".into());
         } else if before != Some(port) || self.local.is_none() {
             // Only a port that can be opened is taken over. What runs goes on until then.
             match api::open_door(Some(port)) {
-                Ok(door) if self.profile.control.hash.is_some() => {
+                Ok(door) if self.has_askers() => {
                     self.local = None;
                     problem = Place::take(&self.home).and_then(|place| self.open_at(place, door)).err();
                 }
@@ -1220,6 +1317,64 @@ impl Desk {
         let problem = self.open_local().err();
         self.show_api(problem);
         if old.is_none() { self.offer_all() } // the terms name the port
+    }
+
+    fn example(&mut self, wish: Example) {
+        match wish {
+            Example::Get if !self.getting && self.running.is_none() => {
+                self.getting = true;
+                let (shelf, jobs) = (self.shelf.clone(), self.jobs.clone());
+                std::thread::spawn(move || jobs.send((0, Job::Got(shelf.get()))));
+                self.show_example(Ok(None));
+            }
+            Example::Start => match &mut self.running {
+                Some(running) => running.show(),
+                None if self.getting => {}
+                None => { let done = self.start_example(); self.show_example(done.map(|()| None)) }
+            },
+            Example::Folder => {
+                let folder = self.shelf.folder();
+                let _ = std::process::Command::new(if cfg!(windows) { "explorer" } else { "xdg-open" }).arg(folder).spawn();
+            }
+            Example::Get => {}
+        }
+    }
+
+    /// With a key of its own that ends with it. The player's key is not even known here.
+    fn start_example(&mut self) -> Result<(), String> {
+        if self.api_port().is_none() { return Err("The API is off until the next start, because of --no-api.".into()) }
+        let before = self.api_door();
+        let (key, hash) = control::passphrase();
+        self.world.admit(hash);
+        let file = std::path::absolute(self.home.join("api.json")).map_err(|why| why.to_string());
+        let started = self.open_local().and(file).and_then(|file| self.shelf.start(&file, &key));
+        match started {
+            Ok((mut child, running)) => {
+                self.running = Some(running);
+                let jobs = self.jobs.clone();
+                std::thread::spawn(move || { let _ = child.wait(); jobs.send((0, Job::Closed(hash))) });
+                if before != self.api_door() { self.offer_all() } // the terms name the port
+                Ok(())
+            }
+            Err(why) => { self.closed(&hash); Err(why.lines().next().unwrap_or_default().into()) }
+        }
+    }
+
+    fn closed(&mut self, key: &Key) {
+        self.world.dismiss(key);
+        self.running = None;
+        if self.local.is_some() && !self.has_askers() {
+            self.local = None;
+            self.show_api(None);
+            self.offer_all();
+        }
+        self.show_example(Ok(None));
+    }
+
+    /// `done` is what has just come of it.
+    fn show_example(&self, done: Result<Option<String>, String>) {
+        let version = self.shelf.version();
+        self.say(json!({ "is": "example", "possible": apps::POSSIBLE, "here": version.is_some(), "new": version.as_deref() == Some(update::MINE), "getting": self.getting, "runs": self.running.is_some(), "kept": done.as_ref().ok().and_then(Option::as_ref), "problem": done.as_ref().err() }));
     }
 
     fn show_control(&self, problem: Option<String>) {
@@ -1455,7 +1610,7 @@ impl Desk {
                     }
                     taken |= before != (friend.gives, friend.lets);
                 }
-                problem = Some(if taken { format!("{why} What you have taken away counts only until you close VerseSquawk.") } else { why });
+                problem = Some(if taken { format!("{why} The change applies only until you close VerseSquawk.") } else { why });
             }
         }
         self.tell_friends();
@@ -1501,6 +1656,8 @@ impl Desk {
         let open = self.profile.risk && self.look_again();
         let mut friends = self.profile.friends.clone();
         let Some(friend) = friends.iter_mut().find(|friend| friend.name == name) else { return };
+        let gives = gives.map(Set::with_handle);
+        friend.gives = friend.gets();
         let standards = self.standards();
         let lets = lets.filter(|_| open).unwrap_or(friend.lets);
         if !agreed && (lets.adds(&friend.lets) || adds(friend.gives, gives, &standards)) {
@@ -1848,7 +2005,9 @@ impl Desk {
     }
 
     fn open_at(&mut self, place: Place, door: Door) -> Result<(), String> {
-        let Some(hash) = self.profile.control.hash else { return Ok(()) };
+        if !self.has_askers() { return Ok(()) }
+        // Without a key of the player, there is one that nobody knows.
+        let hash = self.profile.control.hash.unwrap_or_else(|| control::passphrase().1);
         self.local = Some(api::open(place, door, hash, self.world.clone())?);
         Ok(())
     }
@@ -1860,17 +2019,18 @@ impl Desk {
         let been = Arc::new(AtomicBool::new(false));
         let came_in = been.clone();
         let silent = AtomicBool::new(true);
+        let bridge = self.links[self.at].bridge.clone();
+        let meeting = bridge.clone();
         let (switch, world) = (self.links[self.at].switch.clone(), self.world.clone());
         let tell = Box::new(move |event| {
             switch.hear(net, terms, &event);
-            // The others do not go on either: nobody is left who could tell them anything new. Only the strangers
-            // go alone, if the game is still there and says nothing.
-            let alone = matches!(event, Event::GameOver) && net == Net::Stations && switch.is_on_air();
-            if let (Event::GameOver, false) = (&event, alone) { switch.halt(By::Itself) }
+            lock(&meeting).hear(at, net, &event);
+            // The others do not go on either: nobody is left who could tell them anything new.
+            if event == Event::GameOver { switch.halt(By::Itself) }
             match &event {
                 // Only the start of a transmission counts: who ends one net after the other gets all of them back.
                 Event::Sent { .. } => if silent.swap(false, Ordering::SeqCst) { drop(jobs.send((at, Job::OnAir))) },
-                Event::Cut | Event::GameOver | Event::Retuned => { silent.store(true, Ordering::SeqCst); if net == Net::Iff { drop(jobs.send((at, Job::Silent))) } }
+                Event::Cut | Event::GameOver => { silent.store(true, Ordering::SeqCst); if net == Net::Iff { drop(jobs.send((at, Job::Silent))) } }
                 Event::Paused if net == Net::Iff => drop(jobs.send((at, Job::Silent))),
                 Event::Door { .. } => came_in.store(true, Ordering::SeqCst),
                 Event::Hand { friend, press, number, at: when } => drop(jobs.send((at, Job::Hand { terms, friend: *friend, press: *press, number: *number, at: *when }))),
@@ -1880,20 +2040,20 @@ impl Desk {
             if let (Event::Group(_), true) = (&event, world.has_demo()) { return } // `watch_game` shows those
             if let Some(mut message) = message(event) {
                 (message["net"], message["terms"], message["site"]) = (json!(net), json!(terms), json!(at));
-                if alone { message["alone"] = json!(true) }
                 if message["is"] == "sent" { message["other"] = json!(switch.is_by_other(net)) }
                 drop(page.send_event(ToWindow::Page(message)));
             }
         });
         let (acts, inbox) = mpsc::unbounded_channel();
-        match net { Net::Tacnet => drop(lock(&ACTS).insert(at, acts)), Net::Iff => drop(lock(&HANDS).insert(at, acts)), Net::Stations => {} }
+        match net { Net::Tacnet => drop(lock(&ACTS).insert(at, acts)), Net::Iff => drop(lock(&HANDS).insert(at, acts)), Net::Stations => drop(lock(&CALLS).insert(at, acts)) }
         let controls = Controls { orders: self.links[self.at].switch.orders(net), acts: inbox, friends: self.friends.subscribe(), terms, hands: self.dev, den: den.map(|(_, den)| den) };
         let (mut profile, board, jobs) = (self.profile.clone(), self.links[self.at].board.clone(), self.jobs.clone());
         profile.friends = known(&self.profile, self.dev);
         std::thread::spawn(move || {
             // Whatever goes wrong in there, the desk has to hear that it is over.
             let end = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| comms::run(plan, &profile, game, &board, controls, tell)));
-            match net { Net::Tacnet => drop(lock(&ACTS).remove(&at)), Net::Iff => drop(lock(&HANDS).remove(&at)), Net::Stations => {} }
+            match net { Net::Tacnet => drop(lock(&ACTS).remove(&at)), Net::Iff => drop(lock(&HANDS).remove(&at)), Net::Stations => drop(lock(&CALLS).remove(&at)) }
+            if net == Net::Tacnet { let mut bridge = lock(&bridge); (bridge.door, bridge.closed) = (None, false) }
             let (end, den) = end.unwrap_or_else(|_| (Err("The comms module failed. Nothing more is sent.".into()), None));
             let _ = jobs.send((at, Job::Ended { net, end, den, been: been.load(Ordering::SeqCst) }));
         });
@@ -1946,14 +2106,14 @@ impl Desk {
 
 /// The terms for the page. It speaks of friends, the squad and strangers, and not of nets.
 fn terms(plan: &Plan, api: Option<u16>, game: &watch::Receiver<Game>) -> Vec<Value> {
-    let start = "One hold starts everything that is ready: friends, squad and strangers. If the game does not run yet, that waits for it, for up to 2 minutes. Strangers wait until you are on a shard. Something new after that needs one more click.";
+    let start = "One hold starts everything that is ready: friends, squad and strangers. If the game does not run yet, that waits for it, for up to 2 minutes. Something new after that needs one more click.";
     let terms = share::terms(plan, api, &share::now_words(game, plan, None), &[], start, "Click \"Stop uplink\", or close this window. That ends it for everybody.");
     terms.iter().skip(1).map(|(head, lines)| json!({ "head": head, "lines": lines.iter().map(|line| plainly(line)).collect::<Vec<_>>() })).collect()
 }
 
 /// The names of the nets are for the terminal client and the API.
 fn plainly(text: &str) -> String {
-    const WORDS: [(&str, &str); 8] = [("you also use All stations: which contact there is you,", "strangers see you too: which of the callsigns there is yours,"), ("and that you use IFF, but", "and that you have friends here, but"), ("If you use two nets", "It can tell that"), ("there, it can tell that both are you.", "all of your connections are yours."), ("the shard, the transmission ends.", "the shard, this ends, until you click \"Refresh uplink\"."), ("for this net only", "for these people only"), ("Only while you transmit on this net.", "Only while your uplink runs."), ("until you disconnect", "until you stop")];
+    const WORDS: [(&str, &str); 7] = [("you also use All stations: which contact there is you,", "strangers see you too: which of the callsigns there is yours,"), ("and that you use IFF, but", "and that you have friends here, but"), ("If you use two nets", "It can tell that"), ("there, it can tell that both are you.", "all of your connections are yours."), ("for this net only", "for these people only"), ("Only while you transmit on this net.", "Only while your uplink runs."), ("until you disconnect", "until you stop")];
     WORDS.iter().fold(text.to_string(), |text, (net, plain)| text.replace(net, plain))
 }
 
@@ -2007,13 +2167,17 @@ fn everybody(all: &Value) -> Value {
 fn friends(profile: &Profile, problem: Option<String>) -> Value {
     let names: Vec<&str> = profile.friends.iter().map(|friend| friend.name.as_str()).collect();
     let code = profile.secret.filter(|_| FRIENDS).map(|secret| Code::Friend(Identity::new(secret).id()).write());
-    let gives: Vec<Option<Vec<usize>>> = profile.friends.iter().map(|friend| friend.gives.map(|set| set.all().collect())).collect();
+    let gives: Vec<Option<Vec<usize>>> = profile.friends.iter().map(|friend| friend.gets().map(|set| set.all().collect())).collect();
     json!({ "is": "friends", "possible": FRIENDS, "names": names, "gives": gives, "code": code, "problem": problem })
 }
 
 /// What the page gets to know of it. The passphrase for the API is not among it.
 fn message(event: Event) -> Option<Value> {
     Some(match event {
+        Event::Met(about) => {
+            let fit = about.map(|about| match About::client().fits(&about) { Fit::Good => "good", Fit::WeAreOld(_) => "app", Fit::TheyAreOld(_) => "server" });
+            json!({ "is": "met", "version": about.map(|about| about.number()), "fit": fit })
+        }
         Event::Ready => json!({ "is": "ready" }),
         Event::Door { code, invite, closed } => json!({ "is": "door", "code": code, "invite": invite, "closed": closed }),
         Event::Crew(others) => json!({ "is": "crew", "others": others }),
@@ -2041,14 +2205,23 @@ fn message(event: Event) -> Option<Value> {
             };
             json!({ "is": "befriend", "id": data_encoding::BASE64URL_NOPAD.encode(&id), "name": name, "step": step, "number": number, "text": text })
         }
+        Event::Overture { id, name, step } => {
+            let (step, handle, code, text) = match step {
+                Step::Asked => ("asked", None, None, None),
+                Step::Wants(handle) => ("wants", Some(handle), None, None),
+                Step::Said => ("said", None, None, None),
+                Step::Agreed(handle) => ("agreed", Some(handle), None, None),
+                Step::Code(name, secret) => ("code", None, Some(short_text(&name, &secret)), None),
+                Step::Sent => ("sent", None, None, None),
+                Step::Over(why) => ("over", None, None, Some(why)),
+            };
+            json!({ "is": "overture", "id": data_encoding::BASE64URL_NOPAD.encode(&id), "name": name, "step": step, "handle": handle, "code": code, "text": text })
+        }
         Event::Note(text) => json!({ "is": "note", "text": text }),
-        Event::Shard(state) => json!({ "is": "shard", "state": state }),
-        Event::NoShard => json!({ "is": "noshard" }),
         Event::NoGame => json!({ "is": "nogame" }),
         Event::Paused => json!({ "is": "paused", "seconds": share::RETURN.as_secs() }),
         Event::Resumed => json!({ "is": "resumed" }),
         Event::GameOver => json!({ "is": "gameover" }),
-        Event::Retuned => json!({ "is": "retuned" }),
         Event::Pressed { name, press, number } => json!({ "is": "went", "name": name, "press": press, "number": number }),
         Event::Friend(_) | Event::Hand { .. } => return None,
     })

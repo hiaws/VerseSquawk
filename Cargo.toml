@@ -67,6 +67,13 @@ name = "versesquawk"
 path = "src/bin/versesquawk.rs"
 required-features = ["window"]
 
+# An app that uses the API, see examples/README.md.
+[[example]]
+name = "versesquawk-panel"
+path = "examples/panel/main.rs"
+required-features = ["window"]
+test = true
+
 [profile.release]
 strip = "symbols"
 overflow-checks = true

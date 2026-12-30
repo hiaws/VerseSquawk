@@ -48,9 +48,16 @@ A message always carries the newest state. Changes that came up while waiting go
 | **Hello**, on All stations | the public half of the listener's key | 136 bytes |
 | **Key**, on All stations | the sender's key, sealed for each listener who needs it | 24 bytes, and 88 for each listener. Everybody gets only their own, 80 bytes |
 
+- Two strangers who form a squad write to each other in the place of a **key**: 40 bytes, sealed with the key that only the two of them have. They
+  begin with 255, which no key does, then the kind (1 ask, 2 yes, 3 code, 4 over), a number of 6 bytes that is higher with every question, and 32 bytes
+  for the in-game name or the squad code. The server and programs up to 0.7.0 take it for a key. The programs drop it as a broken one. See `src/overture.rs`.
 - The state is binary, not JSON. Texts are cut to: callsign 48 bytes, ship 64, location 128, destination 64, handle 32. All of it together, with the proof that two nets belong to one player, fits into the 576.
 - At the end of what the state says are two bytes for the status that the player has set: how they want to play, and what. 0 is nothing, else it is the place in the list `Call` or
   `Activity` in `src/model.rs`, from 1. A number that a program does not know counts as nothing. So no text can be sent with it. 0.7.0 ignores both.
+- After them come 8 bytes for the shard, or zeros if there is none: a value made from the shard's ID, the server's certificate and the sender's temporary id. A program on the
+  same shard gets the same value, all others see only that it is another one. On IFF it is in the part for friends, and drawers have it too. It is remade when the player changes the shard,
+  and that counts as something new. 0.7.0 ignores it. See `src/shard.rs`.
+- All strangers of a server are in one room. Its name is made from the server's certificate. Up to 0.7.0 it was made from the shard's ID.
 - The friend marks go out when a transmission starts, when somebody else starts one, when the link is back, and when the friends change. Never with every state, and at most every 3 s.
 - On IFF and All stations the server keeps the last state and marks of everybody, still sealed, and gives them to who comes later.
 - All stations has no friend marks.
@@ -112,9 +119,9 @@ Measured in the recordings of 19 and 20 December 2026: 11 minutes, without a rea
 | 300 players | 49 Mbit/s | 1.2 Mbit/s | 6 Mbit/s |
 | 10,000 players | 1.6 Gbit/s | 40 Mbit/s | 200 Mbit/s |
 
-These are calculated from the sizes, without the overhead of the network. Not tested under load. They are for squads only: on IFF and All stations everybody gets everything, so these stop at 100 players for each server or shard until they have a design of their own.
+These are calculated from the sizes, without the overhead of the network. Not tested under load. They are for squads only: on IFF and All stations everybody gets everything, so these stop at 100 players for each server until they have a design of their own.
 
-A full shard was tested in the program itself, without a network: 100 players who all say something every 2 s, while every second one goes and another comes. Each of them received 38 KB/s and sent 1.5 messages a second.
+A full room of strangers was tested in the program itself, without a network: 100 players who all say something every 2 s, while every second one goes and another comes. Each of them received 38 KB/s and sent 1.5 messages a second.
 
 ## The price
 

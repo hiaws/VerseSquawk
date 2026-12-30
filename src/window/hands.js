@@ -37,12 +37,12 @@ function drawHands(r, name) {
       ...part('What "Yes" means', `A friend presses and it happens at once, without you. ${hands.actions.join(', ')}.`),
       ...part('What can go wrong', "You lose power in a fight or drop out of quantum travel. With self-destruct you lose the ship and all on board if you miss the alarm. Anybody at your friend's PC can do it too."),
       ...part("It is against CIG's terms", 'They say that the player controls each action. CIG has not approved this. Your account is at risk.'),
-      ...part('It opens more than this', '"Game Telemetry Actions" has to be on in the game. Programs on this PC that have your telemetry passphrase can then press keys too.'),
+      ...part('It opens more than this', '"Game Telemetry Actions" has to be on in the game. Apps on this PC with your telemetry passphrase or the API key can then use actions too.'),
       ...part('Never possible here', 'Dropping cargo, ejecting, leaving the seat.'), go));
   }
   r.risk.replaceChildren(top, make('p', { textContent: `With "Yes", ${name} presses and it happens at once.` }), ...hands.actions.map((action, at) => make('div', { className: 'right', role: 'radiogroup', ariaLabel: action }, make('span', { textContent: action }), ...RIGHTS.map((right) => {
     const b = button(SAID[right], () => allow(name, at, right), { role: 'radio', ariaChecked: then[at] === right }); if (then[at] === right && rank(right) > rank(now[at])) b.classList.add('wait');
-    if (at === BOOM && right === 'yes' && deaf() && now[at] !== 'yes') { b.disabled = true; b.title = 'Not while the sound does not work here: you would not hear the alarm'; } return b;
+    if (at === BOOM && right === 'yes' && deaf() && now[at] !== 'yes') { b.disabled = true; b.title = 'Needs working sound, so that you hear the alarm'; } return b;
   }))), button('Lock for all friends', () => { hands.wanted.clear(); hands.open = false; Sound.play('release', .8); tell('risk', { on: false }); }, { title: 'Takes everything back from all of them, at once' }));
 }
 
@@ -80,9 +80,9 @@ function panel() {
   over.hidden = !asking.length && !done.length && !alarm; hands.times = []; if (over.hidden) return over.replaceChildren();
   const parts = [], at = over.scrollTop;
   if (alarm) {
-    const again = button('Press the key again', () => { calm([again], 2000); tell('boom', { again: true }); }, { className: 'key yes', title: 'Nobody has checked that this stops it. If it is stopped already, it may start again' }), [e, p] = item(alarm.asked ? `${alarm.name} asked, you did it` : `${alarm.name} started it`, '', again, button('End the alarm', () => tell('boom', { again: false })));
+    const again = button('Press the key again', () => { calm([again], 2000); tell('boom', { again: true }); }, { className: 'key yes', title: 'This is untested. If it is stopped already, it may start again' }), [e, p] = item(alarm.asked ? `${alarm.name} asked, you did it` : `${alarm.name} started it`, '', again, button('End the alarm', () => tell('boom', { again: false })));
     hands.times.push(() => write(p, `${span(Math.floor((performance.now() - alarm.since) / 1000))} ago${alarm.note ? '. ' + alarm.note : ''}`)); risky.push(again); e.role = 'alertdialog';
-    parts.push(make('strong', { className: 'cap', textContent: 'Self-destruct' }), make('p', { textContent: 'Your ship may blow up within 1 to 3 minutes. To stop it, use your own key for self-destruct in the game. The key here presses that once more. Nobody has checked that this stops it, and if it is stopped already, it may start again.' }), e);
+    parts.push(make('strong', { className: 'cap', textContent: 'Self-destruct' }), make('p', { textContent: 'Your ship may blow up within 1 to 3 minutes. To stop it, use your own key for self-destruct in the game. The key here presses that once more. This is untested, and if it is stopped already, it may start again.' }), e);
   }
   const names = [...new Set([...asking.map((a) => a.name), ...done.map(([name]) => name).reverse()])];
   names.forEach((name, i) => {
@@ -94,7 +94,7 @@ function panel() {
     }
     parts.push(top);
     for (const a of asking.filter((one) => one.name === name)) {
-      const answer = (what, more) => () => { calm(keys, 3000); Sound.play('relay', .7); tell(what, { id: a.id, ...more }); }, keys = [button('Do it', answer('do'), { className: 'key yes' }), button('No', answer('refuse', { never: false })), button('Never', answer('refuse', { never: true }), { title: `${name} may not ask for anything any more, until you allow it again` })];
+      const answer = (what, more) => () => { calm(keys, 3000); Sound.play('relay', .7); tell(what, { id: a.id, ...more }); }, keys = [button('Do it', answer('do'), { className: 'key yes' }), button('No', answer('refuse', { never: false })), button('Never', answer('refuse', { never: true }), { title: `${name} can no longer ask until you allow it again` })];
       const [e, p] = item(`${name} asks: ${a.words.replace(/^./, (c) => c.toLowerCase())}`, '', ...keys); e.role = 'alertdialog'; risky.push(...keys); parts.push(e);
       hands.times.push(() => write(p, `${left(a.until - performance.now())} seconds left. ${a.boom ? 'This blows up your ship. ' : ''}Nothing happens unless you say yes.`));
     }

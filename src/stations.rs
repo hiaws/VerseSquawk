@@ -1,18 +1,17 @@
 //! The keys of All stations, where up to 100 strangers come and go.
 //!
-//! The key that follows from the shard's id only finds the room, and shows that somebody knows the id.
-//! It opens nothing that anybody says. For that, everybody who is tuned in makes a key pair for this one
+//! The key that follows from the server only finds the room. It opens nothing that anybody says. For that, everybody who is tuned in makes a key pair for this one
 //! visit and says hello with its public half. Everybody who transmits has a key of their own and seals
-//! it once for each listener. So a recording is worth nothing later, not even with the shard's id.
+//! it once for each listener. So a recording is worth nothing later.
 //!
 //!   chain     the key goes one step on with every message, and no step goes back. Who comes later gets it
 //!             as it is then, and can read what is said last, but nothing before
 //!   new key   before the first message after somebody has left, and every few minutes
 //!   the end   all keys of a visit are gone with it
 //!
-//! It is still a public call. Everybody on the shard can listen, and so can whoever runs the server if
-//! they find out the shard. But they have to be there as a listener, and everybody sees how many there are.
+//! It is still a public call. Everybody on the server can listen, and so can whoever runs it. But they have to be there as a listener, and everybody sees how many there are.
 use crate::codes::Key;
+use crate::overture::{Slip, SLIP};
 use crate::crypto::{random, Group, Message, Session, SEALED_STATE};
 use chacha20poly1305::aead::{Aead, KeyInit};
 use chacha20poly1305::XChaCha20Poly1305;
@@ -181,6 +180,19 @@ impl Visit {
         Some(out)
     }
 
+    /// Something for this one alone, see `overture`. It looks like a key that they get. None if they are not here.
+    pub fn slip(&self, to: &Key, slip: &Slip) -> Option<Vec<u8>> {
+        let nonce: [u8; NONCE] = random();
+        let sealed = XChaCha20Poly1305::new(&(*self.others.get(to)?.to).into()).encrypt(&nonce.into(), &slip.write()[..]).ok()?;
+        Some([&nonce[..], to, &sealed].concat())
+    }
+
+    /// What comes instead of a key and is no key.
+    pub fn read_slip(&self, from: &Key, sealed: &[u8]) -> Option<Slip> {
+        let (nonce, sealed) = sealed.split_first_chunk::<NONCE>().filter(|(_, sealed)| sealed.len() == SLIP + 16)?;
+        Slip::read(&XChaCha20Poly1305::new(&(*self.others.get(from)?.from).into()).decrypt(&(*nonce).into(), sealed).ok()?)
+    }
+
     /// Seals a message for all who have our key.
     pub fn seal(&mut self, room: &Group, session: &Session, message: &Message) -> Result<Vec<u8>, String> {
         let sealed = room.with(&self.chain.message()).seal(session, message)?;
@@ -311,6 +323,30 @@ mod tests {
     }
 
     #[test]
+    fn a_slip_is_for_one_alone_and_looks_like_a_key() {
+        use crate::overture::Note;
+        let (room, now) = (room(), Instant::now());
+        let (mut ada, mut bob, mut eve) = (Person::new(&room, now), Person::new(&room, now), Person::new(&room, now));
+        meet(&room, &mut ada, &mut bob);
+        meet(&room, &mut ada, &mut eve);
+        meet(&room, &mut bob, &mut eve);
+        let said = Slip { number: 7, note: Note::Ask("Ada_L".into()) };
+        let sent = ada.visit.slip(&bob.id(), &said).unwrap();
+        assert_eq!(sent.len(), NONCE + 32 + SLOT);
+        let slip = slot(&sent, &bob.id()).unwrap();
+        assert_eq!(bob.visit.read_slip(&ada.id(), &slip), Some(said));
+        assert_eq!((bob.visit.read_slip(&eve.id(), &slip), eve.visit.read_slip(&ada.id(), &slip)), (None, None));
+        // Who does not know it, such as an older version, takes it for no key and loses nothing.
+        let keys = ada.visit.serve(true, now).unwrap();
+        bob.visit.take(&room, &ada.id(), &slot(&keys, &bob.id()).unwrap());
+        assert_eq!(text(bob.visit.take(&room, &ada.id(), &slip)), Err("bad"));
+        assert_eq!(bob.visit.read_slip(&ada.id(), &slot(&keys, &bob.id()).unwrap()), None);
+        let next = ada.says(&room);
+        assert_eq!(text(bob.visit.hear(&room, &ada.id(), &next)), Ok("1".into()));
+        assert!(ada.visit.slip(&[9; 32], &Slip { number: 1, note: Note::Over }).is_none());
+    }
+
+    #[test]
     fn who_has_left_cannot_read_after_the_change_of_the_key() {
         let (room, now) = (room(), Instant::now());
         let (mut ada, mut bob, mut eve) = (Person::new(&room, now), Person::new(&room, now), Person::new(&room, now));
@@ -381,7 +417,7 @@ mod tests {
     }
 
     #[test]
-    fn the_shards_id_and_a_recording_open_nothing() {
+    fn the_rooms_key_and_a_recording_open_nothing() {
         let (room, now) = (room(), Instant::now());
         let (mut ada, mut bob) = (Person::new(&room, now), Person::new(&room, now));
         meet(&room, &mut ada, &mut bob);
@@ -401,21 +437,15 @@ mod tests {
     }
 
     #[test]
-    fn a_hello_counts_only_in_its_room_for_its_visit_and_with_the_shards_id() {
+    fn a_hello_counts_only_in_its_room_and_for_its_visit() {
         let now = Instant::now();
-        let (server, shard) = (random(), "made_up_1");
-        let here = Group::stations(&server, shard).unwrap();
+        let here = Group::stations(&random());
         let (mut ada, bob, eve) = (Person::new(&here, now), Person::new(&here, now), Person::new(&here, now));
         assert!(!ada.visit.meet(&here, &eve.id(), &bob.hello), "Bob's, under another temporary id");
-        for elsewhere in [Group::stations(&random(), shard).unwrap(), Group::stations(&server, "made_up_2").unwrap()] {
-            let copied = Person { session: bob.session.clone(), ..Person::new(&elsewhere, now) };
-            let hello = elsewhere.hello(&copied.session, &[9; 32]).unwrap();
-            assert!(elsewhere.read_hello(&bob.id(), &hello).is_some());
-            assert!(!ada.visit.meet(&here, &bob.id(), &hello), "from another server or shard");
-        }
-        // Somebody who knows the room, but not the id of the shard, has another key.
-        let guess = Group::new(random()).hello(&eve.session, &[9; 32]).unwrap();
-        assert!(!ada.visit.meet(&here, &eve.id(), &guess));
+        let elsewhere = Group::stations(&random());
+        let hello = elsewhere.hello(&bob.session, &[9; 32]).unwrap();
+        assert!(elsewhere.read_hello(&bob.id(), &hello).is_some());
+        assert!(!ada.visit.meet(&here, &bob.id(), &hello), "from another server");
         // A key that makes a secret which everybody knows.
         assert!(!ada.visit.meet(&here, &eve.id(), &here.hello(&eve.session, &[0; 32]).unwrap()));
         assert!(ada.visit.listeners().next().is_none() && ada.visit.meet(&here, &bob.id(), &bob.hello));

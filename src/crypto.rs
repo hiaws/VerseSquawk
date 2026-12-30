@@ -126,14 +126,13 @@ impl Group {
         Group::new(key)
     }
 
-    /// The net of everybody on one shard of the game. Who knows the shard's id can work out the key,
-    /// and that is every player there. It finds the room and shows that somebody knows the id, but it
-    /// opens nothing that anybody says, see `stations`. The server does not get the id. Whoever runs it
-    /// could still try one id after the other, so this is slow on purpose, and starts anew on every server.
-    pub fn stations(server: &Key, shard: &str) -> Result<Group, String> {
-        let mut salt = [0; 16];
-        Hkdf::<Sha256>::new(Some(b"transponder v4 stations"), server).expand(b"salt", &mut salt).expect("16 bytes are not too many");
-        Ok(Group::new(*slow(shard.as_bytes(), &salt)?))
+    /// The net of all strangers on a server. Everybody who knows the server can work out the key. It only
+    /// finds the room, and opens nothing that anybody says, see `stations`. Up to 0.7.0 every shard had a room
+    /// of its own, so those programs are not heard here.
+    pub fn stations(server: &Key) -> Group {
+        let mut key = [0; 32];
+        Hkdf::<Sha256>::new(Some(b"versesquawk strangers"), server).expand(b"net", &mut key).expect("32 bytes are not too many");
+        Group::new(key)
     }
 
     /// What the server knows the net by. The key does not follow from it.
@@ -158,8 +157,8 @@ impl Group {
         Message::read(&self.unclose(SIGN_MESSAGE, from, sealed)?)
     }
 
-    /// The key with which others can seal something for `from`. The seal shows that they know the shard, and
-    /// the signature that it is theirs, in this room and under this temporary id.
+    /// The key with which others can seal something for `from`. The signature shows that it is
+    /// theirs, in this room and under this temporary id.
     pub(crate) fn hello(&self, from: &Session, public: &Key) -> Result<Vec<u8>, String> {
         self.close(SIGN_HELLO, from, public)
     }
@@ -476,12 +475,11 @@ mod tests {
     }
 
     #[test]
-    fn every_shard_has_its_own_net_on_every_server() {
-        let (server, shard) = (random(), "pub_test_1");
-        let room = |server: &Key, shard: &str| *Group::stations(server, shard).unwrap().room();
-        let here = room(&server, shard);
-        assert_eq!(here, room(&server, shard));
-        assert!(here != room(&server, "pub_test_2") && here != room(&random(), shard) && here != *Group::iff(&server).room());
+    fn strangers_have_a_net_of_their_own_on_every_server() {
+        let server = random();
+        let here = *Group::stations(&server).room();
+        assert_eq!(here, *Group::stations(&server).room());
+        assert!(here != *Group::stations(&random()).room() && here != *Group::iff(&server).room());
     }
 
     #[test]

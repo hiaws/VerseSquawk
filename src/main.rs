@@ -19,7 +19,7 @@ use versesquawk::{control, once, update, FRIENDS};
 use zeroize::Zeroizing;
 
 const USAGE: &str = "usage:
-  versesquawk-terminal [options]                 share with a squad, your friends or your shard
+  versesquawk-terminal [options]                 share with a squad, your friends or strangers
   versesquawk-terminal id                        show your friend code
   versesquawk-terminal id --reroll               get a new permanent id, and lose your friends
   versesquawk-terminal friends                   list your friends
@@ -29,10 +29,9 @@ const USAGE: &str = "usage:
   versesquawk-terminal friends restore FILE      replace your id and friends with those of such a file
   versesquawk-terminal servers                   list the servers that you trust
   versesquawk-terminal servers forget ADDRESS
-  versesquawk-terminal mirror                    pass your own telemetry on to programs on this computer
-  versesquawk-terminal mirror --actions          the same, and let them press actions in the game
+  versesquawk-terminal mirror                    pass on your own telemetry and the game's actions to apps on this computer
   versesquawk-terminal demo                      made-up players in the API, to try your own program with
-  versesquawk-terminal key                       make a new API key, for programs that use the API or the mirror
+  versesquawk-terminal key                       make a new API key, for apps that use the API or the mirror
   versesquawk-terminal mcp                       for an AI program that starts it: who is there, read only
   versesquawk-terminal update                    get the newest version from GitHub
   versesquawk-terminal licences                  show the licences of all that is built in
@@ -112,8 +111,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
         ["friends", "restore", from] => restore(&file, Path::new(from)),
         ["servers"] => list_servers(&file),
         ["servers", "forget", address] => forget_server(&file, address),
-        ["mirror"] => mirror(&o, &file, false),
-        ["mirror", "--actions"] => mirror(&o, &file, true),
+        ["mirror"] | ["mirror", "--actions"] => mirror(&o, &file),
         ["demo"] => demo(&o, &home, &file),
         ["key"] | ["passphrase"] => new_key(&home, &file),
         ["mcp"] => mcp::serve(&home, std::env::var(mcp::KEY).ok().as_deref(), std::io::stdin().lock(), std::io::stdout().lock()).map_err(|e| e.to_string()),
@@ -122,16 +120,16 @@ fn run(args: Vec<String>) -> Result<(), String> {
 }
 
 /// The player's own telemetry for other programs here, until Ctrl+C. No server is asked for anything.
-fn mirror(o: &Options, file: &Path, actions: bool) -> Result<(), String> {
+fn mirror(o: &Options, file: &Path) -> Result<(), String> {
     let (port, folder) = (o.game_port, o.game.clone());
     if share::source(port, folder.as_deref()).is_err() {
         return Err("The game's telemetry passphrase cannot be read from its settings. Start the game once with telemetry switched on, or name its folder with --game.".into());
     }
     let own = vault::load(file)?.and_then(|profile: Profile| profile.control.hash);
-    let mirror = Mirror::open(o.mirror_port, actions, own, Box::new(move || share::source(port, folder.as_deref()).ok()))?;
-    println!("Your telemetry is at 127.0.0.1:{}, for programs on this computer that have the game's passphrase{}.", mirror.port, if own.is_some() { " or the API key" } else { "" });
-    println!("It is the game's own service, byte by byte, with everything in it, also your money and CrimeStat.");
-    println!("{}", if actions { "These programs can also press actions in the game." } else { "Actions in the game are refused. To allow them: versesquawk-terminal mirror --actions" });
+    let mirror = Mirror::open(o.mirror_port, own, Box::new(move || share::source(port, folder.as_deref()).ok()))?;
+    println!("Your telemetry is at 127.0.0.1:{}, for apps on this computer that have the game's passphrase{}.", mirror.port, if own.is_some() { " or the API key" } else { "" });
+    println!("It has everything that the game sends, including your money and CrimeStat.");
+    println!("These apps can also use the game's actions, if you have switched them on in the game.");
     println!("Ctrl+C stops it.");
     tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?.block_on(stop());
     Ok(())
@@ -145,15 +143,15 @@ fn new_key(home: &Path, file: &Path) -> Result<(), String> {
     let Some(_only) = once::hold(home) else { return Err("The window of VerseSquawk is open. Make a new key there, on its main page, or close it first.".into()) };
     let _place = Place::take(home)?;
     let mut profile = profile(file)?;
-    if profile.control.hash.is_some() && !yes("There is a key already. A new one ends it, and every program that uses it needs the new one. Make a new one?")? {
+    if profile.control.hash.is_some() && !yes("There is a key already. A new one ends it, and every app that uses it needs the new one. Make a new one?")? {
         return Err("Nothing was changed.".into());
     }
     let (text, hash) = control::passphrase();
     profile.control.hash = Some(hash);
     vault::save(file, &profile)?;
     println!("The API key, shown only now:\n\n{}\n", *text);
-    println!("It opens the API, the mirror, which has all of your telemetry, also your money, and the control of the window, if you switch that on.");
-    println!("Give it only to programs on this computer that you trust. A mirror that runs already keeps the old one until you start it again.");
+    println!("It opens the API and the mirror, which has all of your telemetry, including your money, and the game's actions. It also opens remote start and stop, if you switch that on.");
+    println!("Give it only to apps on this computer that you trust. A mirror that runs already keeps the old one until you start it again.");
     Ok(())
 }
 
@@ -166,7 +164,7 @@ fn demo(o: &Options, home: &Path, file: &Path) -> Result<(), String> {
     let local = api::open(place, api::open_door(o.api_port)?, hash, board)?;
     println!("The API answers with made-up players. Nothing is sent, and nobody real is in it.");
     println!("Look at them in a browser: {}", local.url);
-    println!("Your program finds the address in {}. It needs the API key.", home.join("api.json").display());
+    println!("Your app finds the address in {}. It needs the API key.", home.join("api.json").display());
     println!("Ctrl+C stops it.");
     tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?.block_on(stop());
     Ok(())
@@ -218,7 +216,7 @@ fn list_friends(file: &Path) -> Result<(), String> {
         println!("You have no friends here yet. Add one: versesquawk-terminal friends add NAME CODE");
     }
     for friend in &profile.friends {
-        let own = friend.gives.map(|set| format!("  gets {} of {} values on IFF", set.count(), ITEMS.len())).unwrap_or_default();
+        let own = friend.gets().map(|set| format!("  gets {} of {} values on IFF", set.count(), ITEMS.len())).unwrap_or_default();
         println!("{:<24} {}{own}", friend.name, Code::Friend(friend.id).write());
     }
     if profile.friends.iter().any(|friend| friend.gives.is_some()) {
@@ -411,15 +409,14 @@ fn ask_net(profile: &Profile) -> Result<Net, String> {
 fn ask_choice(net: Net) -> Result<Choice, String> {
     let mut choice = Choice::default();
     if net == Net::Stations {
-        println!("Strangers on your shard get this. Nothing else about you is sent, also if you want it.");
+        println!("Strangers on this server get this. Nothing else about you is sent, also if you want it.");
         choice.place = yes("Share your location with them?")?;
         return Ok(choice);
     }
-    if net == Net::Tacnet { println!("Your friends in the squad get your in-game handle in any case.") }
+    println!("Your callsign and your in-game handle always go along.");
     choice.ship = yes("Share your ship?")?;
     choice.condition = yes(if choice.ship { "Share your condition, and that of your ship? Without it, nobody sees that you need help." } else { "Share your condition? Without it, nobody sees that you need help." })?;
     choice.place = yes("Share your location?")?;
-    choice.handle = yes(if net == Net::Tacnet { "Show everybody your in-game handle?" } else { "Share your in-game handle?" })?;
     if net == Net::Iff {
         choice.flight = yes("Share everything about your flight and your weapons?")?;
         choice.money = yes("Share your money and your CrimeStat?")?;
@@ -463,9 +460,6 @@ fn share_with_group(o: &Options, home: &Path, file: &Path) -> Result<(), String>
     }
     let game = find_game(o)?;
     let first = share::now_words(&game, &plan, None);
-    if net == Net::Stations && share::shard(&game).is_none() {
-        return Err(share::SHARD_HINT.into());
-    }
     show_terms(&share::terms(&plan, door.as_ref().map(|(_, (port, _), _)| *port), &first, &[], "Here it starts as soon as you agree.", "Press Ctrl+C or close this window. You are asked again next time."));
     if ask("Type SHARE to start. Anything else ends this: ")? != "SHARE" {
         return Err("Nothing was shared.".into());
@@ -505,6 +499,7 @@ fn share_with_group(o: &Options, home: &Path, file: &Path) -> Result<(), String>
 /// What the terminal says about it, if anything.
 fn line(event: &Event, net: Net) -> Option<String> {
     Some(match event {
+        Event::Met(about) => format!("The server runs version {}.", about.as_ref()?.number()),
         Event::Ready => "Connected. Every change that is sent is shown here. Ctrl+C stops.\n".into(),
         Event::Sent { words, changed: true, .. } => format!("sent  {}", words.text(net)),
         Event::Lost => "The connection is lost. Trying again.".into(),
@@ -519,12 +514,10 @@ fn line(event: &Event, net: Net) -> Option<String> {
         Event::Entered => "Somebody came in with the code.".into(),
         Event::Wrong => "Somebody tried a wrong code.".into(),
         Event::Note(note) => note.clone(),
-        Event::NoShard => share::SHARD_HINT.into(),
         Event::Paused => "The game's telemetry has stopped, so nothing is sent. If it is back within 2 minutes, this goes on by itself.".into(),
         Event::Resumed => "The game is back, and you are on air again.".into(),
         Event::NoGame | Event::GameOver => "The game's telemetry is not there, so the transmission is over.".into(),
-        Event::Retuned => "You are on another shard now, so the transmission is over. Start again if you want to transmit there.".into(),
-        Event::Sent { .. } | Event::Gives(_) | Event::Cut | Event::NotSent | Event::Shard(_) | Event::Group(_) | Event::Crew(_) | Event::Ally { .. } | Event::Friend(_) | Event::Hand { .. } | Event::Pressed { .. } => return None,
+        Event::Sent { .. } | Event::Gives(_) | Event::Cut | Event::NotSent | Event::Group(_) | Event::Crew(_) | Event::Ally { .. } | Event::Overture { .. } | Event::Friend(_) | Event::Hand { .. } | Event::Pressed { .. } => return None,
     })
 }
 

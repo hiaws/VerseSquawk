@@ -18,6 +18,7 @@ use crate::model::{Beacon, Condition, Intent, Net, Status};
 use crate::names::{Likeness, Look, Taken};
 use crate::official::{self, About};
 use crate::roster::{Gift, Member, Roster};
+use crate::shard::Shard;
 use crate::switch::Switch;
 use crate::vault::Address;
 use crate::wire::Also;
@@ -57,6 +58,8 @@ pub struct Group {
     pub session: Option<Session>,
     /// Who leads the squad, by the temporary id.
     pub lead: Option<Key>,
+    /// The player's own shard. With it, the marks of the others say whether they are on the same one.
+    pub shard: Option<Shard>,
 }
 
 pub type Shared = Arc<Mutex<Group>>;
@@ -88,6 +91,9 @@ pub struct World {
     demo: Arc<Mutex<Option<Demo>>>,
     /// The status that the player has set, the same on all servers. It ends with the program.
     intent: Arc<Mutex<Option<Intent>>>,
+    /// The hashes of the keys of apps that were started from here, see `apps`. Such a key only reads the API, and opens
+    /// neither the mirror nor the control.
+    guests: Arc<Mutex<Vec<Key>>>,
     /// Something that programs can read about the switches has changed.
     pub changed: watch::Sender<u64>,
 }
@@ -110,7 +116,7 @@ pub const UPLINKS: usize = 5;
 
 impl Default for World {
     fn default() -> World {
-        World { places: Arc::default(), shown: Arc::default(), demo: Arc::default(), intent: Arc::default(), changed: watch::channel(0).0 }
+        World { places: Arc::default(), shown: Arc::default(), demo: Arc::default(), intent: Arc::default(), guests: Arc::default(), changed: watch::channel(0).0 }
     }
 }
 
@@ -141,6 +147,23 @@ impl World {
     pub fn change(&self, at: usize, change: impl FnOnce(&mut Site)) {
         if let Some(site) = self.places().get_mut(at) { change(site) }
         self.changed.send_modify(|count| *count += 1);
+    }
+
+    fn guests(&self) -> MutexGuard<'_, Vec<Key>> {
+        self.guests.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Lets in whoever has the key with this hash, until `dismiss`. Not longer than this program runs.
+    pub fn admit(&self, hash: Key) {
+        self.guests().push(hash);
+    }
+
+    pub fn dismiss(&self, hash: &Key) {
+        self.guests().retain(|guest| guest != hash);
+    }
+
+    pub fn has_guests(&self) -> bool {
+        !self.guests().is_empty()
     }
 
     pub fn intent(&self) -> Option<Intent> {
@@ -270,6 +293,15 @@ struct Signal {
     age: Duration,
     since: Option<Instant>,
     lost: bool,
+    shard: Option<Which>,
+}
+
+/// Somebody's shard, seen from the player's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Which {
+    Same,
+    Different,
 }
 
 /// Somebody, as the API shows them. The player looks the same.
@@ -285,6 +317,8 @@ struct Contact {
     name: String,
     #[serde(flatten, serialize_with = "with_nulls")]
     beacon: Beacon,
+    /// Whether they are on the player's shard. Null if one of the two is on none, or does not say it.
+    shard: Option<Which>,
     friend: bool,
     /// The name that the player gave this friend.
     friend_name: Option<String>,
@@ -373,13 +407,14 @@ fn join(known: &mut Contact, more: Contact) {
     if known.lost != more.lost {
         // What is only last known does not mix with what is known.
         if more.lost { return }
-        (known.id, known.beacon, known.nets, known.name, known.lost, known.age_s) = (more.id, more.beacon, more.nets, more.name, false, more.age_s);
+        (known.id, known.beacon, known.nets, known.name, known.lost, known.age_s, known.shard) = (more.id, more.beacon, more.nets, more.name, false, more.age_s, more.shard);
         return;
     }
     let (mut first, mut second) = (std::mem::take(&mut known.beacon), more.beacon);
     if more.age_s < known.age_s { std::mem::swap(&mut first, &mut second) }
     fill(&mut first, second);
     known.beacon = first;
+    known.shard = if more.age_s < known.age_s { more.shard.or(known.shard) } else { known.shard.or(more.shard) };
     known.age_s = known.age_s.min(more.age_s);
     known.nets.extend(more.nets);
     known.nets.sort();
@@ -452,7 +487,7 @@ fn with_nulls<S: Serializer>(beacon: &Beacon, to: S) -> Result<S::Ok, S::Error> 
         condition: &'a Option<Condition>,
         intent: &'a Option<Intent>,
     }
-    let Beacon { callsign, handle, ship, place, status, condition, intent } = beacon;
+    let Beacon { callsign, handle, ship, place, status, condition, intent, .. } = beacon;
     All { callsign, handle, ship, place, status, condition, intent }.serialize(to)
 }
 
@@ -475,10 +510,11 @@ fn contact(mut signals: Vec<Signal>) -> Option<Contact> {
     let mut nets: Vec<Net> = signals.iter().map(|s| s.net).collect();
     nets.sort();
     nets.dedup();
+    let shard = signals.iter().find_map(|s| s.shard);
     let mut all = signals.into_iter();
     let Signal { id, mut beacon, friend, .. } = all.next()?;
     for Signal { beacon: more, .. } in all { fill(&mut beacon, more) }
-    Some(Contact { id, name: String::new(), beacon, friend: friend.is_some(), friend_name: friend, group, lead: false, nets, servers: Vec::new(), age_s, lost, note: None, ids, since })
+    Some(Contact { id, name: String::new(), beacon, shard, friend: friend.is_some(), friend_name: friend, group, lead: false, nets, servers: Vec::new(), age_s, lost, note: None, ids, since })
 }
 
 /// Gives everybody the name that is shown. The closest choose first, and of equals who came first.
@@ -567,7 +603,7 @@ impl Board {
             let net = group.net;
             nets.insert(net, Some(NetState { server: group.server.clone(), connected: group.connected, on_air: group.me.is_some(), silent: group.silent, away: group.away, muted: 0, lead: group.lead.is_some() && group.lead == group.me.as_ref().map(|(id, _)| *id) }));
             lead = lead.or(group.lead);
-            mine.extend(group.me.iter().map(|(id, beacon)| Signal { net, id: *id, beacon: beacon.clone(), friend: None, age: Duration::ZERO, since: None, lost: false }));
+            mine.extend(group.me.iter().map(|(id, beacon)| Signal { net, id: *id, beacon: beacon.clone(), friend: None, age: Duration::ZERO, since: None, lost: false, shard: None }));
             for (id, m) in &group.roster.members {
                 let age = now.saturating_duration_since(m.heard);
                 let mut beacon = m.beacon.clone();
@@ -575,7 +611,8 @@ impl Board {
                 if let Some(eta) = beacon.condition.as_mut().and_then(|c| c.craft.as_mut()).and_then(|craft| craft.eta_s.as_mut()) {
                     *eta = eta.saturating_sub(age.as_secs() as u32);
                 }
-                let signal = Signal { net, id: *id, beacon, friend: m.friend.clone(), age, since: Some(m.since), lost: m.is_lost(now) };
+                let shard = group.shard.as_ref().zip(beacon.shard).map(|(ours, mark)| if ours.mark(id) == mark { Which::Same } else { Which::Different });
+                let signal = Signal { net, id: *id, beacon, friend: m.friend.clone(), age, since: Some(m.since), lost: m.is_lost(now), shard };
                 if net == Net::Stations {
                     strangers.push(signal);
                     continue;
@@ -707,7 +744,7 @@ pub type Door = (u16, TcpListener);
 pub fn open_door(port: Option<u16>) -> Result<Door, String> {
     let port = port.unwrap_or(PORT);
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port));
-    Ok((port, listener.map_err(|e| format!("Port {port} cannot be used: {e}\nTry another one: for the window in its settings, under For developers, for the terminal with --api-port."))?))
+    Ok((port, listener.map_err(|e| format!("{}\nTry another one, in the window under Settings > Apps, or with --api-port.", crate::mirror::taken(port, &e)))?))
 }
 
 /// `hash` is that of the passphrase.
@@ -783,7 +820,8 @@ async fn ai(State(api): State<Api>, headers: HeaderMap, body: Bytes) -> Response
 
 impl Api {
     fn allowed(&self, headers: &HeaderMap, answer: impl FnOnce(&World) -> Response) -> Response {
-        if control::brings(headers, &self.hash.borrow()) { answer(&self.world) } else { StatusCode::UNAUTHORIZED.into_response() }
+        let known = control::brings(headers, &self.hash.borrow()) || self.world.guests().iter().any(|guest| control::brings(headers, guest));
+        if known { answer(&self.world) } else { StatusCode::UNAUTHORIZED.into_response() }
     }
 }
 
@@ -816,7 +854,7 @@ mod tests {
             let since = Instant::now(); // in the order of the list
             roster.members.insert([id; 32], Member { beacon, friend: friend.map(str::to_string), heard: since - Duration::from_secs(age), since, away: false, also: None, gift: None });
         }
-        Group { net, roster, me: None, server: "x:1".into(), connected: true, silent: 0, away: 0, session: None, lead: None }
+        Group { net, roster, me: None, server: "x:1".into(), connected: true, silent: 0, away: 0, session: None, lead: None, shard: None }
     }
 
     fn beacon(callsign: &str, handle: Option<&str>, ship: Option<&str>, status: Option<Status>) -> Beacon {
@@ -841,6 +879,24 @@ mod tests {
         drop(local);
         assert!(!file.exists() && Place::take(&home).is_ok());
         std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn an_app_that_was_started_here_gets_in_until_it_ends() {
+        let ((own, hash), (secret, guest), world) = (control::passphrase(), control::passphrase(), World::default());
+        let api = Api { world: world.clone(), hash: watch::channel(hash).1, port: 1 };
+        let asks = |key: &str| {
+            let mut headers = HeaderMap::new();
+            headers.insert(header::AUTHORIZATION, format!("Bearer {key}").parse().unwrap());
+            (api.allowed(&headers, |_| StatusCode::OK.into_response()).status(), control::brings(&headers, &hash))
+        };
+        assert_eq!((asks(&own), asks(&secret)), ((StatusCode::OK, true), (StatusCode::UNAUTHORIZED, false)));
+        world.admit(guest);
+        // It is not the player's key, which opens the mirror and the control, too.
+        assert_eq!((asks(&own), asks(&secret)), ((StatusCode::OK, true), (StatusCode::OK, false)));
+        assert_eq!(asks("").0, StatusCode::UNAUTHORIZED);
+        world.dismiss(&guest);
+        assert_eq!((asks(&own).0, asks(&secret).0, world.has_guests()), (StatusCode::OK, StatusCode::UNAUTHORIZED, false));
     }
 
     #[test]

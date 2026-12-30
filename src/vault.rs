@@ -30,6 +30,9 @@ pub struct Profile {
     /// Whether other programs here can switch the nets, see `control`. What they may do is never kept.
     #[serde(default)]
     pub control: ControlChoice,
+    /// The player's own telemetry for programs here, see `mirror`.
+    #[serde(default)]
+    pub mirror: MirrorChoice,
     /// What the player is called, for the window.
     #[serde(default)]
     pub callsign: Option<String>,
@@ -115,6 +118,20 @@ pub struct ControlChoice {
     pub hash: Option<Key>,
 }
 
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MirrorChoice {
+    pub on: bool,
+    /// None is the usual one.
+    pub port: Option<u16>,
+}
+
+impl Default for MirrorChoice {
+    fn default() -> MirrorChoice {
+        MirrorChoice { on: true, port: None }
+    }
+}
+
 impl Drop for Profile {
     fn drop(&mut self) {
         self.secret.zeroize();
@@ -123,7 +140,7 @@ impl Drop for Profile {
 
 impl Default for Profile {
     fn default() -> Profile {
-        Profile { secret: crate::FRIENDS.then(random), friends: Vec::new(), servers: BTreeMap::new(), passes: BTreeMap::new(), last: None, api: ApiChoice::default(), control: ControlChoice::default(), callsign: None, choices: BTreeMap::new(), names: BTreeMap::new(), sound: quiet(), muted: false, less: false, no_callsigns: false, recall: Vec::new(), risk: false }
+        Profile { secret: crate::FRIENDS.then(random), friends: Vec::new(), servers: BTreeMap::new(), passes: BTreeMap::new(), last: None, api: ApiChoice::default(), control: ControlChoice::default(), mirror: MirrorChoice::default(), callsign: None, choices: BTreeMap::new(), names: BTreeMap::new(), sound: quiet(), muted: false, less: false, no_callsigns: false, recall: Vec::new(), risk: false }
     }
 }
 
@@ -382,7 +399,7 @@ mod tests {
         let before = |net: &str, callsign| json!({ "net": net, "server": "http://192.0.2.1", "callsign": "Ada", "choice": { "callsign": callsign, "handle": false, "ship": false, "place": true, "friends": true }, "live": true });
         old["recall"] = json!([before("tacnet", true), before("iff", true), before("stations", false)]);
         let old = serde_json::from_value::<Profile>(old).unwrap().recall.clone();
-        assert!(old[0].choice.ship && old[0].choice.condition && old[0].choice.place && !old[0].choice.handle && old[0].callsign == "Ada");
+        assert!(old[0].choice.ship && old[0].choice.condition && old[0].choice.place && old[0].choice.handle && old[0].callsign == "Ada");
         assert!(old[1].choice.handle && !old[1].choice.ship && !old[1].choice.condition && old[1].callsign == "Ada");
         assert!(old[2].callsign.is_empty());
         let raw = std::fs::read(&file).unwrap();

@@ -5,6 +5,7 @@ use crate::api::{lock, Board, Group, Seat};
 use crate::codes::Key;
 use crate::model::{Activity, Alert, Beacon, Call, Condition, Craft, Intent, Mode, Net, Role, Status, System};
 use crate::roster::{Member, Roster};
+use crate::shard::Shard;
 use serde::Deserialize;
 use std::time::{Duration, Instant};
 
@@ -44,10 +45,12 @@ pub struct Demo {
     seats: [Seat; 3],
     began: Instant,
     cast: Cast,
+    shard: Shard,
 }
 
 /// The one who is on all nets.
 const NOMAD: u8 = 5;
+const LANTERN: u8 = 8;
 
 /// The temporary id of somebody on a net. A new life is a new id, as after joining again.
 fn id(net: Net, who: u8, life: u64) -> Key {
@@ -63,7 +66,7 @@ fn slide(t: u64, start: u64, end: u64, from: i64, to: i64) -> u8 {
 }
 
 fn somebody(name: &str, ship: Option<&str>, place: Option<&str>, status: Status, condition: Condition) -> Beacon {
-    Beacon { callsign: format!("Demo {name}"), handle: None, ship: ship.map(Into::into), place: place.map(Into::into), status: Some(status), condition: Some(condition), intent: None }
+    Beacon { callsign: format!("Demo {name}"), handle: None, ship: ship.map(Into::into), place: place.map(Into::into), status: Some(status), condition: Some(condition), ..Beacon::default() }
 }
 
 fn craft(hull: u8, shields: &[u8], mode: Mode) -> Craft {
@@ -149,9 +152,9 @@ type Part = (Net, u8, u64, Beacon, Option<String>, Option<u64>);
 impl Demo {
     pub fn new(cast: Cast, now: Instant) -> Demo {
         let cast = Cast { friends: cast.friends.min(MOST), squad: cast.squad.min(MOST), strangers: cast.strangers.min(MOST), ..cast };
-        let board = Board::default();
-        let seats = Net::ALL.map(|net| board.seat(Group { net, roster: Roster::default(), me: None, server: "https://demo.invalid".into(), connected: true, silent: 0, away: 0, session: None, lead: Some(id(Net::Tacnet, 0, 0)) }));
-        let demo = Demo { board, seats, began: now, cast };
+        let (board, shard) = (Board::default(), Shard::random());
+        let seats = Net::ALL.map(|net| board.seat(Group { net, roster: Roster::default(), me: None, server: "https://demo.invalid".into(), connected: true, silent: 0, away: 0, session: None, lead: Some(id(Net::Tacnet, 0, 0)), shard: Some(shard.clone()) }));
+        let demo = Demo { board, seats, began: now, cast, shard };
         demo.play(now);
         demo
     }
@@ -165,11 +168,14 @@ impl Demo {
             let mut group = lock(&seat.group);
             let net = group.net;
             let people = people.iter().filter(|part| part.0 == net).cloned();
-            group.roster.members = people.map(|(_, who, life, beacon, friend, lost)| {
+            group.roster.members = people.map(|(_, who, life, mut beacon, friend, lost)| {
+                // One friend and every third stranger are on another shard.
+                let (own, elsewhere) = (id(net, who, life), who == LANTERN || net == Net::Stations && who % 3 == 1);
+                beacon.shard = Some(self.shard.mark(if elsewhere { &[0; 32] } else { &own }));
                 // A sign of life comes every 15 seconds, and at once if something changes.
                 let age = lost.unwrap_or(if matches!(who, 1..=4) { t % 2 } else { (t + u64::from(who) * 4) % 15 });
                 let also = (net != Net::Stations && who == NOMAD && self.cast.strangers > 0).then(|| id(Net::Stations, NOMAD, 0));
-                (id(net, who, life), Member { beacon, friend, heard: now.checked_sub(Duration::from_secs(age)).unwrap_or(now), since: now, away: lost.is_some(), also, gift: None })
+                (own, Member { beacon, friend, heard: now.checked_sub(Duration::from_secs(age)).unwrap_or(now), since: now, away: lost.is_some(), also, gift: None })
             }).collect();
             let me = if net == Net::Stations { only("Demo Me", None) } else { landed("Me", "Drake Cutlass Black", "Stanton > Hurston > Lorville") };
             group.me = Some((id(net, 0, 0), me));
@@ -199,7 +205,7 @@ impl Demo {
                 _ => act(variety, t, who, &name),
             };
             let beacon = Beacon { handle: Some(format!("Demo_{}", name.replace(' ', "_"))), ..say(part, who, &name) };
-            let number = match i { 0 => 1, 1 => NOMAD, 2 => 8, _ => 20 + i };
+            let number = match i { 0 => 1, 1 => NOMAD, 2 => LANTERN, _ => 20 + i };
             // On IFF nobody says how they are.
             let brief = Beacon { status: None, condition: None, ..beacon.clone() };
             if team(Net::Tacnet) == Net::Tacnet && (i < 2 || i % 2 == 0 && i > 2) { all.push((Net::Tacnet, number, 0, beacon, friend.clone(), None)) }
@@ -260,7 +266,7 @@ mod tests {
                     assert!(name.is_empty() || name.starts_with("Demo"), "{name}");
                 }
                 if c["callsign"] == "Demo Harbor" { ids.insert(c["id"].to_string()); }
-                for key in ["status", "/condition/alert", "lost", "friend", "group", "/condition/role"] {
+                for key in ["status", "shard", "/condition/alert", "lost", "friend", "group", "/condition/role"] {
                     seen.insert(format!("{key} {}", if key.starts_with('/') { c.pointer(key).unwrap_or(&Value::Null) } else { &c[key] }));
                 }
                 if c["nets"].as_array().unwrap().len() == 3 && c != &all["me"] { seen.insert("on all nets".into()); }
@@ -269,7 +275,7 @@ mod tests {
             }
             if all["nets"]["iff"]["connected"] == false { seen.insert("no link".into()); }
         }
-        for case in ["status null", "status \"on foot\"", "status \"EVA\"", "status \"landed\"", "status \"flying\"", "status \"quantum travel\"", "status \"downed\"", "status \"dead\"",
+        for case in ["shard \"same\"", "shard \"different\"", "status null", "status \"on foot\"", "status \"EVA\"", "status \"landed\"", "status \"flying\"", "status \"quantum travel\"", "status \"downed\"", "status \"dead\"",
             "/condition/alert \"incoming missile\"", "/condition/alert \"incoming fire\"", "/condition/alert \"taking damage\"", "/condition/role \"gunner\"", "lost true", "lost false",
             "friend true", "friend false", "group true", "group false", "on all nets", "eta", "no callsign", "no link"] {
             assert!(seen.contains(case), "{case} is missing in {seen:?}");
