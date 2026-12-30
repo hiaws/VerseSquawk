@@ -80,6 +80,7 @@
   <div id="power"><div class="seg" id="charge" aria-hidden="true"><i></i></div><button type="button" id="fire" class="key big"></button></div>
 </footer>
 
+<div id="menu" role="menu" hidden></div>
 <div id="pick" role="dialog" aria-label="Your status" hidden><div class="left"><div id="calls" role="group" aria-label="How you want to play"></div><h3>Goes to</h3><div id="goes" role="group" aria-label="Who gets your status"></div><p id="goes-says" role="status"></p></div><svg id="wheel" viewBox="-200 -200 400 400" role="radiogroup" aria-label="What you do"></svg></div>
 
 <div id="veil" hidden>
@@ -95,7 +96,7 @@
   <section class="sheet narrow" id="number-sheet" role="alertdialog" aria-modal="true" aria-labelledby="number-title"><div class="head"><h2 id="number-title" class="cap"></h2></div>
     <div class="inside"><p id="number-text"></p><strong id="number"></strong><div class="two"><button type="button" id="number-yes" class="key main tall"></button><button type="button" id="number-no" class="key tall"></button></div><p id="number-note">If it differs, the connection may be intercepted. Then nobody is added.</p></div></section>
   <section class="sheet narrow" id="duo" role="dialog" aria-modal="true" aria-labelledby="duo-title"><div class="head"><h2 id="duo-title" class="cap"></h2><button type="button" class="key shut">Close</button></div>
-    <div class="inside"><p id="duo-text"></p><div id="duo-lines" class="lines"></div><p id="duo-note"></p><div class="row"><button type="button" id="duo-go" class="key main big holds"><i></i><span></span></button><button type="button" id="duo-no" class="key tall"></button></div></div></section>
+    <div class="inside"><p id="duo-text"></p><div id="duo-choice" class="two" role="group" aria-label="Which squad" hidden><button type="button" id="duo-yours" class="key tall">Bring them into yours</button><button type="button" id="duo-theirs" class="key tall">Join theirs</button></div><div id="duo-lines" class="lines"></div><p id="duo-note"></p><div class="row"><button type="button" id="duo-go" class="key main big holds"><i></i><span></span></button><button type="button" id="duo-no" class="key tall"></button></div></div></section>
   <section class="sheet" id="last" role="dialog" aria-modal="true" aria-labelledby="last-title"><div class="head"><h2 id="last-title" class="cap">As last time?</h2></div>
     <div class="inside"><p>Your last uplink. Nothing is sent yet.</p><div id="last-rows"></div><div class="row"><button type="button" id="last-go" class="key main big"><i></i><span>Hold to go on air like this</span></button><button type="button" id="last-no" class="key tall">No, start fresh</button></div><div class="row"><p class="grow">Hold to agree to all of it. It waits up to 2 minutes for the game.</p><button type="button" id="last-read" class="key">Read all</button></div></div></section>
   <form class="sheet narrow" id="pass-sheet" role="dialog" aria-modal="true" aria-labelledby="pass-title"><div class="head"><h2 id="pass-title" class="cap">Telemetry passphrase</h2><button type="button" class="key shut">Close</button></div>

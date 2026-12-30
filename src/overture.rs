@@ -9,6 +9,8 @@
 //!   yes       the same number, and the other handle
 //!   code      the same number, and the squad's short code
 //!   over      the same number: called off
+//!   instead   the same number, and the other handle: yes, but into my squad. From here on the two have changed places,
+//!             so this is a question that takes a yes and a code
 //!
 //! Who declines is not reported to who asked. A handle cannot be verified.
 use crate::codes::{is_name, letters_from, Key, Name, Short};
@@ -38,6 +40,7 @@ pub enum Note {
     Yes(String),
     Code(Name, Short),
     Over,
+    Instead(String),
 }
 
 /// A note, and which overture it belongs to.
@@ -55,6 +58,7 @@ impl Slip {
             Note::Yes(handle) => (2, handle.clone().into_bytes()),
             Note::Code(name, secret) => (3, [&name[..], secret].concat()),
             Note::Over => (4, Vec::new()),
+            Note::Instead(handle) => (5, handle.clone().into_bytes()),
         };
         (out[0], out[1]) = (MARK, kind);
         out[2..8].copy_from_slice(&self.number.to_be_bytes()[2..]);
@@ -82,6 +86,7 @@ impl Slip {
                 Note::Code(name, secret)
             }
             4 => Note::Over,
+            5 => Note::Instead(handle()?),
             _ => return None,
         };
         Some(Slip { number: u64::from_be_bytes(number), note })
@@ -100,6 +105,8 @@ pub enum Step {
     Asked,
     /// Somebody asks the player, and this is their handle.
     Wants(String),
+    /// The player has asked, and this one wants them in their own squad instead. This is their handle.
+    Invites(String),
     /// The player has said yes, and the code is on its way.
     Said,
     /// The other one has said yes, and this is their handle. Now they need the code.
@@ -116,6 +123,8 @@ pub enum Step {
 pub enum Wish {
     Ask,
     Yes,
+    /// Yes, but into the player's own squad.
+    Bring,
     No,
     CallOff,
     Code(Name, Short),
@@ -172,6 +181,15 @@ impl Overtures {
                 self.said = Some(Open { until: now + HANDOVER, ..open });
                 (slip(number, Note::Yes(handle)), Some(Step::Said))
             }
+            Wish::Bring => {
+                if self.said.is_some() || self.mine.as_ref().is_some_and(|(open, _)| open.with != with) { return (None, None) }
+                let Some(at) = self.theirs.iter().position(|open| open.with == with && now < open.until) else { return (None, None) };
+                let Some(handle) = handle else { return (None, Some(NO_HANDLE)) };
+                let open = self.theirs.remove(at);
+                let number = open.number;
+                self.mine = Some((Open { until: now + PATIENCE, ..open }, false));
+                (slip(number, Note::Instead(handle)), Some(Step::Asked))
+            }
             Wish::No => {
                 let before = self.theirs.len();
                 self.theirs.retain(|open| open.with != with);
@@ -213,10 +231,19 @@ impl Overtures {
                 // It was called off in the meantime. Else they would wait for nothing.
                 _ => (Some(Slip { number, note: Note::Over }), None),
             },
+            // Only as an answer. The player has to say yes to it, as others get their handle then.
+            Note::Instead(handle) => match self.mine.take_if(|(open, yes)| open.with == from && open.number == number && !*yes) {
+                Some((open, _)) => {
+                    self.theirs.retain(|open| open.with != from);
+                    self.theirs.push(Open { until: now + ASKED, ..open });
+                    (None, Some(Step::Invites(handle)))
+                }
+                None => (Some(Slip { number, note: Note::Over }), None),
+            },
             // Nobody gets the player into a squad who was not told yes.
             Note::Code(name, secret) => (None, self.said.take_if(|open| open.with == from && open.number == number).map(|_| Step::Code(name, secret))),
             Note::Over => {
-                let mut over = self.said.take_if(|open| open.with == from && open.number == number).is_some();
+                let mut over = self.said.take_if(|open| open.with == from && open.number == number).is_some() | self.mine.take_if(|(open, _)| open.with == from && open.number == number).is_some();
                 self.theirs.retain(|open| { let ends = open.with == from && open.number == number; over |= ends; !ends });
                 (None, over.then_some(Step::Over("They called it off.")))
             }
@@ -265,7 +292,7 @@ mod tests {
     #[test]
     fn a_slip_is_read_as_it_was_written_and_is_never_a_key() {
         let long = "x".repeat(MAX_HANDLE);
-        for note in [Note::Ask("Ada_L".into()), Note::Yes(long), Note::Code(CODE.0, CODE.1), Note::Over] {
+        for note in [Note::Ask("Ada_L".into()), Note::Yes(long), Note::Code(CODE.0, CODE.1), Note::Over, Note::Instead("Bob_B".into())] {
             let slip = Slip { number: 0xffff_ffff_ffff, note };
             assert_eq!(Slip::read(&slip.write()), Some(slip));
         }
@@ -296,6 +323,34 @@ mod tests {
         assert_eq!(bob.hear(EVE, code.clone(), true, now), (None, None), "somebody else's code");
         assert_eq!(bob.hear(ADA, code.clone(), true, now), (None, Some(Step::Code(CODE.0, CODE.1))));
         assert_eq!(bob.hear(ADA, code, true, now), (None, None), "only once");
+    }
+
+    /// Bob has a squad already and wants Ada in it. She has not agreed to that yet, so she is asked.
+    #[test]
+    fn who_is_asked_can_offer_their_own_squad() {
+        let (mut ada, mut bob, now) = (Overtures::default(), Overtures::default(), Instant::now());
+        assert_eq!(bob.wish(ADA, Wish::Bring, handle("Bob_B"), 0, now), (None, None), "nobody has asked");
+        asked(&mut ada, &mut bob, now);
+        let (instead, step) = bob.wish(ADA, Wish::Bring, handle("Bob_B"), 0, now);
+        assert_eq!(step, Some(Step::Asked));
+        let instead = instead.unwrap();
+        assert_eq!(ada.hear(EVE, instead.clone(), true, now).1, None, "somebody else's squad");
+        assert_eq!(ada.hear(BOB, instead.clone(), true, now), (None, Some(Step::Invites("Bob_B".into()))));
+        assert!(matches!(ada.hear(BOB, instead, true, now), (Some(Slip { note: Note::Over, .. }), None)), "only once");
+        assert_eq!(bob.wish(ADA, Wish::Code(CODE.0, CODE.1), None, 0, now), (None, None), "not before her yes");
+        assert_eq!(ada.wish(BOB, Wish::Code(CODE.0, CODE.1), None, 0, now), (None, None), "it is not her squad any more");
+        let (yes, step) = ada.wish(BOB, Wish::Yes, handle("Ada_L"), 0, now);
+        assert_eq!(step, Some(Step::Said));
+        assert_eq!(bob.hear(ADA, yes.unwrap(), true, now), (None, Some(Step::Agreed("Ada_L".into()))));
+        let (code, step) = bob.wish(ADA, Wish::Code(CODE.0, CODE.1), None, 0, now);
+        assert_eq!(step, Some(Step::Sent));
+        assert_eq!(ada.hear(BOB, code.unwrap(), true, now), (None, Some(Step::Code(CODE.0, CODE.1))));
+        // Ada calls it off before she hears of it: then Bob does not wait for nothing.
+        let (mut ada, mut bob) = (Overtures::default(), Overtures::default());
+        asked(&mut ada, &mut bob, now);
+        ada.wish(BOB, Wish::CallOff, None, 0, now);
+        let (over, _) = ada.hear(BOB, bob.wish(ADA, Wish::Bring, handle("Bob_B"), 0, now).0.unwrap(), true, now);
+        assert_eq!(bob.hear(ADA, over.unwrap(), true, now), (None, Some(Step::Over("They called it off."))));
     }
 
     #[test]

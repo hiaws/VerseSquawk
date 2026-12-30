@@ -122,13 +122,11 @@ pub struct ControlChoice {
 #[serde(default)]
 pub struct MirrorChoice {
     pub on: bool,
-    /// None is the usual one.
-    pub port: Option<u16>,
 }
 
 impl Default for MirrorChoice {
     fn default() -> MirrorChoice {
-        MirrorChoice { on: true, port: None }
+        MirrorChoice { on: true }
     }
 }
 

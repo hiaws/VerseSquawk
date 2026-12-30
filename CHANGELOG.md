@@ -13,8 +13,10 @@
 - ***Incoming* shows who is there,** in three columns. Who needs help is red and comes first. *Less detail* makes it shorter, *Advanced* shows everything,
   and what one friend gets is there as well.
 - **Your in-game name always goes to friends and squad.** There is no switch for it any more. Strangers never get it.
-- **A squad with a stranger.** Click *Squad* beside them. They see your in-game name first, you see theirs once they accept, and they get the code
-  automatically. Both hold a button for it. If somebody declines, the other is not notified.
+- **Click a name** for its menu: form a squad, add a friend, or see everything they send.
+- **A squad with a stranger.** They see your in-game name first, you see theirs once they accept, and they get the code
+  automatically. Both hold a button for it. If somebody declines, the other is not notified. Whoever
+  is asked and has a squad already can keep it and invite the other one instead.
 - **Strangers from every shard.** You see everybody on the server, and who is on another shard is greyed and marked *Different shard*, friends and squad
   too. Up to now only strangers on your own shard were there. The others learn whether you are on their shard, but not which one. The room for
   strangers has 100 places for each server now. Changing the shard no longer interrupts anything. The API has it as `shard`.
@@ -23,6 +25,8 @@
 - **Up to 100 people in a squad.** It was 32. The server needs this version for it. 0.7.0 can still join.
 - **The telemetry mirror is on by default,** and passes on everything: all of your telemetry and the game's actions. The switch for actions is gone. What
   counts is "Game Telemetry Actions" in the game. The API key opens the mirror too, so an app with your key can now use actions if they are on in the game.
+  It has no port of its own any more: 2943 is gone, and it is at the API's address, `127.0.0.1:2952`. With the game's passphrase, an app gets only the
+  mirror there and nothing of the API. `--mirror-port` is gone, too.
   *Settings > Apps* switches the mirror off, and it stays off.
 - **Shorter, simpler texts** everywhere, and switching the server keeps you in the settings.
 - **A start takes 1.2 seconds,** and Stop is one click.

@@ -1608,7 +1608,7 @@ impl Module {
     fn overture(&mut self, id: Key, step: overture::Step) {
         use overture::Step::*;
         self.pending.retain(|one| *one != id);
-        if matches!(step, Asked | Wants(_) | Said | Agreed(_)) { self.pending.push(id) }
+        if matches!(step, Asked | Wants(_) | Invites(_) | Said | Agreed(_)) { self.pending.push(id) }
         (self.tell)(Event::Overture { id, name: self.name(&id).unwrap_or_default(), step });
     }
 

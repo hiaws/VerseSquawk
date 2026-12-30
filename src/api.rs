@@ -6,14 +6,18 @@
 //!   POST http://127.0.0.1:2952/mcp           the same for an AI program, see `mcp`
 //!   Authorization: Bearer <API key>
 //!
+//! The player's own telemetry is at the same address, as the game's own service, see `mirror`. For that the game's
+//! passphrase is enough. It opens nothing else here.
+//!
 //! The address is in the file api.json in the client's folder while this is open, and the key is not. It keeps
-//! out websites, and other users of this computer. Without one, the API does not open. See `control::passphrase`.
+//! out websites, and other users of this computer. Without one, the API answers nobody. See `control::passphrase`.
 use crate::codes::Key;
 use crate::control;
 use crate::crypto::Session;
 use crate::demo::{Cast, Demo};
 use crate::friends::Friend;
 use crate::mcp;
+use crate::mirror::Mirror;
 use crate::model::{Beacon, Condition, Intent, Net, Status};
 use crate::names::{Likeness, Look, Taken};
 use crate::official::{self, About};
@@ -28,6 +32,7 @@ use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::{header, HeaderMap, HeaderName, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
+use axum::serve::ListenerExt;
 use axum::{routing::{get, post}, Json, Router};
 use data_encoding::BASE64URL_NOPAD;
 use serde::{Serialize, Serializer};
@@ -770,14 +775,16 @@ pub fn open_door(port: Option<u16>) -> Result<Door, String> {
     Ok((port, listener.map_err(|e| format!("{}\nTry another one, in the window under Settings > Apps, or with --api-port.", crate::mirror::taken(port, &e)))?))
 }
 
-/// `hash` is that of the passphrase.
-pub fn open(place: Place, (port, listener): Door, hash: Key, world: World) -> Result<Local, String> {
+/// `hash` is that of the API key. Without one, only the mirror answers, if there is one.
+pub fn open(place: Place, (port, listener): Door, hash: Option<Key>, world: World, mirror: Option<&Mirror>) -> Result<Local, String> {
     let failed = |e: std::io::Error| format!("The page on this computer cannot be opened: {e}");
     let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().map_err(failed)?;
     listener.set_nonblocking(true).map_err(failed)?;
     let listener = { let _inside = runtime.enter(); tokio::net::TcpListener::from_std(listener).map_err(failed)? };
-    let hash = watch::channel(hash).0;
-    let router = router(world, hash.subscribe(), port);
+    let listener = listener.tap_io(|socket| drop(socket.set_nodelay(true)));
+    // Without a key of the player, there is one that nobody knows.
+    let hash = watch::channel(hash.unwrap_or_else(|| control::passphrase().1)).0;
+    let router = router(world, hash.subscribe(), port).merge(mirror.map(Mirror::router).unwrap_or_default());
     let address = Some(Address::write(&place.file, &format!("http://127.0.0.1:{port}/v1/contacts")).map_err(failed)?);
     runtime.spawn(async move { axum::serve(listener, router).await });
     Ok(Local { url: format!("http://127.0.0.1:{port}/"), address, hash, runtime: Some(runtime), _place: place })
@@ -850,7 +857,8 @@ impl Api {
 
 /// A website can point its own name at 127.0.0.1. Then the browser still sends that name here.
 async fn guard(State(api): State<Api>, request: Request, next: Next) -> Response {
-    let host = request.headers().get(header::HOST).and_then(|host| host.to_str().ok()).unwrap_or_default();
+    // HTTP/2 has it in the address.
+    let host = request.headers().get(header::HOST).and_then(|host| host.to_str().ok()).or(request.uri().authority().map(|host| host.as_str())).unwrap_or_default();
     if ![format!("127.0.0.1:{}", api.port), format!("localhost:{}", api.port)].contains(&host.to_string()) {
         return StatusCode::MISDIRECTED_REQUEST.into_response();
     }
@@ -884,6 +892,40 @@ mod tests {
         Beacon { callsign: callsign.into(), handle: handle.map(Into::into), ship: ship.map(Into::into), status, ..Beacon::default() }
     }
 
+    /// Both are at one address. Whoever has only the game's passphrase gets nothing of the API.
+    #[test]
+    fn the_games_passphrase_opens_only_the_mirror() {
+        use crate::http2::{Status, Stream};
+        use std::io::{Read, Write};
+        let home = std::env::temp_dir().join(format!("versesquawk-one-port-{}", std::process::id()));
+        let source = || crate::sighting::Source { port: TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port(), passphrase: zeroize::Zeroizing::new("made up".into()), guard: crate::sighting::Guard::None, log: None };
+        let mirror = Mirror::new(true, None, Box::new(move || Some(source())));
+        let door = || { let listener = TcpListener::bind("127.0.0.1:0").unwrap(); (listener.local_addr().unwrap().port(), listener) };
+        let asked = |port: u16, path: &str, word: &str| {
+            let mut socket = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+            write!(socket, "{path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: 0\r\nConnection: close\r\nAuthorization: Bearer {word}\r\n\r\n").unwrap();
+            let mut answer = String::new();
+            socket.read_to_string(&mut answer).unwrap();
+            answer[9..12].to_string()
+        };
+        // UNAVAILABLE: the passphrase is right, but no game runs here.
+        let told = |port: u16, word: &str| Stream::open(port, Some(word)).unwrap().next(Duration::from_secs(5)).unwrap_err();
+        let (secret, hash) = control::passphrase();
+        let (door_, port) = { let door = door(); let port = door.0; (door, port) };
+        let local = open(Place::take(&home).unwrap(), door_, Some(hash), World::default(), Some(&mirror)).unwrap();
+        mirror.renew(Some(hash));
+        assert_eq!((told(port, "made up"), told(port, &secret), told(port, "wrong")), (Status::UNAVAILABLE, Status::UNAVAILABLE, Status::UNAUTHENTICATED));
+        for path in ["GET /v1/contacts", "GET /v1/telemetry", "POST /mcp"] { assert_eq!(asked(port, path, "made up"), "401", "{path}") }
+        assert_eq!(asked(port, "GET /v1/contacts", &secret), "200");
+        drop(local);
+        // Without a key, only the mirror answers.
+        let (door_, port) = { let door = door(); let port = door.0; (door, port) };
+        let local = open(Place::take(&home).unwrap(), door_, None, World::default(), Some(&mirror)).unwrap();
+        assert_eq!((told(port, "made up"), asked(port, "GET /v1/contacts", &secret).as_str()), (Status::UNAVAILABLE, "401"));
+        drop(local);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
     #[test]
     fn the_address_is_there_only_while_the_api_is_open() {
         let home = std::env::temp_dir().join(format!("versesquawk-api-{}", std::process::id()));
@@ -894,7 +936,7 @@ mod tests {
         drop(Place::take(&home).unwrap());
         assert!(!file.exists());
         let ((secret, hash), door) = (control::passphrase(), (0, TcpListener::bind("127.0.0.1:0").unwrap()));
-        let local = open(Place::take(&home).unwrap(), door, hash, World::default()).unwrap();
+        let local = open(Place::take(&home).unwrap(), door, Some(hash), World::default(), None).unwrap();
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(text == r#"{"url":"http://127.0.0.1:0/v1/contacts"}"# && !text.contains(&*secret) && !local.url.contains(&*secret), "{text}");
         // Another program with this folder neither gets the place nor touches the file.

@@ -26,7 +26,7 @@ VerseSquawk reads Star Citizen's own telemetry and shows your friends and your s
 - **Pick up where you left off.** At the next start, one hold brings back what you last had on air.
 - **Be on several servers.** Up to 5 at once, such as your org's and a friend's. Each gets a name from you, a squad and choices of its own.
 - **Ask your AI.** "Who in my squad needs help?" An AI app on your computer, such as Claude, can see who is online through a built-in MCP server. It usually sends what it reads to its provider, so connecting one is up to you.
-- **Build on it.** A read-only API, always open on your own computer, offers your contacts in the shape of the game's telemetry. A demo mode fills it with as many made-up players as you like, so you can test an overlay alone. A mirror passes on your own telemetry and the game's actions unchanged, so tools made for the game work with it as they are. A [panel for your second screen, with an overlay](examples/README.md), shows how: get it with a click under *Settings > Apps*. You can change its look without programming tools.
+- **Build on it.** A read-only API, always open on your own computer, offers your contacts in the shape of the game's telemetry. A demo mode fills it with as many made-up players as you like, so you can test an overlay alone. A mirror at the same address passes on your own telemetry and the game's actions unchanged, so tools made for the game work with it as they are. With the game's passphrase they get only that, and nobody else's data. A [panel for your second screen, with an overlay](examples/README.md), shows how: get it with a click under *Settings > Apps*. You can change its look without programming tools.
 - **Switch it from elsewhere.** If you allow it, apps on your computer, such as one for a Stream Deck, can stop your uplink and restart what you started yourself.
 - **Stay up to date.** Client and server tell you about a new version, and install it when you say so.
 
@@ -42,7 +42,7 @@ From the game it reads only the telemetry, the passphrase for it from the game's
 
 All of them also see whether you are on their shard, but not which one it is. VerseSquawk looks it up in the game's log. The ID itself never leaves your computer, only a mark made from it. In the menu you are on no shard.
 
-**A squad with a stranger:** click *Squad* beside them. They see your in-game name first, and you see theirs once they accept. Both of you hold a button for it, and nobody has to read out a code.
+**A squad with a stranger:** click their name, then *Form a squad*. They see your in-game name first, and you see theirs once they accept. If they have a squad already, they can invite you into it instead. Both of you hold a button for it, and nobody has to read out a code.
 
 Inside, these are three separate connections: IFF, Tacnet and All stations. The API, the terminal client and the rest of this page call them that.
 

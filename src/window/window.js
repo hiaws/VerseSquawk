@@ -313,7 +313,8 @@ function detail(m) {
   return [...(bars.length ? [make('div', { className: 'bars' }, ...bars.map(([label, n]) => make('span', {}, label, meter(n), make('b', { textContent: n }))))] : []), ...[what, rest, lights, jump].filter(Boolean).map((text) => make('p', { className: 'all', textContent: text }))];
 }
 // The rows stay the same elements, so that the list keeps its place while news come in.
-function fill(list, all, ask = false) {
+function fill(list, all, net) {
+  const ask = net === 'stations' && !s.demo;
   const known = list.known ??= new Map();
   for (const [id, r] of known) if (!all.some((m) => m.id === id)) { r.remove(); known.delete(id); }
   all.forEach((m, i) => {
@@ -321,20 +322,55 @@ function fill(list, all, ask = false) {
     if (list.children[i] !== r) list.insertBefore(r, list.children[i] ?? null);
     const why = trouble(m), at = where(m), away = distance(m), far = elsewhere(m), b = bar(m), up = plain(m.intent), risk = m.friend && may(m.friend_name).some((right) => right !== 'off'), key = JSON.stringify([m.name, why, at, away, far, b, m.note, m.lost, s.less, risk, up, s.broad && !s.less && m, ask && !m.lost && (s.duos.get(m.id)?.step ?? 'none')]); if (r.key === key) return; r.key = key;
     r.className = 'person' + (why ? ' alert' : '') + (m.lost ? ' lost' : '') + (far ? ' far' : '');
-    r.replaceChildren(make('div', { className: 'top' }, make('b', { textContent: m.name, title: far ? `${m.name}: ${far.toLowerCase()}` : m.name }), ...(up && s.less ? [make('span', { className: 'says', title: intentText(up) }, icon(intentIcon(up)))] : []), ...(s.less && m.lost ? [make('span', { textContent: 'No signal' })] : []), ...(b && (s.less || !s.broad) ? [...(s.less ? [] : [make('span', { textContent: b[0] })]), Object.assign(meter(b[1]), { title: `${b[0]} ${b[1]}` })] : []), ...(ask && !m.lost ? [askKey(r, m)] : [])), ...(far ? [make('p', { className: 'shard', textContent: far })] : []),
-      ...(ask && s.duos.get(m.id)?.step === 'wants' ? [make('p', { className: 'note', textContent: 'Wants to form a squad' })] : []),
+    r.replaceChildren(make('div', { className: 'top' }, nameKey(r, m, net, far), ...(up && s.less ? [make('span', { className: 'says', title: intentText(up) }, icon(intentIcon(up)))] : []), ...(s.less && m.lost ? [make('span', { textContent: 'No signal' })] : []), ...(b && (s.less || !s.broad) ? [...(s.less ? [] : [make('span', { textContent: b[0] })]), Object.assign(meter(b[1]), { title: `${b[0]} ${b[1]}` })] : [])), ...(far ? [make('p', { className: 'shard', textContent: far })] : []),
+      ...(ask && !m.lost && s.duos.has(m.id) && s.duos.get(m.id).step !== 'over' ? [askKey(r, m)] : []),
       ...(up ? [make('p', { className: 'says', title: intentText(up) }, icon(intentIcon(up)), make('span', { textContent: intentText(up) }))] : []), ...(s.broad && !s.less && !m.lost ? detail(m) : []), make('p', { className: 'at' }, make('span', { textContent: at, title: at }), ...(away ? [make('b', { textContent: away, title: DISTANCE })] : [])), ...(risk ? [make('p', { className: 'note', textContent: 'May use your controls' })] : []), ...(m.note ? [make('p', { className: 'note', textContent: m.note })] : []));
   });
 }
-// With a stranger there is a way into one squad, and this is its key. It stays the same element, so that no click is lost.
+const DUO = { wants: 'Answer squad request', invites: 'Answer squad invitation', asked: 'Squad request sent' }, WAITS = ['wants', 'invites'];
+// Only while there is a request with this stranger. It stays the same element, so that no click is lost.
 function askKey(r, m) {
   const step = s.duos.get(m.id)?.step, b = r.ask ??= make('button', { type: 'button' }); b.onclick = () => openDuo(m.id, m.name);
-  b.className = 'key ask' + (step === 'wants' ? ' wait' : ''); b.textContent = { wants: 'Answer', asked: 'Asked', said: 'Joining', agreed: 'Joining', sent: 'Joining' }[step] ?? 'Squad'; b.title = step === 'wants' ? `${m.name} wants to form a squad` : `Form a squad with ${m.name}`; b.ariaLabel = b.title; return b;
+  b.className = 'key ask' + (WAITS.includes(step) ? ' wait' : ''); b.textContent = DUO[step] ?? 'Joining the squad'; return b;
 }
+// The name opens the menu. This one stays the same element, too.
+function nameKey(r, m, net, far) {
+  const b = r.who ??= make('button', { type: 'button', className: 'who', ariaHasPopup: 'menu' }, make('b')); write(b.firstChild, m.name); b.title = far ? `${m.name}: ${far.toLowerCase()}` : m.name; b.ariaExpanded = s.menu?.from === b;
+  b.onclick = () => s.menu?.from === b ? closeMenu() : openMenu(m.id, net, b); r.oncontextmenu = (e) => { e.preventDefault(); openMenu(m.id, net, b); }; return b;
+}
+
+// ---- the menu of a name
+
+// What can be done with this one now: the label, what it does, and why not.
+function deeds(m, net) {
+  const all = [], tac = cols.tacnet, step = s.duos.get(m.id)?.step; if (s.demo) return [['Show what they send', () => showOne(m, net)]];
+  if (net === 'stations') all.push([DUO[step] ?? (step && step !== 'over' ? 'Joining the squad' : 'Form a squad'), () => openDuo(m.id, m.name), m.lost && 'No signal right now.']);
+  if (net === 'iff' && !m.group) all.push(['Invite to squad', () => sheet('code-sheet'), !(s.door && runs(tac)) && 'Start or join a squad first.']);
+  if (net !== 'iff' && !m.friend && s.possible) all.push(net === 'tacnet' ? ['Add friend', () => tell('ally', { id: m.id }), m.lost ? 'No signal right now.' : s.ally ? 'One friend request at a time.' : tac.state !== 'live' && 'Your uplink to the squad is not on.'] : ['Add friend', () => { $('add').onclick(); $('their-name').value = m.name.slice(0, 24); }]);
+  return [...all, ['Show what they send', () => showOne(m, net)]];
+}
+function showOne(m, net) { adv.open = `${net} ${net === 'iff' ? m.friend_name ?? m.id : m.id}`; adv.group = ''; screen('people'); adv.known.get(adv.open)?.e.scrollIntoView({ block: 'nearest' }); }
+function openMenu(id, net, from) { closeMenu(); s.menu = { id, net, from, key: '' }; from.ariaExpanded = true; $('menu').hidden = false; Sound.play('relay', .4); drawMenu(); $('menu').querySelector('button:not(:disabled)')?.focus({ preventScroll: true }); }
+function drawMenu() {
+  const { id, net, from, key } = s.menu ?? {}, menu = $('menu'); if (!from) return; const m = inColumn(net).find((one) => one.id === id); if (!m || !from.isConnected || s.screen !== 'home' || s.sheets.length) return closeMenu();
+  const all = deeds(m, net), now = JSON.stringify([m.name, all.map(([label, , no]) => [label, no || ''])]);
+  if (now !== key) {
+    const at = [...menu.querySelectorAll('button')].indexOf(document.activeElement); s.menu.key = now; menu.ariaLabel = m.name;
+    menu.replaceChildren(...all.flatMap(([label, act, no]) => [make('button', { type: 'button', className: 'key', role: 'menuitem', textContent: label, disabled: !!no, onclick: () => { closeMenu(); Sound.play('relay', .5); act(); } }), ...(no ? [make('small', { textContent: no })] : [])])); if (at >= 0) menu.querySelectorAll('button')[at]?.focus({ preventScroll: true });
+  }
+  const box = from.getBoundingClientRect(), up = box.bottom + menu.offsetHeight + 8 > innerHeight; menu.style.left = Math.max(8, Math.min(box.left, innerWidth - menu.offsetWidth - 10)) + 'px'; menu.style.top = Math.max(8, up ? box.top - menu.offsetHeight - 4 : box.bottom + 4) + 'px';
+}
+function closeMenu() { const { from } = s.menu ?? {}; if (!from) return; const inside = $('menu').contains(document.activeElement); s.menu = null; from.ariaExpanded = false; $('menu').hidden = true; if (inside) from.focus({ preventScroll: true }); }
+$('menu').onkeydown = (e) => { const all = [...$('menu').querySelectorAll('button:not(:disabled)')], at = all.indexOf(document.activeElement), to = { ArrowDown: (at + 1) % all.length, ArrowUp: (at || all.length) - 1, Home: 0, End: all.length - 1 }[e.key]; if (to !== undefined) { e.preventDefault(); all[to].focus(); } };
+document.addEventListener('pointerdown', (e) => { if (!$('menu').contains(e.target) && !s.menu?.from.contains(e.target)) closeMenu(); }, true);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && s.menu) { e.preventDefault(); e.stopImmediatePropagation(); closeMenu(); } }, true);
+document.addEventListener('focusin', (e) => { if (!$('menu').contains(e.target) && !s.menu?.from.contains(e.target)) closeMenu(); });
+document.addEventListener('scroll', (e) => { if (!$('menu').contains(e.target)) closeMenu(); }, true); addEventListener('resize', closeMenu);
+
 function lists() {
   const up = on() || s.demo, heads = $('there').querySelectorAll('b'), sections = $('lists').querySelectorAll('section'), { tacnet: squad, stations: around } = s.nets, tac = cols.tacnet;
   const folk = Object.fromEntries(NETS.map((net) => [net, up ? inColumn(net) : []])), here = (net) => folk[net].filter((m) => !m.lost).length, extra = {};
-  NETS.forEach((net, i) => fill(sections[i].querySelector('.list'), folk[net], net === 'stations' && !s.demo));
+  NETS.forEach((net, i) => fill(sections[i].querySelector('.list'), folk[net], net));
   // Who says nothing can read along, so they count as well.
   const quiet = squad?.silent ?? 0, away = squad?.away ?? 0, close = s.now?.shard || s.demo ? folk.stations.filter((m) => m.shard === 'same' && !m.lost).length : null, tuned = around?.silent ?? 0, muted = around?.muted ?? 0, member = tac.due || runs(tac);
   write(heads[0], !s.friends.length && !s.demo ? 'No friends yet' : up ? `${here('iff')} here` : ''); write(heads[1], !member && !s.demo ? 'No squad' : up ? `${here('tacnet') + quiet} here` : ''); write(heads[2], up ? `${here('stations') + tuned + muted} here` : '');
@@ -431,15 +467,27 @@ $('number-no').onclick = () => tell('answer', { id: s.ally.id, yes: false, numbe
 
 // Who asks says their in-game name first, and who says yes says theirs. So both hold a key, under what the other one gets.
 // The program sends it only then. With the yes, the squad's code comes by itself.
-const asking = () => [...s.duos.values()].filter((d) => d.step === 'wants'), busyDuo = () => [...s.duos.values()].some((d) => ['asked', 'agreed', 'said'].includes(d.step));
-function openDuo(id, name) { s.duo = { id, name }; Sound.play('relay', .5); sheet('duo'); }
+const asking = () => [...s.duos.values()].filter((d) => WAITS.includes(d.step)), busyDuo = () => [...s.duos.values()].some((d) => ['asked', 'agreed', 'said'].includes(d.step));
+function openDuo(id, name) { s.duo = { id, name, bring: true }; Sound.play('relay', .5); sheet('duo'); }
 function askDuo() {
   const { id, name } = s.duo ?? {}, d = s.duos.get(id), m = inColumn('stations').find((one) => one.id === id && !one.lost), tac = cols.tacnet, mine = s.now?.mine?.handle ?? '', called = d?.name || m?.name || name, theirs = d?.handle;
   const line = (who, ...what) => [who, what], yours = [make('em', { textContent: mine }), ', your in-game name'], get = ['Everybody in the squad gets ', gets('tacnet'), '.'], member = tac.due || runs(tac), own = runs(tac) ? 'your squad' : tac.squad ? squadName() : 'a new squad';
+  const crowd = runs(tac) && (inColumn('tacnet').some((one) => !one.lost) || s.contacts.some((one) => one.group && !one.lost) || !!s.nets.tacnet?.silent), choice = d?.step === 'wants' && runs(tac) && !!s.door, bring = choice && s.duo.bring;
+  const leave = member && (crowd || !choice && d?.step !== 'invites') ? [make('em', { textContent: 'You leave your current squad.' })] : [];
   const lacks = !mine ? 'The game has not said your in-game name yet. Join a server in the game first.' : !live(cols.stations) ? 'Your uplink to strangers is not on right now.' : '';
+  if (bring) return {
+    title: `${called} wants to form a squad`, text: '', go: 'Hold to invite', no: 'No', wish: 'bring', choice, bring, lacks: lacks || (busyDuo() ? 'One request at a time.' : ''),
+    lines: [line('In the game', make('b', { textContent: theirs }), '. This cannot be verified.'), line('They see now', ...yours, '.'), line('They join', 'Your squad, once they confirm it.'), line('Your squad gets', ...get.slice(1).map((t, i) => i ? t : start(t)))],
+    note: lacks || (busyDuo() ? 'One request at a time.' : 'You keep your squad. If you decline, they are not notified.')
+  };
+  if (d?.step === 'invites') return {
+    title: `${called} invites you to their squad`, text: 'They already have a squad and want you to join it.', go: 'Hold to join', no: 'No', wish: 'yes', lacks,
+    lines: [line('In the game', make('b', { textContent: theirs }), '. This cannot be verified.'), line('If you join', 'Everybody in their squad sees ', ...yours, '.'), ...(leave.length ? [line('Your squad', ...leave)] : []), line('Your squad gets', ...get.slice(1).map((t, i) => i ? t : start(t)))],
+    note: lacks || 'If you decline, they are not notified.'
+  };
   if (d?.step === 'wants') return {
-    title: `${called} wants to form a squad`, text: '', go: 'Hold to accept', no: 'No', wish: 'yes', lacks,
-    lines: [line('In the game', make('b', { textContent: theirs }), '. This cannot be verified.'), line('If you accept', 'They see ', ...yours, ' now, and so does their squad.'), line('You join', member ? 'Their squad. ' : 'Their squad.', ...(member ? [make('em', { textContent: 'You leave your current squad.' })] : [])), line('Your squad gets', ...get.slice(1).map((t, i) => i ? t : start(t)))],
+    choice, bring, title: `${called} wants to form a squad`, text: '', go: 'Hold to accept', no: 'No', wish: 'yes', lacks,
+    lines: [line('In the game', make('b', { textContent: theirs }), '. This cannot be verified.'), line('If you accept', 'They see ', ...yours, ' now, and so does their squad.'), line('You join', leave.length ? 'Their squad. ' : 'Their squad.', ...leave), line('Your squad gets', ...get.slice(1).map((t, i) => i ? t : start(t)))],
     note: lacks || 'If you decline, they are not notified.'
   };
   if (!d || d.step === 'over') return {
@@ -454,15 +502,18 @@ function drawDuo() {
   if (!s.sheets.includes('duo')) return; if (!s.duo) return shut('duo');
   const now = askDuo(), key = JSON.stringify([s.duo.id, now], (_, v) => v instanceof Node ? v.textContent : v); $('duo-go').hidden = !now.go; $('duo-go').disabled = !!now.lacks; $('duo-no').hidden = !now.no;
   if (key === s.duoKey) return; s.duoKey = key; s.duoAt = performance.now(); write($('duo-title'), now.title); write($('duo-text'), now.text); write($('duo-note'), now.note); $('duo-note').className = now.lacks ? 'bad' : ''; write($('duo-go').lastElementChild, now.go); write($('duo-no'), now.no);
+  $('duo-choice').hidden = !now.choice; $('duo-yours').ariaPressed = !!now.bring; $('duo-theirs').ariaPressed = !now.bring;
   $('duo-lines').replaceChildren(...now.lines.map(([who, what]) => make('div', {}, make('b', { textContent: who }), make('p', {}, ...what)))); $('duo-lines').hidden = !now.lines.length;
 }
 // To what the hold agrees: if any of it changes, the hold ends.
 slow($('duo-go'), () => $('duo-go').disabled || $('duo-go').hidden || !s.duo ? '' : s.duoKey, () => {
   const { id } = s.duo, { wish } = askDuo(), tac = cols.tacnet; tell('overture', { id, wish }); Sound.play('relay', 1);
+  if (wish === 'bring') return;
   if (wish === 'yes') s.joins = { from: id, choice: { ...tac.want } };
   else if (!runs(tac)) { if (tac.due && tac.terms !== null) begin(['tacnet']); else { s.joins = { from: null, choice: { ...tac.want } }; squad(''); } }
 }, { seconds: LONG, sound: true });
-$('duo-no').onclick = () => { if (!s.duo || performance.now() - s.duoAt < 500) return; const d = s.duos.get(s.duo.id); tell('overture', { id: s.duo.id, wish: d?.step === 'wants' ? 'no' : 'off' }); Sound.play('release', .6); shut('duo'); render(); };
+for (const [key, bring] of [['yours', true], ['theirs', false]]) $(`duo-${key}`).onclick = () => { if (!s.duo) return; s.duo.bring = bring; Sound.play('relay', .4); drawDuo(); };
+$('duo-no').onclick = () => { if (!s.duo || performance.now() - s.duoAt < 500) return; const d = s.duos.get(s.duo.id); tell('overture', { id: s.duo.id, wish: WAITS.includes(d?.step) ? 'no' : 'off' }); Sound.play('release', .6); shut('duo'); render(); };
 // The hold was for a squad with just this choice. Anything else waits for a click, as always.
 function joined(m) {
   const j = s.joins; if (!j || m.net !== 'tacnet' || (j.from === null ? !m.starts : !j.code || m.squad !== j.code.slice(0, 5))) return; s.joins = null;
@@ -471,12 +522,13 @@ function joined(m) {
 function overture(m) {
   const before = s.duos.get(m.id), name = m.name || before?.name || 'Somebody', d = { ...before, ...m, name, handle: m.handle ?? before?.handle }; s.duos.set(m.id, d);
   if (m.step === 'wants') { Sound.play('here', .8); say(`${name} wants to form a squad with you. Answer them under Strangers.`); }
+  else if (m.step === 'invites') { Sound.play('here', .8); say(`${name} invites you to their squad. Answer them under Strangers.`); }
   else if (m.step === 'agreed') { Sound.play('here', .8); say(`${name} said yes. Their in-game name is ${d.handle}.`); }
   else if (m.step === 'sent') { setTimeout(() => { s.duos.delete(m.id); if (s.duo?.id === m.id) shut('duo'); render(); }, 4000); }
   else if (m.step === 'code') { s.duos.delete(m.id); if (s.duo?.id === m.id) shut('duo'); if (s.joins?.from === m.id) { s.joins.code = m.code; squad(m.code); say(`You join the squad of ${d.handle}.`); } }
   else if (m.step === 'over') {
     if (s.joins?.from === m.id) s.joins = null; if (!m.text) { s.duos.delete(m.id); return; }
-    if (before && s.duo?.id !== m.id) { s.duos.delete(m.id); say(before.step === 'wants' ? `${name} withdrew the squad request.` : `No squad with ${name}. ${m.text}`); } else if (before?.step === 'wants') { s.duos.delete(m.id); shut('duo'); say(`${name}: ${m.text}`); }
+    if (before && s.duo?.id !== m.id) { s.duos.delete(m.id); say(WAITS.includes(before.step) ? `${name} withdrew the squad request.` : `No squad with ${name}. ${m.text}`); } else if (WAITS.includes(before?.step)) { s.duos.delete(m.id); shut('duo'); say(`${name}: ${m.text}`); }
   }
 }
 
@@ -604,7 +656,7 @@ $('news-yes').onclick = () => tell('update', { yes: true }); $('news-no').onclic
 function render() { within(front, draw); }
 function draw() {
   if (s.screen === 'wait') return;
-  drawSites(); drawStrip(); if (s.screen === 'home') { table(); lists(); } drawSquad(); drawDuo(); if (s.sheets.at(-1) === 'friend-sheet') askable(); if (!$('pick').hidden) drawGoes(); if (s.screen === 'people') people();
+  drawSites(); drawStrip(); if (s.screen === 'home') { table(); lists(); } drawMenu(); drawSquad(); drawDuo(); if (s.sheets.at(-1) === 'friend-sheet') askable(); if (!$('pick').hidden) drawGoes(); if (s.screen === 'people') people();
   $('last-go').disabled = !s.now || lastBusy();
 }
 setInterval(render, 1000);

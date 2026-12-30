@@ -78,7 +78,7 @@ the browser's tools. You need no Rust for it.
 | `index.html` | The parts of the window. Open it in a browser to work with sample data |
 | `sample.js` | The sample data, in the form of the API's answer |
 
-- **More people to test with:** switch on the demo in VerseSquawk, under *Settings > For developers*.
+- **More people to test with:** switch on *Simulate players* in VerseSquawk, under *Settings > For developers*.
 - **Names and places come from other players.** Only put them in as text, as `make()` does, and never with `innerHTML`.
 - The page can load only its own files, and it never gets the key. `main.rs` asks the API, and `overlay.rs` is the overlay's window.
 

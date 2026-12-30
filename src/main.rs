@@ -3,7 +3,7 @@ use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use tokio::sync::{mpsc, watch};
 use versesquawk::backup::{self, Backup};
-use versesquawk::codes::{fingerprint_text, read_short, Code, Server};
+use versesquawk::codes::{fingerprint_text, read_short, Code, Key, Server};
 use versesquawk::api::{self, Board, Place, World};
 use versesquawk::comms::{self, Controls, Event};
 use versesquawk::drawers::ITEMS;
@@ -39,10 +39,9 @@ const USAGE: &str = "usage:
 options:
   --game FOLDER      the game's folder, such as D:\\StarCitizen\\LIVE
   --game-port 2942   the port of the game's telemetry
-  --api-port 2952    the port of the group's page and API on this computer
+  --api-port 2952    the port of the page, the API and the mirror on this computer
   --no-api           without them
   --hide-callsigns   do not show what strangers on All stations call themselves
-  --mirror-port 2943 the port of the mirror
   --home FOLDER      where to keep your id, friends and trusted servers";
 
 const NO_FRIENDS: &str = "This build has no permanent id and no friends list.";
@@ -62,7 +61,6 @@ struct Options {
     api_port: Option<u16>,
     no_api: bool,
     hide_callsigns: bool,
-    mirror_port: Option<u16>,
     home: Option<PathBuf>,
     words: Vec<String>,
 }
@@ -79,7 +77,6 @@ impl Options {
                 "--api-port" => o.api_port = Some(value()?.parse().map_err(|_| USAGE)?),
                 "--no-api" => o.no_api = true,
                 "--hide-callsigns" => o.hide_callsigns = true,
-                "--mirror-port" => o.mirror_port = Some(value()?.parse().map_err(|_| USAGE)?),
                 "--home" => o.home = Some(value()?.into()),
                 "--version" if o.words.is_empty() => o.words.push(arg),
                 "--reroll" if o.words == ["id"] => o.words.push(arg),
@@ -111,7 +108,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
         ["friends", "restore", from] => restore(&file, Path::new(from)),
         ["servers"] => list_servers(&file),
         ["servers", "forget", address] => forget_server(&file, address),
-        ["mirror"] | ["mirror", "--actions"] => mirror(&o, &file),
+        ["mirror"] | ["mirror", "--actions"] => mirror(&o, &home, &file),
         ["demo"] => demo(&o, &home, &file),
         ["key"] | ["passphrase"] => new_key(&home, &file),
         ["mcp"] => mcp::serve(&home, std::env::var(mcp::KEY).ok().as_deref(), std::io::stdin().lock(), std::io::stdout().lock()).map_err(|e| e.to_string()),
@@ -120,19 +117,27 @@ fn run(args: Vec<String>) -> Result<(), String> {
 }
 
 /// The player's own telemetry for other programs here, until Ctrl+C. No server is asked for anything.
-fn mirror(o: &Options, file: &Path) -> Result<(), String> {
-    let (port, folder) = (o.game_port, o.game.clone());
-    if share::source(port, folder.as_deref()).is_err() {
+fn mirror(o: &Options, home: &Path, file: &Path) -> Result<(), String> {
+    let place = Place::take(home)?;
+    if share::source(o.game_port, o.game.as_deref()).is_err() {
         return Err("The game's telemetry passphrase cannot be read from its settings. Start the game once with telemetry switched on, or name its folder with --game.".into());
     }
     let own = vault::load(file)?.and_then(|profile: Profile| profile.control.hash);
-    let mirror = Mirror::open(o.mirror_port, own, Box::new(move || share::source(port, folder.as_deref()).ok()))?;
-    println!("Your telemetry is at 127.0.0.1:{}, for apps on this computer that have the game's passphrase{}.", mirror.port, if own.is_some() { " or the API key" } else { "" });
+    let door = api::open_door(o.api_port)?;
+    let port = door.0;
+    let _local = api::open(place, door, own, World::default(), Some(&the_mirror(o, own)))?;
+    println!("Your telemetry is at 127.0.0.1:{}, for apps on this computer that have the game's passphrase{}.", port, if own.is_some() { " or the API key" } else { "" });
     println!("It has everything that the game sends, including your money and CrimeStat.");
     println!("These apps can also use the game's actions, if you have switched them on in the game.");
     println!("Ctrl+C stops it.");
     tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?.block_on(stop());
     Ok(())
+}
+
+/// What the game says and takes, for apps here.
+fn the_mirror(o: &Options, own: Option<Key>) -> Mirror {
+    let (port, folder) = (o.game_port, o.game.clone());
+    Mirror::new(true, own, Box::new(move || share::source(port, folder.as_deref()).ok()))
 }
 
 const NO_KEY: &str = "There is no API key yet. Make one with: versesquawk-terminal key";
@@ -151,7 +156,7 @@ fn new_key(home: &Path, file: &Path) -> Result<(), String> {
     vault::save(file, &profile)?;
     println!("The API key, shown only now:\n\n{}\n", *text);
     println!("It opens the API and the mirror, which has all of your telemetry, including your money, and the game's actions. It also opens remote start and stop, if you switch that on.");
-    println!("Give it only to apps on this computer that you trust. A mirror that runs already keeps the old one until you start it again.");
+    println!("Give it only to apps on this computer that you trust.");
     Ok(())
 }
 
@@ -161,7 +166,7 @@ fn demo(o: &Options, home: &Path, file: &Path) -> Result<(), String> {
     let hash = vault::load(file)?.and_then(|profile: Profile| profile.control.hash).ok_or(NO_KEY)?;
     let board = World::default();
     board.demo(Some(versesquawk::demo::Cast::default()), std::time::Instant::now());
-    let local = api::open(place, api::open_door(o.api_port)?, hash, board)?;
+    let local = api::open(place, api::open_door(o.api_port)?, Some(hash), board, None)?;
     println!("The API answers with made-up players. Nothing is sent, and nobody real is in it.");
     println!("Look at them in a browser: {}", local.url);
     println!("Your app finds the address in {}. It needs the API key.", home.join("api.json").display());
@@ -455,12 +460,14 @@ fn share_with_group(o: &Options, home: &Path, file: &Path) -> Result<(), String>
     match (Place::take(home), profile.control.hash) {
         _ if o.no_api => {}
         (Err(why), _) => println!("\nThe API stays closed. {why}"),
-        (_, None) => println!("\nThe API stays closed. {NO_KEY}"),
-        (Ok(place), Some(hash)) => door = Some((place, api::open_door(o.api_port)?, hash)),
+        (Ok(place), hash) => {
+            if hash.is_none() { println!("\nNo app can see who is online. {NO_KEY}") }
+            if hash.is_some() || profile.mirror.on { door = Some((place, api::open_door(o.api_port)?, hash)) }
+        }
     }
     let game = find_game(o)?;
     let first = share::now_words(&game, &plan, None);
-    show_terms(&share::terms(&plan, door.as_ref().map(|(_, (port, _), _)| *port), &first, &[], "Here it starts as soon as you agree.", "Press Ctrl+C or close this window. You are asked again next time."));
+    show_terms(&share::terms(&plan, door.as_ref().filter(|(_, _, hash)| hash.is_some()).map(|(_, (port, _), _)| *port), &first, &[], "Here it starts as soon as you agree.", "Press Ctrl+C or close this window. You are asked again next time."));
     if ask("Type SHARE to start. Anything else ends this: ")? != "SHARE" {
         return Err("Nothing was shared.".into());
     }
@@ -483,8 +490,11 @@ fn share_with_group(o: &Options, home: &Path, file: &Path) -> Result<(), String>
     let (_acts, none) = mpsc::unbounded_channel();
     let board = Board::default();
     board.hide_callsigns(o.hide_callsigns);
-    let local = door.map(|(place, door, hash)| api::open(place, door, hash, World::of(board.clone(), &plan.server.address))).transpose()?;
-    if let Some(local) = &local {
+    let local = door.map(|(place, door, hash)| {
+        let mirror = profile.mirror.on.then(|| the_mirror(o, hash));
+        api::open(place, door, hash, World::of(board.clone(), &plan.server.address), mirror.as_ref())
+    }).transpose()?;
+    if let Some(local) = local.as_ref().filter(|_| profile.control.hash.is_some()) {
         println!("\nWho is there, on this computer only:\n\n{}\n\nThe page asks for the API key.\n", local.url);
     }
     let (_friends, news) = watch::channel(profile.friends.clone());

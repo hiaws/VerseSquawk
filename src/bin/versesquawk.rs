@@ -202,7 +202,7 @@ enum Ask {
     /// Whether to show what strangers call themselves.
     Callsigns { on: bool },
     /// The player's own telemetry for other programs on this computer.
-    Mirror { on: bool, port: u16 },
+    Mirror { on: bool },
     /// The API for other programs on this computer, and made-up players in it.
     Api { port: u16 },
     Demo { on: bool, cast: Option<Cast> },
@@ -371,7 +371,6 @@ struct Options {
     game_port: Option<u16>,
     api_port: Option<u16>,
     no_api: bool,
-    mirror_port: Option<u16>,
     no_update_check: bool,
     home: Option<PathBuf>,
 }
@@ -388,7 +387,6 @@ impl Options {
                 "--game-port" => o.game_port = Some(value()?.parse().map_err(|_| bad())?),
                 "--api-port" => o.api_port = Some(value()?.parse().map_err(|_| bad())?),
                 "--no-api" => o.no_api = true,
-                "--mirror-port" => o.mirror_port = Some(value()?.parse().map_err(|_| bad())?),
                 "--no-update-check" => o.no_update_check = true,
                 "--home" => o.home = Some(value()?.into()),
                 _ => return Err(bad()),
@@ -549,7 +547,7 @@ fn main() {
                 Ask::Ally { id } => if let Some(id) = member(&id) { act(site, Act::Ally(id)) },
                 Ask::Answer { id, yes, number } => if let Some(id) = member(&id) { act(site, Act::Answer(id, yes, number)) },
                 Ask::Overture { id, wish } => {
-                    let wish = match wish.as_str() { "ask" => Some(overture::Wish::Ask), "yes" => Some(overture::Wish::Yes), "no" => Some(overture::Wish::No), "off" => Some(overture::Wish::CallOff), _ => None };
+                    let wish = match wish.as_str() { "ask" => Some(overture::Wish::Ask), "yes" => Some(overture::Wish::Yes), "bring" => Some(overture::Wish::Bring), "no" => Some(overture::Wish::No), "off" => Some(overture::Wish::CallOff), _ => None };
                     if let (Some(id), Some(wish)) = (member(&id), wish) { overture(site, id, wish) }
                 }
                 Ask::Remove { id } => if let Some(id) = member(&id) { act(site, Act::Remove(id)) },
@@ -1032,7 +1030,7 @@ impl Desk {
                 Job::Got(done) => { self.getting = false; self.show_example(done); continue }
                 Job::Closed(key) => { self.closed(&key); continue }
                 Job::Silent => { self.nobody_asks(|asking| asking.at == at, Outcome::No); continue }
-                Job::Control => { let taken = self.start_mirror().err(); self.show_mirror(taken); let late = self.open_local().err(); self.show_api(late); let problem = self.start_control().err(); self.show_control(problem); continue }
+                Job::Control => { let late = self.open_local().err(); self.show_api(late); let problem = self.start_control().err(); self.show_control(problem); continue }
             };
             let mut net = None;
             let result = match (&self.broken, ask) {
@@ -1060,7 +1058,7 @@ impl Desk {
                 (_, Ask::Agree { net, terms }) => { self.agree(net, terms, By::Window); Ok(()) }
                 (_, Ask::Leave { net: None }) => { self.everywhere(|desk| desk.leave(None)); Ok(()) }
                 (_, Ask::Leave { net }) => { self.leave(net); Ok(()) }
-                (_, Ask::Mirror { on, port }) => { self.set_mirror(on, port); Ok(()) }
+                (_, Ask::Mirror { on }) => { self.set_mirror(on); Ok(()) }
                 (_, Ask::Api { port }) => { self.set_api(port); Ok(()) }
                 (_, Ask::Demo { on, cast }) => { self.demo(on.then(|| cast.unwrap_or_default())); Ok(()) }
                 (_, Ask::Control { on, port }) => { self.set_control(on, port); Ok(()) }
@@ -1102,13 +1100,12 @@ impl Desk {
         let last = self.profile.last.clone().filter(|last| self.profile.servers.contains_key(last));
         self.say(json!({ "is": "start", "groups": groups, "rows": rows, "server": last, "callsign": callsign, "less": self.profile.less, "sound": self.profile.sound, "muted": self.profile.muted, "nocallsigns": self.profile.no_callsigns, "problem": self.broken, "recall": recall }));
         self.show_friends(None);
-        let taken = self.start_mirror().err();
-        self.show_mirror(taken.clone());
+        self.show_mirror(None);
         self.say(json!({ "is": "key", "known": self.profile.control.hash.is_some() }));
         let late = self.open_local().err();
         self.show_api(late.clone());
         let problem = self.start_control().err();
-        if problem.is_some() || late.is_some() || taken.is_some() {
+        if problem.is_some() || late.is_some() {
             // After an update, the old program may still have to close.
             let jobs = self.jobs.clone();
             std::thread::spawn(move || { std::thread::sleep(Duration::from_secs(2)); jobs.send((0, Job::Control)) });
@@ -1142,45 +1139,33 @@ impl Desk {
         self.recalled(Vec::new());
     }
 
-    /// An option at the start counts more than what is saved.
-    fn mirror_port(&self) -> u16 {
-        self.options.mirror_port.or(self.profile.mirror.port).unwrap_or(versesquawk::mirror::PORT)
+    /// It works without any net, at the API's port. The game is asked only when a program comes that knows a passphrase.
+    fn mirror(&self) -> Mirror {
+        lock(&self.watched).mirror.get_or_insert_with(|| {
+            let (port, folder, typed) = (self.options.game_port, self.options.game.clone(), self.typed.clone());
+            let find = move || { let by_hand = lock(&typed).clone(); by_hand.or_else(|| share::source(port, folder.as_deref()).ok()) };
+            Mirror::new(self.has_mirror(), self.profile.control.hash, Box::new(find))
+        }).clone()
     }
 
-    /// It works without any net. The game is asked only when a program comes that knows a passphrase.
-    fn start_mirror(&mut self) -> Result<(), String> {
-        let mut watched = lock(&self.watched);
-        if watched.mirror.is_some() || self.broken.is_some() || !self.profile.mirror.on { return Ok(()) }
-        let (port, folder, typed) = (self.options.game_port, self.options.game.clone(), self.typed.clone());
-        let find = move || { let by_hand = lock(&typed).clone(); by_hand.or_else(|| share::source(port, folder.as_deref()).ok()) };
-        let mirror = Mirror::open(Some(self.mirror_port()), self.profile.control.hash, Box::new(find));
-        watched.mirror = Some(mirror.map_err(|why| why.lines().next().unwrap_or_default().to_string())?);
-        Ok(())
+    fn has_mirror(&self) -> bool {
+        self.profile.mirror.on && self.broken.is_none()
     }
 
-    /// Off, on, or on another port. It is kept.
-    fn set_mirror(&mut self, on: bool, port: u16) {
-        let (old, option, running) = (self.profile.mirror.clone(), self.options.mirror_port, lock(&self.watched).mirror.take());
-        let same = running.is_some() && port == self.mirror_port();
-        if option != Some(port) {
-            self.options.mirror_port = None;
-            self.profile.mirror.port = Some(port).filter(|port| *port != versesquawk::mirror::PORT);
-        }
-        self.profile.mirror.on = on;
-        let result = if on && same { Ok(()) } else { self.start_mirror() };
-        let result = result.and_then(|()| vault::save(&self.home.join("profile"), &self.profile));
-        if result.is_err() {
-            // What ran before goes on.
-            (self.profile.mirror, self.options.mirror_port) = (old, option);
-            lock(&self.watched).mirror = running;
-        } else if on && same {
-            lock(&self.watched).mirror = running;
-        }
-        self.show_mirror(result.err());
+    /// Off or on. It is kept.
+    fn set_mirror(&mut self, on: bool) {
+        let old = std::mem::replace(&mut self.profile.mirror.on, on);
+        let problem = vault::save(&self.home.join("profile"), &self.profile).err();
+        if problem.is_some() { self.profile.mirror.on = old }
+        self.mirror().turn(self.has_mirror());
+        let late = self.open_local().err();
+        if !self.needs_port() { self.local = None }
+        self.show_mirror(problem);
+        self.show_api(late);
     }
 
     fn show_mirror(&self, problem: Option<String>) {
-        self.say(json!({ "is": "mirror", "on": lock(&self.watched).mirror.is_some(), "port": self.mirror_port(), "problem": problem }));
+        self.say(json!({ "is": "mirror", "on": self.has_mirror(), "problem": problem }));
     }
 
     /// The port of the API. An option at the start counts more than what is saved, and only an option can switch it off.
@@ -1189,7 +1174,7 @@ impl Desk {
         on.then(|| self.options.api_port.or(self.profile.api.port).unwrap_or(api::PORT))
     }
 
-    /// The same, but None also without a key: then nobody could ask, so the API stays closed.
+    /// The same, but None also without a key: then nobody can ask who is online.
     fn api_door(&self) -> Option<u16> {
         self.api_port().filter(|_| self.has_askers())
     }
@@ -1197,6 +1182,11 @@ impl Desk {
     /// Whoever has the player's key, or an app that was started here.
     fn has_askers(&self) -> bool {
         self.profile.control.hash.is_some() || self.world.has_guests()
+    }
+
+    /// For the API or for the mirror.
+    fn needs_port(&self) -> bool {
+        self.has_askers() || self.has_mirror()
     }
 
     /// Another port. It counts at once and is kept. The same one again is another try, if it was taken before.
@@ -1208,7 +1198,7 @@ impl Desk {
         } else if before != Some(port) || self.local.is_none() {
             // Only a port that can be opened is taken over. What runs goes on until then.
             match api::open_door(Some(port)) {
-                Ok(door) if self.has_askers() => {
+                Ok(door) if self.needs_port() => {
                     self.local = None;
                     problem = Place::take(&self.home).and_then(|place| self.open_at(place, door)).err();
                 }
@@ -1234,7 +1224,7 @@ impl Desk {
 
     fn show_api(&self, problem: Option<String>) {
         let port = self.api_port();
-        self.say(json!({ "is": "api", "port": port.unwrap_or(api::PORT), "open": self.local.is_some(), "off": port.is_none(), "command": self.command(), "demo": self.world.has_demo(), "file": self.home.join("api.json").display().to_string(), "problem": problem }));
+        self.say(json!({ "is": "api", "port": port.unwrap_or(api::PORT), "open": self.local.is_some() && self.has_askers(), "served": self.local.is_some(), "off": port.is_none(), "command": self.command(), "demo": self.world.has_demo(), "file": self.home.join("api.json").display().to_string(), "problem": problem }));
     }
 
     /// How an AI program starts its way in, see `mcp`.
@@ -1311,7 +1301,7 @@ impl Desk {
         self.links.iter().for_each(|link| link.switch.revoke_all());
         if let Some((control, _)) = &self.control { control.renew(hash) }
         if let Some(local) = &self.local { local.renew(hash) }
-        if let Some(mirror) = &lock(&self.watched).mirror { mirror.renew(Some(hash)) }
+        self.mirror().renew(Some(hash));
         self.say(json!({ "is": "key", "known": true, "secret": text.as_str() }));
         // Without a key it was closed.
         let problem = self.open_local().err();
@@ -1361,10 +1351,11 @@ impl Desk {
     }
 
     fn closed(&mut self, key: &Key) {
+        let before = self.api_door();
         self.world.dismiss(key);
         self.running = None;
-        if self.local.is_some() && !self.has_askers() {
-            self.local = None;
+        if self.local.is_some() && !self.needs_port() { self.local = None }
+        if before != self.api_door() {
             self.show_api(None);
             self.offer_all();
         }
@@ -1994,9 +1985,9 @@ impl Desk {
         }
     }
 
-    /// The page and API for this computer, from the start to the end of the program, if there is a key.
+    /// The page, the API and the mirror for this computer, from the start to the end of the program.
     fn open_local(&mut self) -> Result<(), String> {
-        if let (None, Some(port)) = (&self.local, self.api_door()) {
+        if let (None, Some(port)) = (&self.local, self.api_port().filter(|_| self.needs_port())) {
             let place = Place::take(&self.home)?; // first, because its reason is the better one
             self.open_at(place, api::open_door(Some(port))?)?;
             self.show_api(None);
@@ -2005,10 +1996,7 @@ impl Desk {
     }
 
     fn open_at(&mut self, place: Place, door: Door) -> Result<(), String> {
-        if !self.has_askers() { return Ok(()) }
-        // Without a key of the player, there is one that nobody knows.
-        let hash = self.profile.control.hash.unwrap_or_else(|| control::passphrase().1);
-        self.local = Some(api::open(place, door, hash, self.world.clone())?);
+        self.local = Some(api::open(place, door, self.profile.control.hash, self.world.clone(), Some(&self.mirror()))?);
         Ok(())
     }
 
@@ -2209,6 +2197,7 @@ fn message(event: Event) -> Option<Value> {
             let (step, handle, code, text) = match step {
                 Step::Asked => ("asked", None, None, None),
                 Step::Wants(handle) => ("wants", Some(handle), None, None),
+                Step::Invites(handle) => ("invites", Some(handle), None, None),
                 Step::Said => ("said", None, None, None),
                 Step::Agreed(handle) => ("agreed", Some(handle), None, None),
                 Step::Code(name, secret) => ("code", None, Some(short_text(&name, &secret)), None),

@@ -49,7 +49,7 @@ A message always carries the newest state. Changes that came up while waiting go
 | **Key**, on All stations | the sender's key, sealed for each listener who needs it | 24 bytes, and 88 for each listener. Everybody gets only their own, 80 bytes |
 
 - Two strangers who form a squad write to each other in the place of a **key**: 40 bytes, sealed with the key that only the two of them have. They
-  begin with 255, which no key does, then the kind (1 ask, 2 yes, 3 code, 4 over), a number of 6 bytes that is higher with every question, and 32 bytes
+  begin with 255, which no key does, then the kind (1 ask, 2 yes, 3 code, 4 over, 5 yes, but into my squad), a number of 6 bytes that is higher with every question, and 32 bytes
   for the in-game name or the squad code. The server and programs up to 0.7.0 take it for a key. The programs drop it as a broken one. See `src/overture.rs`.
 - The state is binary, not JSON. Texts are cut to: callsign 48 bytes, ship 64, location 128, destination 64, handle 32. All of it together, with the proof that two nets belong to one player, fits into the 576.
 - At the end of what the state says are two bytes for the status that the player has set: how they want to play, and what. 0 is nothing, else it is the place in the list `Call` or

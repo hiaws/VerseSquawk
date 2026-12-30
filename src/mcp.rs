@@ -387,7 +387,7 @@ mod tests {
         // And from the API while it is open.
         let ((secret, hash), door) = (crate::control::passphrase(), crate::api::open_door(Some(0)).unwrap());
         let port = door.1.local_addr().unwrap().port();
-        let _local = crate::api::open(crate::api::Place::take(&home).unwrap(), (port, door.1), hash, crate::api::World::default()).unwrap();
+        let _local = crate::api::open(crate::api::Place::take(&home).unwrap(), (port, door.1), Some(hash), crate::api::World::default(), None).unwrap();
         assert!(say(Some(&secret))[2]["result"]["content"][0]["text"].as_str().unwrap().contains("\"count\":0"));
         assert!(say(Some("old"))[2].to_string().contains("not valid any more"));
         drop(_local);

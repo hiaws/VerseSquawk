@@ -567,6 +567,17 @@ fn two_strangers_form_a_squad_and_nobody_else_learns_their_names() {
     // Cleo was there all the time.
     assert_eq!(all[2].count(|event| matches!(event, Event::Overture { .. })), 0);
     assert!(["Ada", "Bob"].iter().all(|name| handle(cleo, name) == Some(serde_json::Value::Null)));
+    // Cleo asks Bob, who is in the squad and wants Cleo in it, too. Cleo has to say yes to that first.
+    let (cleos, bobs) = (id_of(bob, "Cleo"), id_of(cleo, "Bob"));
+    wish(&all[2], bobs, Wish::Ask);
+    step(&mut all[1], "question", |step| matches!(step, Step::Wants(_)));
+    wish(&all[1], cleos, Wish::Bring);
+    assert_eq!(step(&mut all[2], "invitation", |step| matches!(step, Step::Invites(_))), (bobs, Step::Invites("Bob_B".into())));
+    wish(&all[1], cleos, Wish::Code(squad, secret)); // too early
+    wish(&all[2], bobs, Wish::Yes);
+    step(&mut all[1], "yes", |step| matches!(step, Step::Agreed(_)));
+    wish(&all[1], cleos, Wish::Code(squad, secret));
+    assert_eq!(step(&mut all[2], "code", |step| matches!(step, Step::Code(..))).1, Step::Code(squad, secret));
     // Who is muted asks in vain. And the end of a transmission is the end of what was asked there.
     ada.board.mute(id_of(ada, "Cleo"));
     wish(&all[2], id_of(cleo, "Ada"), Wish::Ask);
@@ -575,7 +586,7 @@ fn two_strangers_form_a_squad_and_nobody_else_learns_their_names() {
     sleep(Duration::from_millis(800));
     all[2].orders.send_modify(|orders| orders.disconnect(1));
     step(&mut all[2], "end", |step| matches!(step, Step::Over(_)));
-    assert_eq!([0, 1].map(|at| all[at].count(|event| matches!(event, Event::Overture { step: Step::Wants(_), .. }))), [0, 1]);
+    assert_eq!([0, 1].map(|at| all[at].count(|event| matches!(event, Event::Overture { step: Step::Wants(_), .. }))), [0, 2]);
 }
 
 /// If the game is back in time, everything goes on by itself. But nothing does that the player did not start.

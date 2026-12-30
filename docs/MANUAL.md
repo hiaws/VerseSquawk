@@ -127,12 +127,16 @@ Your callsign is on the left under *Incoming*, with your status below it. Click 
 
 ### A squad with a stranger
 
-Beside every stranger is the key *Squad*. It opens a sheet that says what they see, and what the squad gets.
+Click a name for its menu: *Form a squad*, *Add friend* or *Show what they send*. *Form a squad* opens a sheet that says what they see, and what the squad gets.
 
 1. **You hold *Hold to ask*.** They see your in-game name now, whether they accept or not. If you are in no squad, a new one starts.
-2. **They see *Wants to form a squad*** beside your callsign, with a sound. No window jumps up. *Answer* shows them your in-game name, and says that you and
-   your squad see theirs if they accept, and that they leave their own squad for it.
+2. **They see *Answer squad request*** under your callsign, with a sound. No window jumps up. A click shows them your in-game name, and says that you and
+   your squad see theirs if they accept.
 3. **They hold *Hold to accept*.** You see their in-game name, they get the squad code automatically and join.
+
+**If they have a squad already,** they choose. *Bring them into yours* keeps their squad and invites you: you see their in-game name, and get *Answer squad
+invitation*. It asks you first, because everybody in their squad sees your in-game name then. *Join theirs* takes them out of their squad and into yours. If you leave
+a squad with others in it, the sheet says so.
 
 - **You are not told if they decline.** You only get no answer. After 2 minutes the question is over. You can call it off before.
 - **Who has said no to you** is not asked again until one of you starts the uplink anew. You can ask one stranger at a time, and the same one
@@ -416,11 +420,11 @@ See "Friends" above, or use `versesquawk-terminal friends add NAME CODE`. Your f
 ## The mirror
 
 Your own telemetry and the game's actions, for apps on this computer, exactly as the game offers them. An app that is made for the
-game's telemetry only needs another port:
+game's telemetry only needs another port. It is that of [the API](#the-api-on-this-computer):
 
 | | The game | The mirror |
 |---|---|---|
-| Address | `127.0.0.1:2942` | `127.0.0.1:2943`, or another port in the settings, or `--mirror-port PORT` |
+| Address | `127.0.0.1:2942` | `127.0.0.1:2952`, or the port that you have chosen for the API |
 | Service | `sc.game.telemetry.v1.GameTelemetryService` (gRPC, HTTP/2 without TLS) | the same |
 | Passphrase | `authorization: Bearer …` | the same as the game's, or the API key |
 | `TelemetryStream` | every frame | the same frames, byte by byte |
@@ -430,6 +434,7 @@ game's telemetry only needs another port:
 - **It is on while the window is open.** *Settings > Apps > Telemetry mirror* switches it off, and it stays off. Without the window, run `versesquawk-terminal mirror`.
 - **It has everything in it,** also your money and CrimeStat, which VerseSquawk sends to nobody, unless you choose it for a friend. That is why it asks
   for a passphrase, and why it is open to this computer only.
+- **The game's passphrase opens nothing else here.** The API, with your friends and squad in it, answers it with `401`. So an app that is made for the game sees only your own telemetry.
 - **[The API key](#the-api-key)** works here too. When the game makes a new passphrase, ours
   stays the same: the streams end with `UNAVAILABLE`, and the next try works. A new one of ours ends the streams that came with
   the old one with `UNAUTHENTICATED`. Whoever has it can read all of your telemetry and use the actions while the mirror is on.
@@ -451,26 +456,25 @@ game's own passphrase opens the mirror only.
   start it again.
 - **Whoever has it** can see who is online. While the mirror is on, they can also read all of your telemetry, including your money, and use the game's actions.
   While remote start and stop is on, they can stop your uplink. To start it, they still need your yes in the window.
-- Without a key, the API and the control stay closed. Only while the example app runs that you have started under *Settings > Apps*, the API is open for it. The uplink does not need one.
+- Without a key, the API and the control answer nobody, except for the demo panel that you have started under *Settings > Apps*. The uplink and the mirror do not need one.
 - A backup of your friends does not contain it.
 
 ## The API on this computer
 
-It is always open while the window is, as soon as there is [a key](#the-api-key). Then
+It is always open while the window is, and answers as soon as there is [a key](#the-api-key).
 `%LOCALAPPDATA%\VerseSquawk\api.json` holds the address as `url`, and no secret. Read only, and every request needs
 `Authorization: Bearer <key>`. Without a transmission there is nobody in it, not even you.
 
 **Send the key only while the file is there, and only to `127.0.0.1`.** At any other time, something else could listen
-on that port. A `401` means that there is a new key.
+on that port. A `401` means that there is no key yet, or a new one.
 
 The address without a path is a simple page for your browser. It asks for the key, and forgets it when you close or
 reload it. If the browser offers to save it, decline.
 
-The main page of the window says whether it is open. Its port is 2952, ten more than the game's own. You can change it under *Settings > Apps*, and *For developers* has an
-example to copy and the demo. If another app has the port, the uplink works all the same. `--api-port` and `--no-api` count
+The main page of the window says whether it is open. Its port is 2952, ten more than the game's own, and the mirror has the same one. You can change it under *Settings > Apps*. *For developers* has *Simulate players*. If another app has the port, the uplink works all the same. `--api-port` and `--no-api` count
 for that start only. The terminal client has the API open while its uplink runs.
 
-**The example app** comes with a click under *Settings > Apps*: *Download*, then *Start*. It comes from the release of your version on GitHub, and has to be
+**The demo panel and overlay** come with a click under *Settings > Apps*, at the top: *Download*, then *Start*. *Update* gets the one of a newer release, and yours stays beside it. It comes from the release of your version on GitHub, and has to be
 signed like an update. It lies in the folder `apps` next to VerseSquawk. Started there, it gets a key of its own that only reads the API and ends with
 the app. That key opens neither the mirror nor remote start and stop, is in no file, and works without a key of yours. The app closes with VerseSquawk.
 
