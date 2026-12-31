@@ -3,6 +3,19 @@
 `build.ps1` tests and builds everything into `dist`. `cargo test` alone runs the tests. The wire protocol is described in
 [docs/MESSAGES.md](docs/MESSAGES.md), everything else in the [manual](docs/MANUAL.md).
 
+The tests of the window are on their own, because they take longer and need Windows: they start the real programs and use the window as a player does.
+Nearly all of it is on a desktop of its own, so you see nothing of it and can go on with your work.
+
+    python -m pip install -r tests/window/requirements.txt
+    python tests/window/run.py
+
+`run.py --list` says what there is, and `run.py wing friends` runs only these. With `--pictures FOLDER` you can look at what they saw. If you change
+the window, run those that have to do with it, and all of them before a release. Those in `older.py` run together with the released 0.9.0. Put its
+`verseband.exe`, `verseband-terminal.exe` and `verseband-server.exe` into a folder, and add `--old FOLDER`. On GitHub they start only by hand:
+*Actions > Window > Run workflow*.
+
+Two tests, `blink` and `calls`, watch the taskbar. They come last, and for less than a minute their windows come in front of yours. `--unseen` leaves them out.
+
 - If a change makes old and new programs misunderstand each other, raise the number in `ALPN` in `src/relay.rs`. Then the
   client can say that one of the two is too old.
 - After a change of the libraries, run `python tools/licences.py`. The licences are built into the programs, and `build.ps1`
