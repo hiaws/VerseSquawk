@@ -4,10 +4,12 @@
 //!
 //! The field numbers are those of TelemetryStreamResponse in the Star Citizen SDK 5.0.4. A game
 //! patch can change them.
+use crate::alias::Own;
 use crate::gamelog::GameLog;
 use crate::{http2, port, share};
 use crate::model::{Alert, Beacon, Choice, Condition, Craft, Intent, Mode, Net, Role, Status, System, Words, MAX_ETA};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
@@ -46,6 +48,8 @@ pub struct Sighting {
     pub(crate) logged: Option<String>,
     /// The log says that the player is on none.
     pub(crate) left: bool,
+    /// Whether the player's helmet is on, as the log said it last. None if nobody gets to know, see `gamelog`.
+    helmet: Option<&'static str>,
     /// All that the game said, for `readout`.
     pub(crate) frame: Arc<[u8]>,
     // What follows from the frames before, see `Tracker`.
@@ -195,6 +199,11 @@ impl Sighting {
         self.left && self.shard().is_none()
     }
 
+    /// "on", "off" or "unknown". It is not in the telemetry.
+    pub fn helmet(&self) -> Option<&'static str> {
+        self.helmet.filter(|_| self.in_game)
+    }
+
     /// Where the player is, for distances to the others. Not during a quantum jump: the place is then the last one.
     pub fn place(&self) -> Option<&str> {
         Some(self.place.as_str()).filter(|place| self.in_game && !place.is_empty() && self.about() != Status::Quantum)
@@ -272,8 +281,9 @@ pub fn words(seen: Option<&Sighting>, net: Net, callsign: &str, choice: Choice, 
         place: playing.map(|s| s.place.clone()),
         status: Some(seen.map_or(Status::NoSignal, Sighting::status)),
         condition: playing.map(Sighting::condition),
-        intent: playing.and(intent),
+        intent: intent.filter(|_| playing.is_some() || !net.needs_game()),
         shard: None, // depends on who says it, see `shard`
+        squad: None, // the module adds it for the wing
     };
     let beacon = whole.only(choice, Some(seen.map_or(Status::NoSignal, Sighting::about)));
     match net {
@@ -286,6 +296,13 @@ pub fn words(seen: Option<&Sighting>, net: Net, callsign: &str, choice: Choice, 
             also: None,
         },
     }
+}
+
+/// What friends get while the game does not run: who the player is, the status that they have set, and that they
+/// are not there. Also if they get no condition otherwise, or they would look for the player in vain.
+pub fn away(callsign: &str, choice: Choice, intent: Option<Intent>, status: Status) -> Words {
+    let friends = Beacon { callsign: callsign.into(), status: Some(status), intent: intent.filter(|_| choice.intent), ..Beacon::default() };
+    Words { friends: Some(friends.tidied()), ..Words::default() }
 }
 
 /// How long an alert stays after what caused it.
@@ -534,8 +551,9 @@ const AGAIN: Duration = Duration::from_secs(2);
 
 /// Listens to the game in a thread of its own, as long as somebody wants to know. If the game does not run
 /// or ends, it waits for it: the settings are read again each time, so nobody has to start anything anew.
-/// `port` and `folder` are what the player named at the start.
-pub fn attend(port: Option<u16>, folder: Option<PathBuf>, typed: Typed) -> watch::Receiver<Game> {
+/// `port` and `folder` are what the player named at the start. `helmet` says whether a friend gets that. Under another
+/// name in the game, `own` holds everything back, as if there was no game.
+pub fn attend(port: Option<u16>, folder: Option<PathBuf>, typed: Typed, helmet: Arc<AtomicBool>, own: Own) -> watch::Receiver<Game> {
     let (tell, hear) = watch::channel(Game::Starting);
     std::thread::spawn(move || {
         let mut refused: Option<Source> = None;
@@ -545,7 +563,7 @@ pub fn attend(port: Option<u16>, folder: Option<PathBuf>, typed: Typed) -> watch
                 // It stays wrong until there is another one.
                 Ok(source) if refused.as_ref() == Some(&source) => Ending::WrongPassphrase,
                 Ok(source) => {
-                    let ending = follow(&source, &tell);
+                    let ending = follow(&source, &tell, &helmet, &own);
                     refused = Some(source).filter(|_| ending == Ending::WrongPassphrase);
                     ending
                 }
@@ -559,7 +577,7 @@ pub fn attend(port: Option<u16>, folder: Option<PathBuf>, typed: Typed) -> watch
     hear
 }
 
-fn follow(source: &Source, tell: &watch::Sender<Game>) -> Ending {
+fn follow(source: &Source, tell: &watch::Sender<Game>, helmet: &AtomicBool, own: &Own) -> Ending {
     let mut heard = false;
     let mut tracker = Tracker::default();
     let mut log = source.log.as_deref().map(GameLog::new);
@@ -579,9 +597,15 @@ fn follow(source: &Source, tell: &watch::Sender<Game>) -> Ending {
             Ok(Some(frame)) => {
                 heard = true;
                 let Some(mut sighting) = Sighting::from_frame(&frame) else { return Ending::Unreadable };
+                if !own.passes(&sighting.handle, Instant::now()) {
+                    tell.send_if_modified(|game| !matches!(std::mem::replace(game, Game::Ended(Ending::Closed)), Game::Ended(Ending::Closed)));
+                    continue;
+                }
                 tracker.add_to(&mut sighting, Instant::now());
+                if let Some(log) = &mut log { log.watch(helmet.load(Ordering::Relaxed), &sighting.handle) }
                 sighting.logged = log.as_mut().and_then(GameLog::shard).map(str::to_string);
                 sighting.left = log.as_ref().is_some_and(GameLog::has_left);
+                sighting.helmet = if helmet.load(Ordering::Relaxed) { Some(log.as_ref().and_then(GameLog::helmet).unwrap_or("unknown")) } else { None };
                 tell.send_replace(Game::Playing(sighting, Instant::now()));
             }
             Err(status) => return ending(status, heard),
@@ -652,7 +676,7 @@ mod tests {
     }
 
     #[test]
-    fn a_status_goes_only_where_it_is_given_and_only_from_the_game() {
+    fn a_status_goes_only_where_it_is_given() {
         let s = Sighting::from_frame(&frame()).unwrap();
         let intent = Some(Intent { call: Some(Call::Lfg), activity: Some(Activity::Mining) });
         let away = Sighting { in_game: false, ..Sighting::from_frame(&frame()).unwrap() };
@@ -661,7 +685,8 @@ mod tests {
             let has = |seen, choice, intent| { let (all, friends) = json(&words(seen, net, "Ada", choice, intent)); format!("{all}{friends:?}").contains("mining") };
             assert!(has(Some(&s), only, intent), "{net:?}");
             assert!(!has(Some(&s), Choice { intent: false, ..ALL }, intent) && !has(Some(&s), only, None), "{net:?}");
-            assert!(!has(Some(&away), only, intent) && !has(None, only, intent), "{net:?}");
+            // Friends get it without the game, too.
+            assert_eq!((has(Some(&away), only, intent), has(None, only, intent)), (net == Net::Iff, net == Net::Iff), "{net:?}");
         }
     }
 
@@ -691,6 +716,13 @@ mod tests {
         assert_eq!(json(&words(Some(&away), Net::Tacnet, "Ada", ALL, None)), (r#"{"callsign":"Ada","status":"not in game"}"#.into(), None));
         assert_eq!(json(&words(None, Net::Tacnet, "Ada", ALL, None)), (r#"{"callsign":"Ada","status":"no signal"}"#.into(), None));
         assert_eq!(json(&words(None, Net::Iff, "Ada", ALL, None)), ("{}".into(), Some(r#"{"callsign":"Ada","status":"no signal"}"#.into())));
+        // Friends get the status that the player has set at all times, and learn that they are not there, whatever they get else.
+        let lfg = Some(Intent { call: Some(Call::Lfg), activity: None });
+        let gone = |choice, intent| json(&super::away("Ada", choice, intent, Status::NotInGame)).1.unwrap();
+        assert_eq!(gone(ALL, lfg), r#"{"callsign":"Ada","status":"not in game","intent":{"call":"lfg","activity":null}}"#);
+        assert_eq!(gone(Choice { intent: false, ..Choice::default() }, lfg), r#"{"callsign":"Ada","status":"not in game"}"#);
+        assert!(words(None, Net::Iff, "Ada", ALL, lfg).friends.unwrap().intent.is_some());
+        assert!([Net::Tacnet, Net::Stations].into_iter().all(|net| words(None, net, "Ada", ALL, lfg).all.intent.is_none()));
     }
 
     #[test]

@@ -11,12 +11,14 @@ use verseband::api::Board;
 use verseband::codes::{read_short, Code, Key, Name, Server};
 use verseband::comms::{self, Act, Controls, Den, Event};
 use verseband::crypto::{nothing_for_friends, Message, Session, State};
-use verseband::drawers::{self, Set, PLACE};
+use verseband::drawers::{self, Set, ITEMS, PLACE};
 use verseband::fit::{About, Part};
 use verseband::friends::{Friend, Identity};
+use verseband::hands::{Right, Rights};
 use verseband::knock::{Knocking, Place, Secret};
 use verseband::link::{Failure, Link};
-use verseband::model::{Activity, Beacon, Call, Choice, Intent, Net};
+use verseband::wing::Kind;
+use verseband::model::{Activity, Beacon, Call, Choice, Intent, Net, Team};
 use verseband::overture::{Step, Wish};
 use verseband::relay::{kind, serve, Certificate, Rules};
 use verseband::share::{Entry, Orders, Plan};
@@ -640,6 +642,42 @@ fn a_transmission_waits_for_the_game_and_goes_on() {
     assert_eq!((bob.names(), a.count(|event| *event == Event::Resumed)), (String::new(), before));
 }
 
+/// Friends stay connected without the game, and get to know no more than that. The squad waits as before.
+#[test]
+fn friends_stay_connected_without_the_game() {
+    let at = server();
+    let (mut ada, mut bob) = (Player::new("Ada"), Player::new("Bob"));
+    let id = |player: &Player| Identity::new(player.profile.secret.unwrap()).id();
+    let (one, two) = (id(&ada), id(&bob));
+    let all = Some(Set::of(0..ITEMS.len()));
+    let lets = Rights([Right::Yes; verseband::hands::ACTIONS.len()]);
+    ada.profile.friends.push(Friend { name: "Bobby".into(), id: two, gives: all, lets });
+    bob.profile.friends.push(Friend { name: "Adele".into(), id: one, gives: None, lets: Default::default() });
+    let ada_is = |bob: &Player| bob.board.snapshot()["contacts"].as_array().unwrap().iter().find(|c| c["callsign"] == "Ada" && c["lost"] == false).cloned().unwrap_or_default();
+    let away = |bob: &Player| { let c = ada_is(bob); c["status"] == "not in game" && c["intent"].is_null() };
+    // Neither of them has the game when they start.
+    for player in [&ada, &bob] { player.quit() }
+    sleep(Duration::from_millis(300));
+    let (mut a, b) = (ada.start(Net::Iff, &at.server, Entry::New, None), bob.start(Net::Iff, &at.server, Entry::New, None));
+    (a.transmit(), b.transmit());
+    until("Bob sees that Ada is not there", || away(&bob));
+    until("Ada sees Bob, who gives less", || ada.board.snapshot()["contacts"][0]["status"] == "not in game");
+    // The game starts, on a shard. Then all that Bob was given is there, also what he may press.
+    let gift = |bob: &Player| bob.board.gifts().into_iter().find(|(name, _)| name == "Adele").map(|(_, gift)| (gift.given.values.iter().flatten().count(), gift.lets.rights.any()));
+    ada.game(90.0, "made_up_1");
+    bob.game(100.0, "made_up_1");
+    until("Ada is in the game", || { let c = ada_is(&bob); c["condition"]["hp"] == 90 && c["shard"] == "same" && gift(&bob).is_some_and(|(values, any)| values > 0 && any) });
+    // It ends. Nothing of it stays, not even the shard, and nobody can press anything.
+    ada.quit();
+    a.wait("away", |event| (*event == Event::Away(true)).then_some(()));
+    until("Bob sees that Ada has left it", || { let c = ada_is(&bob); away(&bob) && ["condition", "ship", "place", "handle"].iter().all(|key| c[key].is_null()) && c["shard"] != "same" && gift(&bob) == Some((0, false)) });
+    // The others are on the same server all the time: no pause, no second visit.
+    ada.game(80.0, "made_up_1");
+    a.wait("back", |event| (*event == Event::Away(false)).then_some(()));
+    until("Ada is back", || ada_is(&bob)["condition"]["hp"] == 80);
+    assert_eq!(a.count(|event| matches!(event, Event::Paused | Event::Resumed | Event::NoGame | Event::GameOver | Event::Lost)), 0);
+}
+
 #[test]
 fn friends_find_each_other_without_a_word_to_strangers() {
     let at = server();
@@ -703,7 +741,7 @@ fn a_friend_presses_only_what_they_may_and_only_with_who_allows_it() {
     let (mut ada, mut bob, mut eve) = (Player::new("Ada"), Player::new("Bob"), Player::new("Eve"));
     let id = |player: &Player| Identity::new(player.profile.secret.unwrap()).id();
     let mut some = Rights::default();
-    (some.0[Press::Gear.action()], some.0[Press::Lights.action()]) = (Right::Yes, Right::Ask);
+    (some.0[Press::GEAR.action()], some.0[Press::LIGHTS.action()]) = (Right::Yes, Right::Ask);
     let friend = |name: &str, id: Key, lets| Friend { name: name.into(), id, gives: None, lets };
     ada.profile.friends = vec![friend("Bobby", id(&bob), some), friend("Evie", id(&eve), some)];
     for player in [&mut bob, &mut eve] { player.profile.friends.push(friend("Adele", id(&ada), Rights::default())) }
@@ -720,12 +758,12 @@ fn a_friend_presses_only_what_they_may_and_only_with_who_allows_it() {
     };
     let hand = |module: &mut Module| module.wait("press", |event| if let Event::Hand { friend, press, number, .. } = event { Some((*friend, *press, *number)) } else { None });
     // It arrives once, with who it was.
-    let number = press(&mut modules[1], Press::Gear).expect("it goes out");
-    assert_eq!(hand(&mut modules[0]), (id(&bob), Press::Gear, number));
+    let number = press(&mut modules[1], Press::GEAR).expect("it goes out");
+    assert_eq!(hand(&mut modules[0]), (id(&bob), Press::GEAR, number));
     let _ = modules[0].acts.send(Act::Handled { friend: id(&bob), number, outcome: Outcome::Done });
     until("the answer", || lets(&bob).answer == Some((number, Outcome::Done)));
-    let next = press(&mut modules[1], Press::Lights).expect("asking goes out as well");
-    assert_eq!(hand(&mut modules[0]), (id(&bob), Press::Lights, next));
+    let next = press(&mut modules[1], Press::LIGHTS).expect("asking goes out as well");
+    assert_eq!(hand(&mut modules[0]), (id(&bob), Press::LIGHTS, next));
     // The answer is for the transmission that has pressed. In the next one the numbers begin anew.
     let _ = modules[0].acts.send(Act::Handled { friend: id(&bob), number: next, outcome: Outcome::No });
     until("the other answer", || lets(&bob).answer == Some((next, Outcome::No)));
@@ -735,23 +773,23 @@ fn a_friend_presses_only_what_they_may_and_only_with_who_allows_it() {
     modules[1].transmit();
     until("no old answer", || lets(&bob) == verseband::hands::Lets { rights: some, answer: None });
     // Not allowed, a click that has waited, and a program that has nothing to do with it: nothing is even sent.
-    assert_eq!(press(&mut modules[1], Press::Destruct), None);
-    let _ = modules[1].acts.send(Act::Press { name: "Adele".into(), press: Press::Gear, at: Instant::now() - Duration::from_secs(5) });
+    assert_eq!(press(&mut modules[1], Press::DESTRUCT), None);
+    let _ = modules[1].acts.send(Act::Press { name: "Adele".into(), press: Press::GEAR, at: Instant::now() - Duration::from_secs(5) });
     assert_eq!(modules[1].wait("word on the old click", |event| if let Event::Pressed { number, .. } = event { Some(*number) } else { None }), None);
-    assert_eq!(press(&mut modules[2], Press::Gear), None);
+    assert_eq!(press(&mut modules[2], Press::GEAR), None);
     // Ada takes it back. Bob's program does not know that yet, and presses at once.
     modules[0].friends.send_replace(vec![friend("Bobby", id(&bob), Rights::default()), friend("Evie", id(&eve), some)]);
-    if let Some(number) = press(&mut modules[1], Press::Gear) {
+    if let Some(number) = press(&mut modules[1], Press::GEAR) {
         until("it is refused", || lets(&bob).answer == Some((number, Outcome::Refused)) || !lets(&bob).rights.any());
     }
     until("Bob knows that he may not", || !lets(&bob).rights.any());
-    assert_eq!(press(&mut modules[1], Press::Gear), None);
+    assert_eq!(press(&mut modules[1], Press::GEAR), None);
     // Off the air nobody presses.
     modules[0].friends.send_replace(vec![friend("Bobby", id(&bob), some), friend("Evie", id(&eve), some)]);
     until("he may again", || lets(&bob).rights == some);
     modules[0].orders.send_modify(|orders| orders.cut());
     until("Ada is silent", || modules[0].count(|event| matches!(event, Event::Cut)) == 1);
-    let _ = press(&mut modules[1], Press::Gear);
+    let _ = press(&mut modules[1], Press::GEAR);
     sleep(Duration::from_millis(700));
     assert_eq!(modules[0].count(|event| matches!(event, Event::Hand { .. })), 2, "the two at the start and no more");
     for module in &mut modules[1..] { assert_eq!(module.count(|event| matches!(event, Event::Hand { .. })), 0) }
@@ -768,7 +806,7 @@ async fn next(link: &mut Link, wanted: u8) -> Vec<u8> {
 
 /// Comes in with the invite, as a member who then does what they want.
 async fn intruder(server: &Server, invite: &str) -> (Link, Squad, u64) {
-    let Ok(Code::Invite(_, squad, long)) = Code::read(invite) else { panic!() };
+    let Ok(Code::Invite(_, squad, long, None)) = Code::read(invite) else { panic!() };
     let me = Session::new();
     let mut link = Link::open(server).await.unwrap();
     let (knocking, first) = Knocking::start(Place { server: server.fingerprint, squad }, me.id(), &Secret::Long(long));
@@ -916,7 +954,7 @@ fn a_private_server_tells_the_player_what_is_missing() {
     assert!(end.starts_with("This server is private") && end.ends_with("Nothing was sent."), "{end}");
     let mut a = ada.start(Net::Tacnet, &at.server, Entry::New, None);
     let (_, invite) = a.door();
-    let Ok(Code::Invite(server, squad, secret)) = Code::read(&invite) else { panic!() };
+    let Ok(Code::Invite(server, squad, secret, None)) = Code::read(&invite) else { panic!() };
     let mut b = Player::new("Bob").start(Net::Tacnet, &server, Entry::Code { squad, secret: Secret::Long(secret) }, None);
     b.door();
 }
@@ -944,7 +982,7 @@ fn a_false_claim_on_all_stations_does_not_join_two_people() {
         for (number, also) in [Also { id: bobs, ..mine }, Session::new().vouch(&squad.room(), &squad.me.id())].into_iter().enumerate() {
             let time_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
             let beacon = Beacon { callsign: "Bob".into(), ..Beacon::default() };
-            let state = State { number: number as u64 + 1, time_ms, mark: [0; 8], for_friends: nothing_for_friends(Net::Tacnet), beacon, also: Some(also) };
+            let state = State { signs: Default::default(), number: number as u64 + 1, time_ms, mark: [0; 8], for_friends: nothing_for_friends(Net::Tacnet), beacon, also: Some(also) };
             link.send(&squad.seal(&Message::State(state)).unwrap()).await.unwrap();
             tokio::time::sleep(Duration::from_secs(1)).await;
             let all = ada.board.snapshot();
@@ -1058,6 +1096,116 @@ fn a_squad_outlives_a_restart_of_the_server_and_only_who_leads_takes_others_out(
     until("Bob and Cleo", || bob.names() == "Cleo" && leads(&bob));
     b.acts.send(Act::Remove(id_of(&bob, "Cleo"))).unwrap();
     assert!(c.end.join().unwrap().0.unwrap_err().starts_with("Bob removed you"));
+}
+
+#[test]
+fn everybody_in_a_wing_picks_a_squad_and_only_who_leads_moves_others() {
+    let mut at = server();
+    let (ada, bob, cleo) = (Player::new("Ada"), Player::new("Bob"), Player::new("Cleo"));
+    let mut a = ada.start(Net::Tacnet, &at.server, Entry::New, None);
+    let (code, _) = a.door();
+    let (mut b, mut c) = (bob.start(Net::Tacnet, &at.server, by_code(&code), None), cleo.start(Net::Tacnet, &at.server, by_code(&code), None));
+    (b.door(), c.door());
+    [&a, &b, &c].iter().for_each(|module| module.transmit());
+    until("all three", || ada.names() == "Bob Cleo" && bob.names() == "Ada Cleo" && cleo.names() == "Ada Bob");
+    let squad = |of: &Player, name: &str| of.board.snapshot()["contacts"].as_array().unwrap().iter().find(|c| c["callsign"] == name).map(|c| c["squad"].clone()).unwrap_or_default();
+    assert!(squad(&ada, "Bob").is_null() && ada.board.snapshot()["me"]["squad"].is_null());
+    // Bob picks one, and everybody sees it soon.
+    b.orders.send_modify(|orders| orders.squad = Some(Team::Bravo));
+    let took = until("Bob in Bravo", || squad(&ada, "Bob") == "bravo" && squad(&cleo, "Bob") == "bravo" && bob.board.snapshot()["me"]["squad"] == "bravo");
+    assert!(took < Duration::from_millis(1500), "{took:?}");
+    // Bob does not lead. Nothing happens to Cleo.
+    let moved = |event: &Event| matches!(event, Event::Moved { .. });
+    b.acts.send(Act::Move(vec![id_of(&bob, "Cleo")], Some(Team::Delta))).unwrap();
+    b.acts.send(Act::Allow(id_of(&bob, "Cleo"), true)).unwrap(); // and he cannot let anybody do it
+    sleep(Duration::from_secs(1));
+    assert_eq!(c.count(moved), 0);
+    a.acts.send(Act::Move(vec![id_of(&ada, "Cleo")], Some(Team::Alpha))).unwrap();
+    let (to, by) = c.wait("move", |event| if let Event::Moved { squad, by } = event { Some((*squad, by.clone())) } else { None });
+    assert_eq!((to, by.as_str(), b.count(moved)), (Some(Team::Alpha), "Ada", 0));
+    c.orders.send_modify(|orders| orders.squad = to); // what the program does then
+    until("Cleo in Alpha", || squad(&bob, "Cleo") == "alpha");
+    // Ada lets Bob do it, too. Then he can move several at once, also Ada.
+    let assigns = |of: &Player, name: &str| of.board.snapshot()["contacts"].as_array().unwrap().iter().find(|c| c["callsign"] == name).map(|c| c["assigns"].clone()).unwrap_or_default();
+    assert!(assigns(&cleo, "Ada") == true && assigns(&cleo, "Bob") == false && bob.board.snapshot()["nets"]["tacnet"]["assigns"] == false);
+    a.acts.send(Act::Allow(id_of(&ada, "Bob"), true)).unwrap();
+    until("Bob may", || assigns(&ada, "Bob") == true && assigns(&cleo, "Bob") == true && bob.board.snapshot()["nets"]["tacnet"]["assigns"] == true);
+    assert_eq!(b.note(), "You can assign others to squads now.");
+    b.acts.send(Act::Move(vec![id_of(&bob, "Ada"), id_of(&bob, "Cleo")], Some(Team::Echo))).unwrap();
+    for module in [&mut a, &mut c] {
+        let (to, by) = module.wait("move by Bob", |event| if let Event::Moved { squad, by } = event { Some((*squad, by.clone())) } else { None });
+        assert_eq!((to, by.as_str()), (Some(Team::Echo), "Bob"));
+    }
+    // Who comes later hears of it from Ada, and believes only her.
+    let eve = Player::new("Eve");
+    let mut e = eve.start(Net::Tacnet, &at.server, by_code(&code), None);
+    e.door();
+    e.transmit();
+    until("Eve knows who may", || assigns(&eve, "Bob") == true && assigns(&eve, "Ada") == true && assigns(&eve, "Cleo") == false);
+    b.acts.send(Act::Move(vec![id_of(&bob, "Eve")], Some(Team::Golf))).unwrap();
+    e.wait("move of Eve", |event| matches!(event, Event::Moved { squad: Some(Team::Golf), .. }).then_some(()));
+    e.disconnect().0.unwrap();
+    let code = a.door().0;
+    assert!(b.door().0 == code && c.door().0 == code);
+    // Ada hands the lead to Bob, and gets it back from him. Bob keeps what she let him do.
+    a.acts.send(Act::Lead(id_of(&ada, "Bob"))).unwrap();
+    let leads = |of: &Player| of.board.snapshot()["nets"]["tacnet"]["lead"] == true;
+    until("Bob leads", || leads(&bob) && !leads(&ada) && ada.board.snapshot()["nets"]["tacnet"]["assigns"] == false);
+    b.acts.send(Act::Lead(id_of(&bob, "Ada"))).unwrap();
+    until("Ada leads", || leads(&ada) && !leads(&bob) && assigns(&cleo, "Bob") == true);
+    // And no longer.
+    a.acts.send(Act::Allow(id_of(&ada, "Bob"), false)).unwrap();
+    until("Bob may not", || assigns(&cleo, "Bob") == false && bob.board.snapshot()["nets"]["tacnet"]["assigns"] == false);
+    let before = c.count(moved);
+    b.acts.send(Act::Move(vec![id_of(&bob, "Cleo")], None)).unwrap();
+    sleep(Duration::from_secs(1));
+    assert_eq!(c.count(moved), before);
+    // Ada leads, so she can give every squad an icon. Bob can do it for his own.
+    let icons = |of: &Player| of.board.snapshot()["nets"]["tacnet"]["icons"].clone();
+    a.acts.send(Act::Sign(Team::Delta, Some(Kind::Capital))).unwrap();
+    until("the icon of Delta", || icons(&bob) == serde_json::json!({ "delta": "capital" }) && icons(&cleo) == icons(&bob));
+    b.acts.send(Act::Sign(Team::Alpha, Some(Kind::Mining))).unwrap();
+    b.acts.send(Act::Sign(Team::Bravo, Some(Kind::OnFoot))).unwrap();
+    let all = serde_json::json!({ "bravo": "on_foot", "delta": "capital" });
+    until("both icons", || [&ada, &bob, &cleo].iter().all(|player| icons(player) == all));
+    // Who comes later knows them as soon as they hear anybody.
+    let dee = Player::new("Dee");
+    let mut d = dee.start(Net::Tacnet, &at.server, by_code(&code), None);
+    d.door();
+    d.transmit();
+    until("Dee knows them", || icons(&dee) == all);
+    d.disconnect().0.unwrap();
+    let code = a.door().0;
+    assert!(b.door().0 == code && c.door().0 == code);
+    // Bob has been there longer than Cleo, but she may assign.
+    a.acts.send(Act::Allow(id_of(&ada, "Cleo"), true)).unwrap();
+    until("Cleo may", || assigns(&bob, "Cleo") == true);
+    // Nobody has to say it again after the server was away.
+    at.restart();
+    until("all three again", || squad(&ada, "Bob") == "bravo" && squad(&ada, "Cleo") == "alpha" && ada.names() == "Bob Cleo" && bob.names() == "Ada Cleo");
+    b.orders.send_modify(|orders| orders.squad = None);
+    until("Bob in none", || squad(&cleo, "Bob").is_null() && cleo.names() == "Ada Bob");
+    // So she leads once Ada is gone, and then it is Bob.
+    sleep(Duration::from_millis(1500));
+    a.disconnect().0.unwrap();
+    until("Cleo leads", || leads(&cleo) && !leads(&bob));
+    c.disconnect().0.unwrap();
+    until("Bob leads at last", || leads(&bob));
+}
+
+#[test]
+fn strangers_and_friends_never_learn_the_squad() {
+    let at = server();
+    let (ada, bob) = (Player::new("Ada"), Player::new("Bob"));
+    let mut both = [&ada, &bob].map(|player| player.start(Net::Stations, &at.server, Entry::New, None));
+    for module in &mut both {
+        module.wait("ready", |event| (*event == Event::Ready).then_some(()));
+        module.orders.send_modify(|orders| orders.squad = Some(Team::Alpha));
+        module.transmit();
+    }
+    until("Ada", || bob.names() == "Ada");
+    let words = both[0].wait("words", |event| if let Event::Sent { words, .. } = event { Some(words.clone()) } else { None });
+    assert!(words.all.squad.is_none() && bob.board.snapshot()["contacts"][0]["squad"].is_null());
 }
 
 #[test]

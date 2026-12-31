@@ -26,13 +26,13 @@ Verseband reads Star Citizen's own telemetry and shows your friends and your squ
 - **Say what you are up to.** *Looking for group: Mining*, *Can help: Medical*. You choose from a list, and who sees it. Nobody can write texts with it.
 - **Change it while it runs.** What you switch off stops at once. What you switch on waits for one click on *Refresh uplink*.
 - **Pick up where you left off.** At the next start, one hold brings back what you last had on air.
-- **Be on several servers.** Up to 5 at once, such as your org's and a friend's. Each gets a name from you, a squad and choices of its own.
+- **Be on several servers.** Up to 5 at once, such as your org's and a friend's. Each gets a name from you and choices of its own. You are in one squad at a time.
 - **Ask your AI.** "Who in my squad needs help?" An AI app on your computer, such as Claude, can see who is online through a built-in MCP server. It usually sends what it reads to its provider, so connecting one is up to you.
 - **Build on it.** A read-only API, always open on your own computer, offers your contacts in the shape of the game's telemetry. A demo mode fills it with as many made-up players as you like, so you can test an overlay alone. A mirror at the same address passes on your own telemetry and the game's actions unchanged, so tools made for the game work with it as they are. With the game's passphrase they get only that, and nobody else's data. A [panel for your second screen, with an overlay](examples/README.md), shows how: get it with a click under *Settings > Apps*. You can change its look without programming tools.
 - **Switch it from elsewhere.** If you allow it, apps on your computer, such as one for a Stream Deck, can stop your uplink and restart what you started yourself.
 - **Stay up to date.** Client and server tell you about a new version, and install it when you say so.
 
-From the game it reads only the telemetry, the passphrase for it from the game's settings, and the shard from the game's log. It never presses anything in the game by itself. Apps on your computer can use the game's actions through the mirror, if you have switched these on in the game.
+From the game it reads only the telemetry, the passphrase for it from the game's settings, and the shard from the game's log, and there also whether your helmet is on, but only while you give that to a friend. It never presses anything in the game by itself. Apps on your computer can use the game's actions through the mirror, if you have switched these on in the game.
 
 ## Who gets what
 
@@ -54,9 +54,11 @@ Inside, these are three separate connections: IFF, Tacnet and All stations. The 
 2. **Click it once to stop.** To start again, you have to hold again.
 3. **Less counts at once, more needs a click.** Nobody gets more than you have agreed to.
 
+**Friends stay connected without the game.** They see your callsign, your status and *Not in game*, until you stop the uplink.
+
 Two things save you a hold, and *Read all* names both:
 
-- **The game is back within 2 minutes,** for example after a crash. The uplink goes on by itself, with a sound.
+- **The game is back within 2 minutes,** for example after a crash. The squad and strangers see you again by themselves, with a sound.
 - **Apps on your computer,** only if you have switched that on. They can restart what you started, until you stop it or close Verseband.
 
 ## Security
@@ -116,7 +118,7 @@ A CDN or proxy sees internet addresses, times and amounts of data.
 - A dishonest server could put its own keys in the place of the listeners' on All stations, and read along unseen.
 - **Anybody can take any callsign.** Verseband marks copies of your friends' and your squad's callsigns, but only friends are really recognised.
 - **In-game names cannot be verified,** also when a stranger asks you for a squad.
-- **Every member of a squad can let others in,** and pass the code on. Only who has been in it the longest can take others out. The server says who that is, so a dishonest one could name somebody else, or shut members out by itself. It still cannot read anything or let anybody in.
+- **Every member of a squad can let others in,** and pass the code on. Only who leads it can take others out. The server says who that is, so a dishonest one could name somebody else, or shut members out by itself. It still cannot read anything or let anybody in.
 - A dishonest server can hide that somebody has left, or not take them out. They can then go on reading. The clients notice after about 8 minutes and say so.
 - A member with a changed program can throw another one out of the squad by a broken key change. They can come back with the code.
 - A dishonest server together with members of the squad has better chances to guess the four secret characters: about 1 in 6,800, instead of 1 in 210,000.

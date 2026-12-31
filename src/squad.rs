@@ -3,8 +3,10 @@
 //! comes or goes, so who left cannot read on, and who came cannot read what was before.
 //!
 //! The server only puts the changes in order. It cannot add anybody or learn the key.
+use data_encoding::BASE64URL_NOPAD;
 use crate::codes::{letters_from, Key, Name, Short};
 use crate::crypto::{Message, Session, MARKS, STATE};
+use crate::model::Team;
 use openmls::prelude::{tls_codec::Deserialize as _, *};
 use openmls_rust_crypto::OpenMlsRustCrypto;
 use openmls_traits::signatures::{Signer, SignerError};
@@ -70,6 +72,11 @@ pub enum Talk {
     Tally(Tally),
     /// Two members who become friends, see `ally`.
     Ally { to: Key, step: crate::ally::Step },
+    /// These members are put into another squad of the wing, by who leads or by who may do it, too. They are named by
+    /// `short`, so that many fit. Their own programs do it, and up to 0.9.0 they do not know this.
+    Move { to: Vec<String>, squad: Option<Team> },
+    /// Who may move others apart from who leads: all of them, with their whole ids. Only who leads is believed.
+    Movers { of: Vec<String> },
 }
 
 pub enum Heard {
@@ -324,7 +331,7 @@ mod tests {
     use crate::model::Beacon;
 
     fn message(callsign: &str) -> Message {
-        Message::State(State { number: 1, time_ms: 2, mark: random(), for_friends: vec![], beacon: Beacon { callsign: callsign.into(), ..Beacon::default() }, also: None })
+        Message::State(State { signs: Default::default(), number: 1, time_ms: 2, mark: random(), for_friends: vec![], beacon: Beacon { callsign: callsign.into(), ..Beacon::default() }, also: None })
     }
 
     fn heard(squad: &mut Squad, from: &Key, sealed: &[u8]) -> Option<String> {
@@ -390,6 +397,9 @@ mod tests {
         assert_eq!(ada.talk(&Talk::Cut).unwrap().len(), lengths[0]);
         let id = crate::ally::Step::Id { nonce: [255; 24], sealed: vec![255; 48] };
         assert_eq!(ada.talk(&Talk::Ally { to: [255; 32], step: id }).unwrap().len(), lengths[0], "the longest");
+        let moves = Talk::Move { to: vec![short(&[255; 32]); BATCH], squad: Some(Team::Juliett) };
+        let movers = Talk::Movers { of: vec![BASE64URL_NOPAD.encode(&[255; 32]); MOVERS] };
+        assert_eq!((ada.talk(&moves).unwrap().len(), ada.talk(&movers).unwrap().len()), (lengths[0], lengths[0]), "as many as there can be");
         let marks = Message::Marks(Box::new(Marks { number: u64::MAX, time_ms: 2, salt: random(), slots: random() }));
         assert!(ada.seal(&marks).unwrap().len() <= crate::relay::MAX_MESSAGE);
         let mut bob = let_in(&mut ada, &mut []);
@@ -506,6 +516,15 @@ mod tests {
         largest = largest.max(ada.remove(&gone).unwrap().len());
         assert!(largest + 2000 < crate::relay::MAX_CHANGE, "{largest}");
     }
+}
+
+/// How many are named in one `Talk::Move`, and how many may move others.
+pub const BATCH: usize = 24;
+pub const MOVERS: usize = 10;
+
+/// Enough of an id that nobody can make another one with the same.
+pub fn short(id: &Key) -> String {
+    BASE64URL_NOPAD.encode(&id[..12])
 }
 
 /// A squad's name on the server, as the room that one signs for.

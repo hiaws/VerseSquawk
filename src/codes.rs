@@ -2,12 +2,14 @@
 //!
 //!   tps2.…  a server: its address and the fingerprint of its certificate
 //!   tps3.…  a private server: the same, and the pass that lets a player in
-//!   tpi3.…  an invite: a server, the name of a squad there, and a secret that opens the door
+//!   tpi3.…  an invite: a server, the name of a squad there, and a secret that opens the door. tpi5 also has the
+//!           squad of the wing that it leads into
 //!   tpi4.…  the same for a private server, with its pass
 //!   tpf1.…  a friend code: a player's permanent id
 //!
 //! A squad also has a short code to read out, such as K7M2Q-83TF. The first part is from the server
 //! and only finds the squad. The second is a secret of the members, which the server never gets.
+use crate::model::Team;
 use data_encoding::BASE64URL_NOPAD;
 use sha2::{Digest, Sha256};
 
@@ -60,7 +62,8 @@ pub fn read_short(text: &str) -> Option<(Name, Short)> {
 #[derive(PartialEq, Eq)]
 pub enum Code {
     Server(Server),
-    Invite(Server, Name, Key),
+    /// The last one is the squad of the wing that it leads into.
+    Invite(Server, Name, Key, Option<Team>),
     Friend(Key),
 }
 
@@ -81,7 +84,12 @@ impl Code {
     pub fn write(&self) -> String {
         match self {
             Code::Server(s) => write(if s.pass.is_some() { "tps3" } else { "tps2" }, &[&s.fingerprint, s.pass.as_ref().map_or(&[], |pass| &pass[..]), s.address.as_bytes()]),
-            Code::Invite(s, name, secret) => write(if s.pass.is_some() { "tpi4" } else { "tpi3" }, &[&s.fingerprint, secret, name, s.pass.as_ref().map_or(&[], |pass| &pass[..]), s.address.as_bytes()]),
+            Code::Invite(s, name, secret, squad) => {
+                // Up to 0.9.0 a program knows only the first two, and says that it needs a newer version.
+                let kind = match (squad.is_some(), s.pass.is_some()) { (false, false) => "tpi3", (false, true) => "tpi4", (true, false) => "tpi5", (true, true) => "tpi6" };
+                let squad = squad.map(|squad| [squad as u8]);
+                write(kind, &[&s.fingerprint, secret, name, squad.as_ref().map_or(&[], |squad| &squad[..]), s.pass.as_ref().map_or(&[], |pass| &pass[..]), s.address.as_bytes()])
+            }
             Code::Friend(id) => write("tpf1", &[id]),
         }
     }
@@ -89,7 +97,7 @@ impl Code {
     pub fn read(text: &str) -> Result<Code, String> {
         let text: String = text.split_whitespace().collect();
         let (kind, rest) = text.split_once('.').ok_or("This is not a Verseband code.")?;
-        if !["tps2", "tps3", "tpi3", "tpi4", "tpf1"].contains(&kind) {
+        if !["tps2", "tps3", "tpi3", "tpi4", "tpi5", "tpi6", "tpf1"].contains(&kind) {
             return Err("This is not a Verseband code, or it needs a newer version.".into());
         }
         let bytes = BASE64URL_NOPAD.decode(rest.as_bytes()).map_err(|_| BROKEN)?;
@@ -100,7 +108,7 @@ impl Code {
         let (first, rest) = body.split_first_chunk::<32>().ok_or(BROKEN)?;
         let server = |rest: &[u8]| -> Result<Server, String> {
             let (pass, address) = match kind {
-                "tps3" | "tpi4" => rest.split_first_chunk().map(|(pass, address)| (Some(*pass), address)).ok_or(BROKEN)?,
+                "tps3" | "tpi4" | "tpi6" => rest.split_first_chunk().map(|(pass, address)| (Some(*pass), address)).ok_or(BROKEN)?,
                 _ => (None, rest),
             };
             let address = std::str::from_utf8(address).map_err(|_| BROKEN)?;
@@ -109,10 +117,14 @@ impl Code {
         };
         match kind {
             "tps2" | "tps3" => Ok(Code::Server(server(rest)?)),
-            "tpi3" | "tpi4" => {
+            "tpi3" | "tpi4" | "tpi5" | "tpi6" => {
                 let (secret, rest) = rest.split_first_chunk::<32>().ok_or(BROKEN)?;
                 let (name, rest) = rest.split_first_chunk::<5>().filter(|(name, _)| is_name(&name[..])).ok_or(BROKEN)?;
-                Ok(Code::Invite(server(rest)?, *name, *secret))
+                let (squad, rest) = match kind {
+                    "tpi5" | "tpi6" => rest.split_first().map(|(squad, rest)| (Team::read(*squad), rest)).ok_or(BROKEN)?,
+                    _ => (None, rest),
+                };
+                Ok(Code::Invite(server(rest)?, *name, *secret, squad))
             }
             _ if rest.is_empty() => Ok(Code::Friend(*first)),
             _ => Err(BROKEN.into()),
@@ -176,7 +188,7 @@ mod tests {
     fn codes_survive_the_trip_and_damage_is_noticed() {
         let server = Server { address: "https://example.org".into(), fingerprint: [7; 32], pass: None };
         let private = Server { pass: Some([5; 16]), ..server.clone() };
-        for code in [Code::Server(server.clone()), Code::Invite(server, *b"K7M2Q", [9; 32]), Code::Server(private.clone()), Code::Invite(private, *b"K7M2Q", [9; 32]), Code::Friend([3; 32])] {
+        for code in [Code::Server(server.clone()), Code::Invite(server.clone(), *b"K7M2Q", [9; 32], None), Code::Invite(server, *b"K7M2Q", [9; 32], Some(Team::Juliett)), Code::Server(private.clone()), Code::Invite(private.clone(), *b"K7M2Q", [9; 32], None), Code::Invite(private, *b"K7M2Q", [9; 32], Some(Team::Alpha)), Code::Friend([3; 32])] {
             let text = code.write();
             assert!(Code::read(&format!("  {}\n {} ", &text[..20], &text[20..])).ok() == Some(Code::read(&text).ok().unwrap()));
             assert!(Code::read(&text).ok() == Some(code));

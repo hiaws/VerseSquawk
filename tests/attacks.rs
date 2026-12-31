@@ -53,7 +53,7 @@ async fn join(link: &mut Link, session: &Session, group: &Group) {
 const EAR: Ear = Ear { net: Net::Tacnet, circle: None };
 
 fn state(number: u64, beacon: Beacon) -> Message {
-    Message::State(State { number, time_ms: 1, mark: random(), for_friends: vec![], beacon, also: None })
+    Message::State(State { signs: Default::default(), number, time_ms: 1, mark: random(), for_friends: vec![], beacon, also: None })
 }
 
 /// As long as a message on All stations. The server cannot tell with which key it is sealed.
@@ -332,7 +332,7 @@ async fn an_address_has_a_limit_and_strangers_get_nothing() {
 #[tokio::test]
 async fn the_api_answers_only_with_the_passphrase_and_only_to_this_computer() {
     use verseband::api;
-    let group = api::Group { net: Net::Tacnet, roster: Roster::default(), me: Some(([1; 32], Beacon { callsign: "Ada".into(), ..Beacon::default() })), server: "x:1".into(), connected: true, silent: 0, away: 0, session: None, lead: None, shard: None, place: None };
+    let group = api::Group { signs: Default::default(), movers: Vec::new(), net: Net::Tacnet, roster: Roster::default(), me: Some(([1; 32], Beacon { callsign: "Ada".into(), ..Beacon::default() })), server: "x:1".into(), connected: true, silent: 0, away: 0, session: None, lead: None, shard: None, place: None };
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let board = api::Board::default();
@@ -574,6 +574,68 @@ async fn only_who_leads_takes_others_out() {
     assert_eq!(told(&mut c).await.0, carol.me.id());
 }
 
+#[tokio::test]
+async fn only_who_leads_hands_that_over() {
+    let server = server().await;
+    let (mut a, mut ada, name) = found(&server).await;
+    let secrets = secrets();
+    let (mut b, mut bob) = come_in(&server, name, (&mut a, &mut ada), &secrets, Secret::Long(secrets.long)).await.unwrap();
+    let (mut c, carol) = come_in(&server, name, (&mut a, &mut ada), &secrets, Secret::Long(secrets.long)).await.unwrap();
+    while let Some((kind, body)) = next(&mut b).await {
+        if kind == kind::CHANGE { follow(&mut bob, &body).unwrap(); break }
+    }
+    for link in [&mut a, &mut b, &mut c] { assert_eq!(told(link).await.0, ada.me.id()) }
+    // Bob takes it, and Ada gives it to herself and to nobody. Nothing happens.
+    b.write(kind::LEAD, &[&bob.me.id()]).await.unwrap();
+    for to in [ada.me.id(), random()] { a.write(kind::LEAD, &[&to]).await.unwrap() }
+    for link in [&mut a, &mut b, &mut c] { assert_eq!(told(link).await.0, [0; 32], "not a word") }
+    // Ada gives it to Carol. Now she can do no more than Bob, and Carol can.
+    a.write(kind::LEAD, &[&carol.me.id()]).await.unwrap();
+    for link in [&mut a, &mut b, &mut c] { assert_eq!(told(link).await.0, carol.me.id()) }
+    a.write(kind::TAKE, &[&carol.me.id()]).await.unwrap();
+    a.write(kind::LEAD, &[&ada.me.id()]).await.unwrap();
+    assert_eq!(told(&mut b).await.0, [0; 32]);
+    c.write(kind::TAKE, &[&bob.me.id()]).await.unwrap();
+    assert_eq!(next(&mut a).await, Some((kind::TAKE, [carol.me.id(), bob.me.id()].concat())));
+    // Nobody can lead who has lost the connection, and after Carol it is Ada again.
+    c.write(kind::LEAD, &[&bob.me.id()]).await.unwrap();
+    c.leave().await.unwrap();
+    assert_eq!(told(&mut a).await.0, ada.me.id());
+    // Half an id is no message, nor is one that names more than may be next.
+    a.write(kind::LEAD, &[&[1; 16]]).await.unwrap();
+    while next(&mut a).await.is_some() {}
+}
+
+#[tokio::test]
+async fn who_may_assign_is_next_in_line_and_then_who_came_first() {
+    let servers = restarts(1, Duration::from_millis(1500)).await;
+    let (mut a, mut ada, name) = found(&servers[0]).await;
+    let secrets = secrets();
+    let (mut b, mut bob) = come_in(&servers[0], name, (&mut a, &mut ada), &secrets, Secret::Long(secrets.long)).await.unwrap();
+    let (c, carol) = come_in(&servers[0], name, (&mut a, &mut ada), &secrets, Secret::Long(secrets.long)).await.unwrap();
+    while let Some((kind, body)) = next(&mut b).await {
+        if kind == kind::CHANGE { follow(&mut bob, &body).unwrap(); break }
+    }
+    told(&mut b).await; // that Carol is here
+    // Bob was asked less often, so he lets Dora in.
+    let (mut d, dora) = come_in(&servers[0], name, (&mut b, &mut bob), &secrets, Secret::Long(secrets.long)).await.unwrap();
+    let (b, d, ids) = (&mut b, &mut d, [&bob, &carol, &dora].map(|squad| squad.me.id()));
+    let leads = async |link: &mut Link, id: Key| timeout(Duration::from_secs(8), async { while told(link).await.0 != id {} }).await.expect("another one leads");
+    // Bob, Carol and Dora came in this order, and Carol and Dora may assign. In which order Ada names them does not matter.
+    a.write(kind::LEAD, &[&ada.me.id(), &ids[2], &ids[1]]).await.unwrap();
+    leads(d, ada.me.id()).await;
+    a.leave().await.unwrap();
+    leads(b, ids[1]).await;
+    leads(d, ids[1]).await;
+    // Carol only loses the connection. Once her time is over it is Dora, and Bob comes last although he was there first.
+    drop(c);
+    leads(d, ids[2]).await;
+    leads(b, ids[2]).await;
+    d.write(kind::LEAD, &[&[7; 32 * 12]]).await.unwrap();
+    while next(d).await.is_some() {}
+    leads(b, ids[0]).await;
+}
+
 /// Servers with one certificate: each one is the one before it after a restart.
 async fn restarts(count: usize, seat: Duration) -> Vec<Server> {
     let certificate = serde_json::to_string(&Certificate::new().unwrap()).unwrap();
@@ -735,7 +797,7 @@ async fn nobody_gets_into_a_private_server_without_its_pass() {
     }
     let (_a, _, _) = found(&server).await;
     // The way through the code is the same for an invite.
-    let invite = Code::read(&Code::Invite(server.clone(), *b"K7M2Q", random()).write()).ok().unwrap();
+    let invite = Code::read(&Code::Invite(server.clone(), *b"K7M2Q", random(), None).write()).ok().unwrap();
     assert!(matches!(invite, Code::Invite(named, ..) if named == server));
     // Whoever leaves the pass out and only waits or knocks gets the same answer. What somebody else has shown is
     // for their connection only.

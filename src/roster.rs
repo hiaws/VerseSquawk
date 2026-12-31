@@ -133,7 +133,7 @@ impl Roster {
     }
 
     fn state(&mut self, state: State, room: &Key, ear: &Ear, from: &Key, time_ms: u64, now: Instant) -> Result<(), Refused> {
-        let State { number, time_ms: sent, mark, for_friends, beacon, also } = state;
+        let State { number, time_ms: sent, mark, for_friends, beacon, also, .. } = state;
         if sent.abs_diff(time_ms) > CLOCKS_MS {
             return Err(Refused::Clock);
         }
@@ -160,7 +160,7 @@ impl Roster {
                     let (values, beacon) = match more {
                         Some((member, gift)) => {
                             let Beacon { status, condition, .. } = member.beacon.clone().only(standard, None);
-                            (gift.given.values.clone(), Beacon { status, condition, ..beacon })
+                            (gift.given.values.clone(), Beacon { status: beacon.status.or(status), condition, ..beacon })
                         }
                         None => (Vec::new(), beacon),
                     };
@@ -257,7 +257,7 @@ mod tests {
 
     fn sealed(group: &Group, from: &Session, number: u64, time_ms: u64) -> Vec<u8> {
         let beacon = Beacon { callsign: format!("Ada {number}"), ..Beacon::default() };
-        group.seal(from, &Message::State(State { number, time_ms, mark: random(), for_friends: nothing_for_friends(Net::Tacnet), beacon, also: None })).unwrap()
+        group.seal(from, &Message::State(State { signs: Default::default(), number, time_ms, mark: random(), for_friends: nothing_for_friends(Net::Tacnet), beacon, also: None })).unwrap()
     }
 
     #[test]
@@ -312,7 +312,7 @@ mod tests {
         let sealed = |net, mark: &Key, all: Beacon| {
             let private = Beacon { handle: handle.clone(), ..Beacon::default() };
             let for_friends = key.seal(net, &session.id(), 2, &private, None, Choice::default()).unwrap();
-            group.seal(&session, &Message::State(State { number: 2, time_ms: 5, mark: crate::crypto::mark(mark), for_friends, beacon: all, also: None })).unwrap()
+            group.seal(&session, &Message::State(State { signs: Default::default(), number: 2, time_ms: 5, mark: crate::crypto::mark(mark), for_friends, beacon: all, also: None })).unwrap()
         };
         let heard = |net, circle, sealed: &[u8]| {
             let (mut roster, ear) = (Roster::default(), Ear { net, circle });
@@ -353,7 +353,7 @@ mod tests {
         let all = Beacon { callsign: "Ada".into(), handle: Some("Ada_L".into()), ship: Some("Cutlass".into()), place: Some("Daymar".into()), ..Beacon::default() };
         let state = |number, salt: &Key| {
             let for_friends = key.seal(Net::Iff, &session.id(), number, &Beacon { place: None, ..all.clone() }, None, SHIP).unwrap();
-            group.seal(&session, &Message::State(State { number, time_ms: 5, mark: crate::crypto::mark(salt), for_friends, beacon: Beacon::default(), also: None })).unwrap()
+            group.seal(&session, &Message::State(State { signs: Default::default(), number, time_ms: 5, mark: crate::crypto::mark(salt), for_friends, beacon: Beacon::default(), also: None })).unwrap()
         };
         let values: Vec<Option<String>> = (0..158).map(|at| Some(format!("value {at}"))).collect();
         let drawer = |number, to: &Identity| {
@@ -398,7 +398,7 @@ mod tests {
         let (group, ada, eve, stranger, now) = (Group::new(random()), Session::new(), Session::new(), Session::new(), Instant::now());
         let also = |from: &Session, also| {
             let mut roster = Roster::default();
-            let sealed = group.seal(from, &Message::State(State { number: 1, time_ms: 5, mark: random(), for_friends: nothing_for_friends(Net::Tacnet), beacon: Beacon::default(), also: Some(also) })).unwrap();
+            let sealed = group.seal(from, &Message::State(State { signs: Default::default(), number: 1, time_ms: 5, mark: random(), for_friends: nothing_for_friends(Net::Tacnet), beacon: Beacon::default(), also: Some(also) })).unwrap();
             hear(&mut roster, &group, &EAR, &from.id(), &sealed, 5, now).unwrap();
             roster.members[&from.id()].also
         };
@@ -412,7 +412,7 @@ mod tests {
     fn on_all_stations_there_is_nothing_but_callsign_place_and_status() {
         let (group, eve, mut roster, now) = (Group::new(random()), Session::new(), Roster::default(), Instant::now());
         let beacon = crate::wire::tests::longest();
-        let sealed = group.seal(&eve, &Message::State(State { number: 1, time_ms: 5, mark: random(), for_friends: vec![], beacon: beacon.clone(), also: Some(Session::new().vouch(group.room(), &eve.id())) })).unwrap();
+        let sealed = group.seal(&eve, &Message::State(State { signs: Default::default(), number: 1, time_ms: 5, mark: random(), for_friends: vec![], beacon: Beacon { squad: Some(crate::model::Team::Alpha), ..beacon.clone() }, also: Some(Session::new().vouch(group.room(), &eve.id())) })).unwrap();
         hear(&mut roster, &group, &Ear { net: Net::Stations, circle: None }, &eve.id(), &sealed, 5, now).unwrap();
         let member = &roster.members[&eve.id()];
         assert_eq!((&member.beacon, member.also), (&Beacon { callsign: beacon.callsign, place: beacon.place, intent: beacon.intent, shard: beacon.shard, ..Beacon::default() }, None));

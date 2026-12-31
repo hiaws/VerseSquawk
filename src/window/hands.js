@@ -1,18 +1,18 @@
 'use strict';
 // Friends at the player's controls. The program only speaks of it if the player has asked for it in a way that is
 // not in this window, and without that nothing here is ever drawn. It decides, this page only shows and asks.
-const hands = { on: false, risk: false, actions: [], presses: [], lets: new Map(), wanted: new Map(), open: false, went: null, asking: [], done: [], alarm: null };
-const RIGHTS = ['off', 'ask', 'yes'], SAID = { off: 'Off', ask: 'May ask', yes: 'Yes' }, BOOM = 6;
+const hands = { on: false, risk: false, later: [], actions: [], presses: [], lets: new Map(), wanted: new Map(), open: false, went: null, asking: [], done: [], alarm: null };
+const RIGHTS = ['off', 'ask', 'yes'], SAID = { off: 'Off', ask: 'May ask', yes: 'Yes' }, BOOM = 6, HELMET = 18;
 const nothing = () => hands.actions.map(() => 'off'), rank = (right) => RIGHTS.indexOf(right);
 const may = (name) => hands.lets.get(name) ?? nothing(), mayThen = (name) => hands.wanted.get(name) ?? may(name);
 // What waits for the hold, with the most dangerous first.
-const moreRights = (name) => { const now = may(name); return mayThen(name).map((right, at) => [right, at]).filter(([right, at]) => rank(right) > rank(now[at])).sort(([a, i], [b, j]) => rank(b) - rank(a) || j - i); };
-const moreText = (list) => list.map(([right, at]) => (right === 'yes' ? 'CONTROLS ' : 'may ask for ') + hands.actions[at].toLowerCase());
+const moreRights = (name) => { const now = may(name); return mayThen(name).map((right, at) => [right, at]).filter(([right, at]) => rank(right) > rank(now[at])).sort(([a, i], [b, j]) => rank(b) - rank(a) || hands.actions[j].red - hands.actions[i].red || j - i); };
+const moreText = (list) => list.map(([right, at]) => (right === 'yes' ? 'CONTROLS ' : 'may ask for ') + hands.actions[at].name.toLowerCase());
 const counted = (name, right) => may(name).filter((r) => r === right).length;
 const riskText = (name) => !hands.on ? '' : [counted(name, 'yes') && `Controls ${several(counted(name, 'yes'), 'thing', 'things')} in your game`, counted(name, 'ask') && `May ask for ${counted(name, 'ask')}`].filter(Boolean).join('. ');
 
 function took(m, names) {
-  hands.on = !!m; hands.risk = !!m?.risk; hands.actions = m?.actions ?? []; hands.presses = m?.presses ?? []; hands.lets = new Map(m ? names.map((name, i) => [name, m.lets[i]]) : []);
+  hands.on = !!m; hands.risk = !!m?.risk; hands.later = m?.later ?? []; hands.actions = m?.actions ?? []; hands.presses = m?.presses ?? []; hands.lets = new Map(m ? names.map((name, i) => [name, m.lets[i]]) : []);
   for (const name of [...hands.wanted.keys()]) if (!hands.risk || !names.includes(name) || !moreRights(name).length) hands.wanted.delete(name);
 }
 // Less counts at once, more waits.
@@ -25,35 +25,52 @@ function allow(name, at, right) {
 
 // ---- behind a friend in Advanced
 
+// The parts in the order in which they come, and what can cost the ship at the end.
+const rightParts = () => { const all = new Map(); hands.actions.forEach((a, at) => all.set(a.part, [...(all.get(a.part) ?? []), at])); return [...all].sort(([, a], [, b]) => hands.actions[a[0]].red - hands.actions[b[0]].red); };
+function riskKey(needed) {
+  const go = make('button', { type: 'button', className: 'key hold big', title: 'With the mouse only' }, make('span', { textContent: 'Hold 5 s: I take the risk' }));
+  slow(go, () => hands.on && hands.open && needed() && go.isConnected ? 'risk' : '', () => { Sound.play('relay', 1); tell('risk', { on: true }); }, { byKey: false, seconds: 5 }); return go;
+}
+// For who took the risk when the list was shorter.
+const againText = () => make('div', { className: 'warning' }, make('p', { textContent: `New here: ${hands.later.map((at) => hands.actions[at].name.toLowerCase()).join(', ')}. At the wrong moment you crash, suffocate or lose the controls. Nobody may do it until you agree.` }), riskKey(() => hands.later.length > 0));
+
 function drawHands(r, name) {
   pressing(r, name);
-  const key = JSON.stringify([hands.on, hands.risk, hands.open, may(name), mayThen(name), deaf()]); if (key === r.risky) return; r.risky = key; if (!hands.on) return r.risk.replaceChildren();
+  const key = JSON.stringify([hands.on, hands.risk, hands.later, hands.open, may(name), mayThen(name), deaf()]); if (key === r.risky) return; r.risky = key; if (!hands.on) return r.risk.replaceChildren();
   const now = may(name), then = mayThen(name), toggle = button(hands.open ? 'Close' : 'Open', () => { hands.open = !hands.open; Sound.play('relay', .5); render(); }), top = make('div', { className: 'bar risk' }, make('h2', { className: 'cap', textContent: 'High risk: your controls' }), make('p', { className: 'grow', textContent: riskText(name) || `${name} can press nothing` }), toggle);
   if (!hands.open) return r.risk.replaceChildren(top);
   if (!hands.risk) {
-    const part = (head, text) => [make('h4', { textContent: head }), make('p', { textContent: text })], go = make('button', { type: 'button', className: 'key holds big', title: 'With the mouse only' }, make('i'), make('span', { textContent: 'Hold 5 s: I take the risk' }));
-    slow(go, () => hands.on && hands.open && !hands.risk && go.isConnected ? 'risk' : '', () => { Sound.play('relay', 1); tell('risk', { on: true }); }, { byKey: false, seconds: 5 });
+    const part = (head, text) => [make('h4', { textContent: head }), make('p', { textContent: text })], go = riskKey(() => !hands.risk);
     return r.risk.replaceChildren(top, make('div', { className: 'warning' }, make('strong', { textContent: 'You let friends control your ship.' }),
-      ...part('What "Yes" means', `A friend presses and it happens at once, without you. ${hands.actions.join(', ')}.`),
-      ...part('What can go wrong', "You lose power in a fight or drop out of quantum travel. With self-destruct you lose the ship and all on board if you miss the alarm. Anybody at your friend's PC can do it too."),
+      ...part('What "Yes" means', `A friend presses and it happens at once, without you. You choose for each friend and each of these: ${hands.actions.map((a) => a.name.toLowerCase()).join(', ')}.`),
+      ...part('What can go wrong', "You lose power or shields in a fight, drop out of quantum travel, or crash because the thrusters or a flight assist are off. Without your helmet you suffocate in bad air. A remote turret may take you away from the controls. Mining consumables are used up. With self-destruct you lose the ship and all on board if you miss the alarm. Anybody at your friend's PC can do it too."),
       ...part("It is against CIG's terms", 'They say that the player controls each action. CIG has not approved this. Your account is at risk.'),
       ...part('It opens more than this', '"Game Telemetry Actions" has to be on in the game. Apps on this PC with your telemetry passphrase or the API key can then use actions too.'),
-      ...part('Never possible here', 'Dropping cargo, ejecting, leaving the seat.'), go));
+      ...part('Never possible here', 'Dropping cargo, ejecting, leaving the seat, your mobiGlas, map and inventory.'), go));
   }
-  r.risk.replaceChildren(top, make('p', { textContent: `With "Yes", ${name} presses and it happens at once.` }), ...hands.actions.map((action, at) => make('div', { className: 'right', role: 'radiogroup', ariaLabel: action }, make('span', { textContent: action }), ...RIGHTS.map((right) => {
-    const b = button(SAID[right], () => allow(name, at, right), { role: 'radio', ariaChecked: then[at] === right }); if (then[at] === right && rank(right) > rank(now[at])) b.classList.add('wait');
+  const first = rightParts().find(([, all]) => all.some((at) => hands.later.includes(at)))?.[0]; // one question for all that is new
+  r.risk.replaceChildren(top, make('p', { textContent: `With "Yes", ${name} presses and it happens at once.` }), ...rightParts().flatMap(([part, all]) => [make('h4', { className: hands.actions[all[0]].red ? 'part bad' : 'part', textContent: part }), ...(part === first ? [againText()] : []), make('div', { className: 'rights' }, ...all.map((at) => [hands.actions[at], at]).map(([action, at]) => make('div', { className: 'right', role: 'radiogroup', ariaLabel: action.name }, make('span', {}, make('b', { textContent: action.name }), make('small', { textContent: action.note })), ...RIGHTS.map((right) => {
+    const b = button(SAID[right], () => allow(name, at, right), { role: 'radio', ariaChecked: then[at] === right }); b.dataset.right = `${at} ${right}`; if (then[at] === right && rank(right) > rank(now[at])) b.classList.add('wait');
+    if (hands.later.includes(at) && right !== 'off') { b.disabled = true; b.title = 'Needs your yes to the risk, just above'; }
     if (at === BOOM && right === 'yes' && deaf() && now[at] !== 'yes') { b.disabled = true; b.title = 'Needs working sound, so that you hear the alarm'; } return b;
-  }))), button('Lock for all friends', () => { hands.wanted.clear(); hands.open = false; Sound.play('release', .8); tell('risk', { on: false }); }, { title: 'Takes everything back from all of them, at once' }));
+  }))))]), button('Lock for all friends', () => { hands.wanted.clear(); hands.open = false; Sound.play('release', .8); tell('risk', { on: false }); }, { title: 'Takes everything back from all of them, at once' }));
 }
 
 // What the friend lets the player do, in their game.
 function pressing(r, name) {
   const rights = adv.theirs.get(name)?.lets?.rights ?? [], can = hands.presses.filter(([, , at]) => ['ask', 'yes'].includes(rights[at])), key = JSON.stringify([can, rights]);
   if (key !== r.pressable) {
-    r.pressable = key; r.press.replaceChildren(...(!can.length ? [] : [heading(`${name} lets you press`), make('div', { className: 'presses' }, ...can.map(([press, words, at]) => {
-      const ask = rights[at] === 'ask', boom = at === BOOM, b = make('button', { type: 'button', className: 'key holds' }, make('i'), make('span', { textContent: (boom ? 'Hold: ' : '') + (ask ? 'Ask: ' : '') + words })); b.title = ask ? `${name} is asked and has to press it` : `Happens at once in the game of ${name}`;
-      const go = () => { hands.went = { name, press, words, at: performance.now(), number: undefined }; Sound.play('relay', .8); tell('press', { name, press }); render(); };
+    // What has many keys is a list with one button.
+    const many = [...new Set(can.map(([, , at]) => at))].map((at) => [at, can.filter((c) => c[2] === at)]).filter(([, all]) => all.length > 4), few = can.filter(([, , at]) => !many.some(([one]) => one === at));
+    const send = (press, words) => { hands.went = { name, press, words, at: performance.now(), number: undefined }; Sound.play('relay', .8); tell('press', { name, press }); render(); };
+    r.pressable = key; r.press.replaceChildren(...(!can.length ? [] : [heading(`${name} lets you press`), make('div', { className: 'presses' }, ...few.map(([press, words, at]) => {
+      const ask = rights[at] === 'ask', boom = at === BOOM, b = make('button', { type: 'button', className: boom ? 'key hold' : 'key' }, make('span', { textContent: (boom ? 'Hold: ' : '') + (ask ? 'Ask: ' : '') + words })); b.title = ask ? `${name} is asked and has to press it` : at === HELMET ? `Happens at once if ${name} can breathe there, else they are asked` : `Happens at once in the game of ${name}`;
+      const go = () => send(press, words);
       if (boom) slow(b, () => b.isConnected && !b.disabled ? press : '', go, { byKey: false }); else b.onclick = go; return b;
+    }), ...many.map(([at, all]) => {
+      const ask = rights[at] === 'ask', list = make('select', { ariaLabel: hands.actions[at].name }, ...all.map(([press, words]) => make('option', { value: press, textContent: words.replace(/^[^:]+: (.)/, (_, c) => c.toUpperCase()) })));
+      const b = button(ask ? 'Ask' : 'Press', () => { const [press, words] = all.find((one) => String(one[0]) === list.value); send(press, words); }, { title: ask ? `${name} is asked and has to press it` : `Happens at once in the game of ${name}` });
+      return make('div', { className: 'pick' }, make('span', { textContent: hands.actions[at].name }), list, b);
     })), make('p', { role: 'status' })]));
   }
   if (!can.length) return;
@@ -96,7 +113,7 @@ function panel() {
     for (const a of asking.filter((one) => one.name === name)) {
       const answer = (what, more) => () => { calm(keys, 3000); Sound.play('relay', .7); tell(what, { id: a.id, ...more }); }, keys = [button('Do it', answer('do'), { className: 'key yes' }), button('No', answer('refuse', { never: false })), button('Never', answer('refuse', { never: true }), { title: `${name} can no longer ask until you allow it again` })];
       const [e, p] = item(`${name} asks: ${a.words.replace(/^./, (c) => c.toLowerCase())}`, '', ...keys); e.role = 'alertdialog'; risky.push(...keys); parts.push(e);
-      hands.times.push(() => write(p, `${left(a.until - performance.now())} seconds left. ${a.boom ? 'This blows up your ship. ' : ''}Nothing happens unless you say yes.`));
+      hands.times.push(() => write(p, `${left(a.until - performance.now())} seconds left. ${a.boom ? 'This blows up your ship. ' : a.why ? a.why + ' ' : ''}Nothing happens unless you say yes.`));
     }
     for (const [, words, when, times] of own) { const [e, p] = item(words, ''); parts.push(e); hands.times.push(() => write(p, `${times > 1 ? `${times} times, last` : 'Once,'} ${ago(Math.max(0, Math.floor((Date.now() - when) / 1000)))} ago`)); }
   });

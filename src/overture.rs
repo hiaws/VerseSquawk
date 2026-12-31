@@ -11,6 +11,9 @@
 //!   over      the same number: called off
 //!   instead   the same number, and the other handle: yes, but into my squad. From here on the two have changed places,
 //!             so this is a question that takes a yes and a code
+//!   befriend  a number as with ask, and the handle: a question of another kind, see `bond`
+//!   agree     the same number, and the other handle
+//!   part      the same number, and a piece of a step on the way to become friends
 //!
 //! Who declines is not reported to who asked. A handle cannot be verified.
 use crate::codes::{is_name, letters_from, Key, Name, Short};
@@ -20,6 +23,9 @@ use std::time::{Duration, Instant};
 
 pub const SLIP: usize = 8 + MAX_HANDLE;
 const MARK: u8 = 0xff;
+/// The kinds from here on are pieces of a step.
+const PARTS: u8 = 8;
+const LAST: u8 = PARTS + 8;
 
 /// How long somebody waits for an answer. Who is asked has a little less, so that no yes comes too late.
 const PATIENCE: Duration = Duration::from_secs(120);
@@ -41,6 +47,10 @@ pub enum Note {
     Code(Name, Short),
     Over,
     Instead(String),
+    Befriend(String),
+    Agree(String),
+    /// Which one, and what it says.
+    Part(u8, Key),
 }
 
 /// A note, and which overture it belongs to.
@@ -59,6 +69,9 @@ impl Slip {
             Note::Code(name, secret) => (3, [&name[..], secret].concat()),
             Note::Over => (4, Vec::new()),
             Note::Instead(handle) => (5, handle.clone().into_bytes()),
+            Note::Befriend(handle) => (6, handle.clone().into_bytes()),
+            Note::Agree(handle) => (7, handle.clone().into_bytes()),
+            Note::Part(at, bytes) => (PARTS + at, bytes.to_vec()),
         };
         (out[0], out[1]) = (MARK, kind);
         out[2..8].copy_from_slice(&self.number.to_be_bytes()[2..]);
@@ -87,6 +100,9 @@ impl Slip {
             }
             4 => Note::Over,
             5 => Note::Instead(handle()?),
+            6 => Note::Befriend(handle()?),
+            7 => Note::Agree(handle()?),
+            kind @ PARTS..=LAST => Note::Part(kind - PARTS, text.try_into().ok()?),
             _ => return None,
         };
         Some(Slip { number: u64::from_be_bytes(number), note })
@@ -156,6 +172,26 @@ pub struct Overtures {
 type Done = (Option<Slip>, Option<Step>);
 
 impl Overtures {
+    /// The number for a new question to them, unless it comes too soon after the one before.
+    pub fn start(&mut self, with: Key, time_ms: u64, now: Instant) -> Result<u64, &'static str> {
+        if self.asked.get(&with).is_some_and(|at| now.saturating_duration_since(*at) < ASK_AGAIN) { return Err("You have just asked them. Wait a moment.") }
+        self.number = (self.number + 1).max(time_ms) & 0xffff_ffff_ffff;
+        self.asked.insert(with, now);
+        Ok(self.number)
+    }
+
+    /// Whether the player gets to see a question from them. One that is played again has an old number.
+    pub fn knock(&mut self, from: Key, number: u64, ears: bool, now: Instant) -> bool {
+        let known = self.heard.get(&from);
+        if known.is_some_and(|(last, at)| number <= *last || now.saturating_duration_since(*at) < AGAIN) || known.is_none() && self.heard.len() >= KNOWN { return false }
+        self.heard.insert(from, (number, now));
+        ears && !self.refused.contains(&from)
+    }
+
+    pub fn refuse(&mut self, with: Key) {
+        self.refused.insert(with);
+    }
+
     /// The player's wish about somebody who is there. `handle` is the player's own, if the game has said it.
     pub fn wish(&mut self, with: Key, wish: Wish, handle: Option<String>, time_ms: u64, now: Instant) -> Done {
         const NO_HANDLE: Step = Step::Over("Your in-game name is not known yet. Nothing was sent.");
@@ -164,9 +200,7 @@ impl Overtures {
             Wish::Ask => {
                 if self.mine.is_some() || self.said.is_some() { return (None, None) }
                 let Some(handle) = handle else { return (None, Some(NO_HANDLE)) };
-                if self.asked.get(&with).is_some_and(|at| now.saturating_duration_since(*at) < ASK_AGAIN) { return (None, Some(Step::Over("You have just asked them. Wait a moment."))) }
-                self.number = (self.number + 1).max(time_ms) & 0xffff_ffff_ffff;
-                self.asked.insert(with, now);
+                if let Err(why) = self.start(with, time_ms, now) { return (None, Some(Step::Over(why))) }
                 self.mine = Some((Open { with, number: self.number, until: now + PATIENCE }, false));
                 (slip(self.number, Note::Ask(handle)), Some(Step::Asked))
             }
@@ -212,12 +246,11 @@ impl Overtures {
     pub fn hear(&mut self, from: Key, Slip { number, note }: Slip, ears: bool, now: Instant) -> Done {
         match note {
             Note::Ask(handle) => {
-                // One that is played again has an old number.
-                let known = self.heard.get(&from);
-                if known.is_some_and(|(last, at)| number <= *last || now.saturating_duration_since(*at) < AGAIN) || known.is_none() && self.heard.len() >= KNOWN { return (None, None) }
-                self.heard.insert(from, (number, now));
+                let before = self.heard.get(&from).copied();
+                let welcome = self.knock(from, number, ears, now);
+                if self.heard.get(&from).copied() == before { return (None, None) }
                 self.theirs.retain(|open| open.with != from);
-                if !ears || self.refused.contains(&from) || self.theirs.len() >= OPEN { return (None, None) }
+                if !welcome || self.theirs.len() >= OPEN { return (None, None) }
                 self.theirs.push(Open { with: from, number, until: now + ASKED });
                 (None, Some(Step::Wants(handle)))
             }
@@ -242,6 +275,8 @@ impl Overtures {
             },
             // Nobody gets the player into a squad who was not told yes.
             Note::Code(name, secret) => (None, self.said.take_if(|open| open.with == from && open.number == number).map(|_| Step::Code(name, secret))),
+            // Those are for `bond`.
+            Note::Befriend(_) | Note::Agree(_) | Note::Part(..) => (None, None),
             Note::Over => {
                 let mut over = self.said.take_if(|open| open.with == from && open.number == number).is_some() | self.mine.take_if(|(open, _)| open.with == from && open.number == number).is_some();
                 self.theirs.retain(|open| { let ends = open.with == from && open.number == number; over |= ends; !ends });

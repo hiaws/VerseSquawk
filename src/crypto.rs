@@ -10,7 +10,8 @@
 //! Every state has the same length, so the server cannot guess the ship from it. The marks for friends
 //! are longer, and go out only when somebody needs them. So are the drawers, see docs/MESSAGES.md.
 use crate::codes::Key;
-use crate::model::{Beacon, Choice, Net};
+use crate::model::{Beacon, Choice, Net, Team};
+use crate::wing::{Signs, SIGNS};
 use crate::wire::{self, Also};
 use argon2::{Algorithm, Argon2, Params, Version};
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
@@ -210,6 +211,8 @@ pub struct State {
     pub beacon: Beacon,
     /// The sender's temporary id on All stations, with the proof.
     pub also: Option<Also>,
+    /// The icons of all squads of the wing. Only on the Tacnet.
+    pub signs: Signs,
 }
 
 /// What friends recognise. For everybody else these are random bytes, see `friends`.
@@ -245,6 +248,10 @@ pub fn mark(salt: &Key) -> Mark {
     std::array::from_fn(|at| salt[at])
 }
 
+/// What a state has before the part for friends.
+const HEAD: usize = 8 + 8 + 8 + 2;
+/// Where the icons of the squads are, and after them the squad of the sender.
+const WING: usize = STATE - 1 - SIGNS;
 const A_STATE: u8 = 0;
 const SOME_MARKS: u8 = 1;
 const A_DRAWER: u8 = 2;
@@ -260,6 +267,13 @@ impl Message {
                     return Err("The message is too long.".into());
                 }
                 body.resize(STATE, 0);
+                // At the very end, where versions up to 0.9.0 do not look and have a zero. On a net where not all are
+                // in one squad, it stays a zero.
+                if s.beacon.squad.is_some() || s.signs != Signs::default() {
+                    if HEAD + s.for_friends.len() + text.len() > WING { return Err("The message is too long.".into()) }
+                    body[WING..STATE - 1].copy_from_slice(&s.signs.write());
+                    body[STATE - 1] = Team::byte(s.beacon.squad);
+                }
                 (body, A_STATE)
             }
             Message::Marks(m) => ([&m.number.to_be_bytes()[..], &m.time_ms.to_be_bytes(), &m.salt, &m.slots].concat(), SOME_MARKS),
@@ -281,7 +295,9 @@ impl Message {
                 let (length, rest) = rest.split_first_chunk::<2>()?;
                 let (for_friends, rest) = rest.split_at_checked(u16::from_be_bytes(*length) as usize)?;
                 let (beacon, also) = wire::read(rest)?;
-                Some(Message::State(State { number, time_ms, mark: *mark, for_friends: for_friends.to_vec(), beacon, also }))
+                let beacon = Beacon { squad: Team::read(body[STATE - 1]), ..beacon };
+                let signs = body[WING..].first_chunk().map(|signs| Signs::read(*signs)).unwrap_or_default();
+                Some(Message::State(State { number, time_ms, mark: *mark, for_friends: for_friends.to_vec(), beacon, also, signs }))
             }
             SOME_MARKS if body.len() == MARKS => {
                 let (salt, slots) = rest.split_first_chunk::<32>()?;
@@ -392,7 +408,7 @@ mod tests {
 
     fn message(callsign: &str, ship: Option<String>) -> Message {
         let beacon = Beacon { callsign: callsign.into(), ship, status: Some(Status::Flying), ..Beacon::default() };
-        Message::State(State { number: 1, time_ms: 2, mark: random(), for_friends: nothing_for_friends(Net::Tacnet), beacon, also: None })
+        Message::State(State { signs: Default::default(), number: 1, time_ms: 2, mark: random(), for_friends: nothing_for_friends(Net::Tacnet), beacon, also: None })
     }
 
     fn beacon(message: Option<Message>) -> Option<Beacon> {
@@ -433,10 +449,10 @@ mod tests {
             // The longest that this net can carry: the condition only on the Tacnet, all else on IFF for friends.
             let plain = Beacon { condition: None, ..longest() };
             let handle = Beacon { handle: longest().handle, ..Beacon::default() };
-            let (all, private) = match net { Net::Tacnet => (longest(), Some(handle)), Net::Iff => (Beacon::default(), Some(plain)), Net::Stations => (Beacon { ship: None, ..plain }, None) };
+            let (all, private) = match net { Net::Tacnet => (Beacon { squad: Some(Team::Juliett), ..longest() }, Some(handle)), Net::Iff => (Beacon::default(), Some(plain)), Net::Stations => (Beacon { ship: None, ..plain }, None) };
             let state = |beacon: &Beacon, private: &Option<Beacon>| {
                 let for_friends = private.as_ref().map_or_else(|| nothing_for_friends(net), |private| key.seal(net, &ada.id(), 1, private, Some(&also).filter(|_| net == Net::Iff), SHIP).unwrap());
-                Message::State(State { number: 1, time_ms: 2, mark: random(), for_friends, beacon: beacon.clone(), also: Some(also.clone()).filter(|_| net == Net::Tacnet) })
+                Message::State(State { signs: Default::default(), number: 1, time_ms: 2, mark: random(), for_friends, beacon: beacon.clone(), also: Some(also.clone()).filter(|_| net == Net::Tacnet) })
             };
             let sealed = group.seal(&ada, &state(&all, &private)).unwrap();
             assert_eq!((sealed.len(), group.seal(&ada, &state(&Beacon::default(), &None)).unwrap().len()), (SEALED_STATE, SEALED_STATE), "{net:?}");
@@ -452,6 +468,27 @@ mod tests {
         assert_eq!(sealed.len(), SEALED_DRAWER);
         assert!(matches!(group.open(&ada.id(), &sealed), Some(Message::Drawer(Drawer { number: 9, time_ms: 2, sealed })) if key.open_drawer(&ada.id(), 9, &sealed).is_some() && key.open_drawer(&ada.id(), 8, &sealed).is_none()));
         assert!(group.seal(&ada, &drawer(DRAWER - 1)).is_err());
+    }
+
+    #[test]
+    fn the_squad_is_where_older_versions_do_not_look() {
+        let state = |squad| Message::State(State { signs: Default::default(), number: 1, time_ms: 2, mark: random(), for_friends: vec![], beacon: Beacon { callsign: "Ada".into(), squad, ..Beacon::default() }, also: None });
+        for squad in Team::ALL.map(Some).into_iter().chain([None]) {
+            let body = state(squad).write().unwrap();
+            assert_eq!(body[STATE - 1], Team::byte(squad));
+            assert!(matches!(Message::read(&body), Some(Message::State(State { beacon, .. })) if beacon.squad == squad && beacon.callsign == "Ada"));
+            // Everything else is as it would be without one.
+            assert_eq!(wire::read(&body[HEAD..STATE]).unwrap().0, Beacon { callsign: "Ada".into(), ..Beacon::default() });
+        }
+        let mut signs = Signs::default();
+        Team::ALL.into_iter().for_each(|squad| signs.set(squad, Some(crate::wing::Kind::Command)));
+        let Message::State(with) = state(None) else { panic!() };
+        let body = Message::State(State { signs, ..with }).write().unwrap();
+        assert!(matches!(Message::read(&body), Some(Message::State(State { beacon, signs: back, .. })) if beacon.squad.is_none() && back == signs));
+        assert_eq!(wire::read(&body[HEAD..STATE]).unwrap().0, Beacon { callsign: "Ada".into(), ..Beacon::default() });
+        let mut newer = state(None).write().unwrap();
+        newer[STATE - 1] = 77;
+        assert!(matches!(Message::read(&newer), Some(Message::State(State { beacon, .. })) if beacon.squad.is_none()));
     }
 
     #[test]

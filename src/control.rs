@@ -15,7 +15,7 @@
 use crate::api::{Door, Site, World};
 use crate::codes::Key;
 use crate::crypto::random;
-use crate::model::{Intent, Net};
+use crate::model::{Intent, Net, Team};
 use crate::switch::{By, Refusal, Switch, What, TOO_LATE, FULL, OVER};
 use crate::vault::Address;
 use axum::body::Bytes;
@@ -56,6 +56,8 @@ pub enum Window {
     Pin(bool),
     /// Another status, which the window then shows.
     Status(Option<Intent>),
+    /// The squad of the wing that the player is in now, on the server with this place in the list.
+    Squad(usize, Option<Team>),
 }
 
 /// A new passphrase of Verseband's own, and what is kept of it. It opens the API, the control and the mirror.
@@ -131,6 +133,7 @@ fn router(desk: Desk) -> Router {
         .route("/v1/control/cut", post(cut))
         .route("/v1/control/window", post(window))
         .route("/v1/control/status", post(status))
+        .route("/v1/control/squad", post(squad))
         .route("/v1/control/hold", post(begin))
         .route("/v1/control/hold/{id}/finish", post(finish))
         .fallback(|| async { no(StatusCode::NOT_FOUND, "not_found", "There is nothing here.") })
@@ -223,6 +226,7 @@ fn of_one(site: &Site) -> Value {
         let on_air = state["nets"][net.key()]["state"] == "on_air";
         state["nets"][net.key()]["heard_by"] = json!(on_air.then(|| site.board.heard_by(net)));
     }
+    state["squad"] = json!(site.switch.as_ref().and_then(Switch::squad));
     state["server"] = json!((!site.gone).then_some(&site.name));
     state
 }
@@ -307,6 +311,24 @@ async fn status(State(desk): State<Desk>, body: Result<Bytes, BytesRejection>) -
     let intent: Intent = match read(body) { Ok(intent) => intent, Err(why) => return *why };
     desk.world.intend(intent);
     (desk.window)(Window::Status(intent.some()));
+    Json(json!({ "ok": true })).into_response()
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Join {
+    squad: Option<Team>,
+    server: Option<String>,
+}
+
+/// The player's own squad in the wing. Nobody else can be moved from here.
+const ASSIGNED: Refusal = Refusal("assigned", "Somebody else has just put the player into a squad. It can be changed after 3 seconds.");
+
+async fn squad(State(desk): State<Desk>, body: Result<Bytes, BytesRejection>) -> Response {
+    let Join { squad, server } = match read(body) { Ok(join) => join, Err(why) => return *why };
+    let switch = match desk.switch(server.as_deref()) { Ok(switch) => switch, Err(why) => return *why };
+    if !switch.join(squad) { return refused(ASSIGNED) }
+    if let Some((at, _)) = desk.world.find(server.as_deref()) { (desk.window)(Window::Squad(at, squad)) }
     Json(json!({ "ok": true })).into_response()
 }
 
@@ -496,6 +518,17 @@ mod tests {
             assert_eq!((status, &answer["error"]), (400, &"bad_request".into()), "{path} {body}");
         }
         assert!(b.wishes.lock().unwrap().is_empty() && b.said.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_program_puts_the_player_into_a_squad_of_the_list() {
+        let b = Bench::new("squad");
+        for body in ["{\"squad\":\"zulu\"}", "{\"squad\":\"Alpha\"}", "{\"squad\":\"alpha\",\"id\":\"x\"}"] { assert_eq!(b.post("/squad", body).0, 400, "{body}") }
+        assert_eq!(b.raw("GET", "", &b.auth(), "").1["squad"], Value::Null);
+        assert_eq!(b.post("/squad", "{\"squad\":\"bravo\"}").0, 200);
+        assert_eq!((&b.raw("GET", "", &b.auth(), "").1["squad"], b.switch.squad()), (&"bravo".into(), Some(Team::Bravo)));
+        assert_eq!(b.post("/squad", "{}").0, 200);
+        assert_eq!((b.switch.squad(), b.wishes.lock().unwrap().len()), (None, 2));
     }
 
     #[test]

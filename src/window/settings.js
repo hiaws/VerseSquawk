@@ -39,7 +39,7 @@ const shown = $('fresh-key'), rekey = $('api-key'), SURE = 'Really new?';
 twice(rekey, SURE, () => tell('rekey')); { const sure = rekey.onclick; rekey.onclick = (e) => { if (set.key.known) { sure(e); drawApi(); } else tell('rekey'); }; }
 const base = () => `http://127.0.0.1:${set.api.port}`, hideKey = () => { clearTimeout(set.hiding); shown.value = ''; drawApi(); };
 $('api-copy').onclick = () => copy($('api-copy'), base()); $('copy-key').onclick = () => copy($('copy-key'), shown.value); $('fresh-done').onclick = hideKey;
-$('copy-code').onclick = () => copy($('copy-code'), `claude mcp add --transport http --scope user verseband ${base()}/mcp --header "Authorization: Bearer ${shown.value}"`);
+$('copy-claude').onclick = () => copy($('copy-claude'), `claude mcp add --transport http --scope user verseband ${base()}/mcp --header "Authorization: Bearer ${shown.value}"`);
 $('copy-desktop').onclick = () => { const [command, ...args] = set.api.command; copy($('copy-desktop'), JSON.stringify({ mcpServers: { verseband: { command, args, env: { VERSEBAND_KEY: shown.value } } } }, null, 2)); };
 function drawApi() {
   const { api, key } = set; if (!api) return; $('fresh').hidden = !shown.value; $('api-copy').disabled = !api.open; if (rekey.textContent !== SURE) write(rekey, key.known ? 'New key' : 'Make a key');
@@ -69,11 +69,17 @@ const made = setting('Simulate players', 'They appear in the API and in this win
 $('pages').replaceChildren(...[['you', 'You', '', Object.values(you)], ['programs', 'Apps on this PC', 'For a Stream Deck, a second screen, your own tools or an AI. Apps that you connect yourself need the API key from Home. Nothing here leaves this PC through Verseband.', Object.values(programs)],
   ['dev', 'For developers', 'Test your app without other people.', [made, ...folk, setting('File with the address', 'api.json, while Verseband is open', pathKey), licences]]]
   .map(([key, title, intro, all]) => { const e = make('section', { className: 'page' }, heading(title), ...(intro ? [make('p', { className: 'intro', textContent: intro })] : []), ...all); e.dataset.page = key; return e; }));
-for (const b of document.querySelectorAll('#settings nav button')) b.onclick = () => { Sound.play('relay', .4); page(b.dataset.page); };
-function page(key) { for (const e of document.querySelectorAll('#pages .page')) e.classList.toggle('on', e.dataset.page === key); for (const b of document.querySelectorAll('#settings nav button')) b.ariaPressed = b.dataset.page === key; }
+for (const b of document.querySelectorAll('#settings nav [data-page]')) b.onclick = () => { Sound.play('relay', .4); page(b.dataset.page); };
+function page(key) { for (const e of document.querySelectorAll('#pages .page')) e.classList.toggle('on', e.dataset.page === key); for (const b of document.querySelectorAll('#settings nav [data-page]')) b.ariaPressed = b.dataset.page === key; }
+// Windows keeps this, and the player can change it in the Task Manager too. So it is asked for whenever the settings open.
+$('startup').onclick = () => { Sound.play('relay', .4); tell('startup', { on: $('startup').ariaChecked !== 'true' }); };
+hear.startup = (m) => {
+  const b = $('startup'), yes = m.on === true, was = b.ariaChecked === 'true'; b.hidden = m.on === null; b.ariaChecked = yes; write(b.lastElementChild, yes ? 'On' : 'Off');
+  if (m.problem) say(m.problem, true); else if (yes !== was && b.dataset.known) say(yes ? 'Opens with Windows, minimized.' : 'No longer opens with Windows.'); b.dataset.known = 'yes';
+};
 sounds(you.sound); page('you');
 
-function leaving(name) { if (name !== 'home') hideKey(); drawSettings(); watching(); }
+function leaving(name) { if (name === 'settings') tell('startup', {}); if (name !== 'home') hideKey(); drawSettings(); watching(); }
 function drawSettings() {
   write(you.name.title_, `Callsign: ${s.callsign}`); write(you.server.title_, `Server: ${front.name}`); write(you.server.says, `${bare(front.address)}. Trusted. ${runsOn(front)} ${places().length > 1 ? `You have ${places().length} servers. ` : ''}Only you see the name.`); turn(you.pin.querySelector('.on'), set.pin);
   const { update: up, api, mirror, key } = set; if (up) { if (up.note || !you.update.says.textContent) write(you.update.says, up.note || 'You are asked before anything is installed. Servers update automatically.'); turn(you.update.querySelector('.on'), up.watch); }

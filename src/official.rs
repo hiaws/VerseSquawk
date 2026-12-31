@@ -121,6 +121,7 @@ pub fn frame(beacon: &Beacon, about: &About) -> Value {
         "friend": about.friend.is_some(),
         "friend_name": about.friend,
         "group": about.group,
+        "squad": beacon.squad,
         "nets": about.nets,
         "age_s": about.age_s,
         "lost": about.lost,
@@ -154,6 +155,7 @@ mod tests {
             condition: Some(Condition { hp: Some(87), role: Some(Role::Pilot), alert: None, craft: Some(craft) }),
             intent: None,
             shard: None,
+            squad: None,
         };
         let f = frame(&full, &ABOUT);
         for (path, value) in [

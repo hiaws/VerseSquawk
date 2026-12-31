@@ -6,7 +6,7 @@
 //!
 //! It keeps nothing between two requests. It speaks 2026-07-28, which has no handshake, and the two versions before,
 //! which have one.
-use crate::model::Intent;
+use crate::model::{Intent, Team};
 use serde_json::{json, Map, Value};
 use std::io::{BufRead, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
@@ -109,8 +109,9 @@ fn tools() -> Vec<Value> {
     });
     vec![
         tool("uplink_status", "Uplink and what I share", "Whether the player is connected to friends, squad and strangers, how many are there in each group, and what the others see of the player right now. Use it first if nobody seems to be there.", json!({}), &[]),
-        tool("list_people", "Who is there", "Everybody the player can see now, in short: ship, place, status and health, as far as they share it, whether they are on the player's shard, how far their place is from the player's in Gm (million km), where near is less than 1 Gm, and says_they_are: what they have set themselves, such as Looking for group: Mining. Who needs help comes first.", json!({
-            "group": { "type": "string", "enum": ["everybody", "friends", "squad", "strangers"], "description": "Only these. Without it, everybody." },
+        tool("list_people", "Who is there", "Everybody the player can see now, in short: ship, place, status and health, as far as they share it, which squad of the wing they are in, such as alpha, if the squad is split up, whether they are on the player's shard, how far their place is from the player's in Gm (million km), where near is less than 1 Gm, and says_they_are: what they have set themselves, such as Looking for group: Mining. Who needs help comes first.", json!({
+            "group": { "type": "string", "enum": ["everybody", "friends", "squad", "strangers"], "description": "Only these. Without it, everybody. squad is everybody who came in with the same squad code." },
+            "squad": { "type": "string", "enum": Team::ALL, "description": "Only this squad of the wing." },
         }), &[]),
         tool("get_person", "All about one person", "Everything that one person shares: also hull, shields, fuel, countermeasures, ship warnings and where a quantum jump goes.", json!({
             "name": { "type": "string", "description": "Their callsign, in-game name, or the player's own name for a friend. A part of it is enough if only one fits." },
@@ -125,6 +126,7 @@ const GROUPS: [&str; 4] = ["everybody", "friends", "squad", "strangers"];
 fn check(name: &str, given: &Value) -> Result<(), String> {
     match name {
         "list_people" if !given["group"].is_null() && !GROUPS.iter().any(|group| given["group"] == *group) => Err("group is everybody, friends, squad or strangers.".into()),
+        "list_people" if !given["squad"].is_null() && !Team::ALL.iter().any(|squad| given["squad"] == json!(squad)) => Err("squad is one from alpha to juliett.".into()),
         "get_person" if given["name"].as_str().is_none_or(|name| name.trim().is_empty()) => Err("Say whom, with name.".into()),
         _ => Ok(()),
     }
@@ -157,7 +159,7 @@ fn with(parts: impl IntoIterator<Item = (&'static str, Value)>) -> Value {
 fn short(who: &Value) -> Value {
     let lost = who["lost"] == true;
     with([
-        ("name", who["name"].clone()), ("group", json!(groups(who))), ("needs_help", json!(trouble(who))),
+        ("name", who["name"].clone()), ("group", json!(groups(who))), ("squad", who["squad"].clone()), ("needs_help", json!(trouble(who))),
         ("signal", if lost { json!("lost, this is what was known last") } else { Value::Null }), ("heard_s_ago", if lost { who["age_s"].clone() } else { Value::Null }),
         ("status", who["status"].clone()), ("ship", who["ship"].clone()), ("place", who["place"].clone()), ("distance", distance(who)), ("says_they_are", said(who)), ("shard", who["shard"].as_str().map_or(Value::Null, |shard| json!(if shard == "same" { "same as the player" } else { "different from the player" }))),
         ("health", who["condition"]["hp"].clone()), ("hull", who["condition"]["craft"]["hull"].clone()), ("careful", who["note"].clone()),
@@ -234,7 +236,7 @@ fn run(name: &str, given: &Value, all: &Value) -> Result<Value, String> {
         }
         _ => {
             let group = given["group"].as_str().filter(|group| *group != "everybody");
-            let mut some: Vec<&Value> = people.iter().filter(|who| group.is_none_or(|group| groups(who).contains(&group))).filter(|who| name != "who_needs_help" || trouble(who).is_some()).collect();
+            let mut some: Vec<&Value> = people.iter().filter(|who| group.is_none_or(|group| groups(who).contains(&group))).filter(|who| given["squad"].is_null() || who["squad"] == given["squad"]).filter(|who| name != "who_needs_help" || trouble(who).is_some()).collect();
             some.sort_by_key(|who| (trouble(who).is_none(), who["lost"] == true, groups(who) == ["strangers"]));
             json!({ "count": some.len(), "people": some.iter().take(MOST).map(|who| short(who)).collect::<Vec<_>>() })
         }

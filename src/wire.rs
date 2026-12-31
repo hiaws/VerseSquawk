@@ -142,7 +142,7 @@ impl Reader<'_> {
 pub fn read(bytes: &[u8]) -> Option<(Beacon, Option<Also>)> {
     let mut from = Reader(bytes);
     let also = if from.byte()? != 0 { Some(Also { id: from.part()?, proof: from.part()? }) } else { None };
-    let mut beacon = Beacon { callsign: from.text()?.unwrap_or_default(), handle: from.text()?, ship: from.text()?, place: from.text()?, status: from.one(&STATUS, Status::Unknown)?, condition: None, intent: None, shard: None };
+    let mut beacon = Beacon { callsign: from.text()?.unwrap_or_default(), handle: from.text()?, ship: from.text()?, place: from.text()?, status: from.one(&STATUS, Status::Unknown)?, condition: None, intent: None, shard: None, squad: None };
     if from.byte()? != 0 {
         let mut condition = Condition { hp: from.percent()?, role: from.one(&ROLES, Role::Unknown)?, alert: from.one(&ALERTS, Alert::Unknown)?, craft: None };
         if from.byte()? != 0 {
@@ -180,6 +180,7 @@ pub(crate) mod tests {
             condition: Some(Condition { hp: Some(100), role: Some(Role::Crew), alert: Some(Alert::Damage), craft: Some(craft) }),
             intent: Some(Intent { call: Some(Call::Busy), activity: Some(Activity::Roleplay) }),
             shard: Some([9; MARK]),
+            squad: None, // it is outside of this, see `Message::write`
         }
     }
 

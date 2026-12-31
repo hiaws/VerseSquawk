@@ -1,5 +1,6 @@
 //! What one player tells the others.
 use crate::shard::Mark;
+use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use unicode_normalization::char::{decompose_canonical, decompose_compatible, is_combining_mark};
 use unicode_normalization::UnicodeNormalization;
@@ -15,6 +16,25 @@ const MAX_FACES: usize = 6;
 /// A quantum jump does not take longer than a day.
 pub const MAX_ETA: u32 = 86_400;
 
+/// What the player has chosen about one value for somebody. Somebody can get it in several ways, such as a friend who
+/// is in the squad as well: one `Allow` is enough, and `NotSet` never stands in its way.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Access {
+    Allow,
+    /// It is not sent this way.
+    #[default]
+    NotSet,
+    /// Reserved. Nothing sets it yet, and it does no more than `NotSet`.
+    Deny,
+}
+
+impl Access {
+    pub fn of(given: bool) -> Access {
+        if given { Access::Allow } else { Access::NotSet }
+    }
+}
+
 /// Who gets a message, and what is in it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -29,6 +49,11 @@ pub enum Net {
 }
 
 impl Net {
+    /// Friends are told that the player is not in the game. For all others there is nothing to say without it.
+    pub fn needs_game(self) -> bool {
+        self != Net::Iff
+    }
+
     pub const ALL: [Net; 3] = [Net::Tacnet, Net::Iff, Net::Stations];
 
     pub fn name(self) -> &'static str {
@@ -295,6 +320,37 @@ impl Intent {
     }
 }
 
+/// Which squad of a wing somebody is in. A wing is everybody who came in with one code, and everybody in it picks
+/// for themselves, or the one who leads moves them. The names are fixed, so nobody can send a text with one. The
+/// order is the format, and 0 is none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Team {
+    Alpha = 1,
+    Bravo,
+    Charlie,
+    Delta,
+    Echo,
+    Foxtrot,
+    Golf,
+    Hotel,
+    India,
+    Juliett,
+}
+
+impl Team {
+    pub const ALL: [Team; 10] = [Team::Alpha, Team::Bravo, Team::Charlie, Team::Delta, Team::Echo, Team::Foxtrot, Team::Golf, Team::Hotel, Team::India, Team::Juliett];
+
+    pub fn byte(team: Option<Team>) -> u8 {
+        team.map_or(0, |team| team as u8)
+    }
+
+    /// One that only a newer version knows is none.
+    pub fn read(byte: u8) -> Option<Team> {
+        Team::ALL.into_iter().find(|team| *team as u8 == byte)
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Beacon {
@@ -317,6 +373,9 @@ pub struct Beacon {
     /// what others show is only the answer.
     #[serde(skip)]
     pub shard: Option<Mark>,
+    /// Only the wing gets it, see `Message::write`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub squad: Option<Team>,
 }
 
 impl Beacon {
@@ -332,6 +391,7 @@ impl Beacon {
             status: self.status,
             intent: self.intent.and_then(Intent::some),
             shard: self.shard,
+            squad: self.squad,
             condition: self.condition.map(|c| Condition {
                 hp: percent(c.hp),
                 craft: c.craft.map(|mut craft| {
@@ -367,7 +427,7 @@ pub struct Words {
 pub enum News {
     Nothing,
     Something,
-    /// An alert, another status or another seat.
+    /// An alert, another status, seat or handle.
     Urgent,
 }
 
@@ -411,7 +471,7 @@ impl Words {
 
     /// What is new since `before`, which was sent so many seconds ago.
     pub fn news(&self, before: &Words, ago: u32) -> News {
-        let urgent = |words: &Words| (words.main().status, words.main().condition.as_ref().map(|c| (c.role, c.alert)), words.main().intent);
+        let urgent = |words: &Words| (words.main().status, words.main().condition.as_ref().map(|c| (c.role, c.alert)), words.main().intent, words.main().handle.clone(), words.all.squad);
         if urgent(self) != urgent(before) {
             return News::Urgent;
         }
@@ -537,7 +597,8 @@ impl Choice {
     pub fn first(net: Net) -> Choice {
         match net {
             Net::Tacnet | Net::Iff => Choice { ship: true, condition: true, place: true, flight: true, intent: true, ..Choice::default() },
-            Net::Stations => Choice::default(),
+            // The status is there to be seen, and has only fixed words. It goes out once the player has set one.
+            Net::Stations => Choice { intent: true, ..Choice::default() },
         }.on(net)
     }
 
@@ -547,6 +608,12 @@ impl Choice {
             Net::Tacnet => Choice { ship: true, condition: true, ..self },
             Net::Iff | Net::Stations => self,
         }.on(net)
+    }
+
+    /// Row by row for the API, also those that this net never has.
+    pub fn access(self, net: Net) -> BTreeMap<&'static str, Access> {
+        let Choice { callsign, handle, ship, condition, place, flight, money, intent, friends: _ } = self.on(net);
+        [("callsign", callsign), ("handle", handle), ("ship", ship), ("condition", condition), ("place", place), ("flight", flight), ("money", money), ("intent", intent)].map(|(row, on)| (row, Access::of(on))).into()
     }
 
     fn all(self) -> [bool; 9] {
@@ -586,6 +653,7 @@ impl Beacon {
             place: self.place.filter(|_| place),
             intent: self.intent.filter(|_| choice.intent),
             shard: self.shard,
+            squad: self.squad,
             status: match (ship, condition) {
                 (true, true) => self.status,
                 (true, false) => about,

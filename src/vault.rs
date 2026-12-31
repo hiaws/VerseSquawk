@@ -16,6 +16,12 @@ pub struct Profile {
     /// The permanent id. A build without friends has none.
     pub secret: Option<Key>,
     pub friends: Vec<Friend>,
+    /// By which another name in the game is noticed, which makes a new id. Not the name.
+    #[serde(default)]
+    pub own: Option<crate::alias::Mark>,
+    /// The same for the callsigns of friends, which are only news.
+    #[serde(default)]
+    pub seen: Vec<crate::alias::Seen>,
     /// The servers that the player trusts, and their certificates.
     pub servers: BTreeMap<String, Key>,
     /// What lets the player into those that are private.
@@ -50,9 +56,6 @@ pub struct Profile {
     /// The window shows one line for each player.
     #[serde(default)]
     pub less: bool,
-    /// Callsigns of strangers on All stations are not shown.
-    #[serde(default)]
-    pub no_callsigns: bool,
     /// The nets as they were when the player last went on air, to offer them once at the next start.
     /// Never the code of a squad: it is a new one after everybody who leaves. Up to 0.7.0 it was "recall", and
     /// those versions could not read this one.
@@ -61,6 +64,9 @@ pub struct Profile {
     /// The player has read what it means that friends press in their game, and took the risk. See `hands`.
     #[serde(default)]
     pub risk: bool,
+    /// The same for `hands::LATER`, which came after 0.9.0.
+    #[serde(default)]
+    pub risk_later: bool,
 }
 
 fn quiet() -> u8 { 25 }
@@ -138,7 +144,7 @@ impl Drop for Profile {
 
 impl Default for Profile {
     fn default() -> Profile {
-        Profile { secret: crate::FRIENDS.then(random), friends: Vec::new(), servers: BTreeMap::new(), passes: BTreeMap::new(), last: None, api: ApiChoice::default(), control: ControlChoice::default(), mirror: MirrorChoice::default(), callsign: None, choices: BTreeMap::new(), names: BTreeMap::new(), sound: quiet(), muted: false, less: false, no_callsigns: false, recall: Vec::new(), risk: false }
+        Profile { secret: crate::FRIENDS.then(random), friends: Vec::new(), own: None, seen: Vec::new(), servers: BTreeMap::new(), passes: BTreeMap::new(), last: None, api: ApiChoice::default(), control: ControlChoice::default(), mirror: MirrorChoice::default(), callsign: None, choices: BTreeMap::new(), names: BTreeMap::new(), sound: quiet(), muted: false, less: false, recall: Vec::new(), risk: false, risk_later: false }
     }
 }
 
@@ -211,6 +217,8 @@ impl Profile {
     pub fn reroll(&mut self) {
         self.secret = crate::FRIENDS.then(random);
         self.friends.clear();
+        self.seen.clear();
+        self.own = None; // its mark was made with the id
     }
 }
 
@@ -245,7 +253,9 @@ pub fn write_private(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
     options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    std::io::Write::write_all(&mut options.open(file)?, bytes)
+    let mut file = options.open(file)?;
+    std::io::Write::write_all(&mut file, bytes)?;
+    file.sync_all() // before it takes the place of the old one, or a power cut could leave an empty file
 }
 
 /// A file with the address of what other programs here can ask, while it is open. They send their passphrase there, so
@@ -443,5 +453,11 @@ mod tests {
         assert_eq!(p.wants(one, Net::Iff), less);
         assert!(p.forget(one) && p.name(one) == "one.invalid" && p.wants(one, Net::Iff) == Choice::first(Net::Iff));
         assert_eq!(p.last.as_deref(), Some(two));
+        // The status goes to everybody at first. Who has a choice from before keeps it, also on the next server.
+        assert!(Net::ALL.iter().all(|net| p.wants(one, *net).intent) && !p.wants(one, Net::Stations).place);
+        p.want(two, Net::Stations, Choice::default());
+        p.trust(&Server { address: one.into(), fingerprint: [1; 32], pass: None });
+        p.begin(one, Some(two));
+        assert!(!p.wants(two, Net::Stations).intent && !p.wants(one, Net::Stations).intent && p.wants(one, Net::Iff).intent);
     }
 }

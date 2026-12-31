@@ -17,7 +17,7 @@
 use crate::codes::{letters, Key, Pass};
 use crate::fit::{self, About, Fit, Part};
 use crate::crypto::{may_join, random, Group, MARKS, SEALED_DRAWER, SEALED_HELLO, SEALED_MARKS, SEALED_STATE};
-use crate::squad::room_of;
+use crate::squad::{room_of, MOVERS};
 use crate::stations::{MAX_KEYS, SEALED_CALL, SLOT};
 use crate::web;
 use hmac::{Hmac, KeyInit, Mac};
@@ -73,7 +73,8 @@ pub mod kind {
                              // server, to a listener: the sender, the nonce, the key
     pub const PASS: u8 = 21; // client: shows that it has the pass of a private server; server: come in
     pub const PRIVATE: u8 = 22; // server: that is not the pass
-    pub const LEAD: u8 = 23; // server: who has been in the squad the longest, and may take others out
+    pub const LEAD: u8 = 23; // client, who leads: who does from now on, and who comes next. Only to a server that can do it, see `fit`
+                              // server: who leads and may take others out, at first who has been there the longest
     pub const TAKE: u8 = 24; // client, who leads: takes these out; server: who did it, and whom
     pub const PAPER: u8 = 25; // server: what to show if the server was restarted, see `Office`
     pub const ABOUT: u8 = 26; // both: the version, see `fit`. The client says it once, and only to a server that did
@@ -296,16 +297,18 @@ struct Member {
     last: [Option<Arc<[u8]>>; 2],
     /// How often they were asked to let somebody in.
     asked: usize,
+    /// Who came earlier has a lower number.
+    came: u64,
 }
 
 impl Member {
     fn new(id: Key, address: IpAddr, line: Line) -> Member {
-        Member { id, address, line: Some(line), since: Instant::now(), last: [None, None], asked: 0 }
+        Member { id, address, line: Some(line), since: Instant::now(), last: [None, None], asked: 0, came: 0 }
     }
 
     /// Somebody who has not come back yet after a restart. Nobody told us from where they were.
     fn away(id: Key) -> Member {
-        Member { id, address: Ipv6Addr::UNSPECIFIED.into(), line: None, since: Instant::now(), last: [None, None], asked: 0 }
+        Member { id, address: Ipv6Addr::UNSPECIFIED.into(), line: None, since: Instant::now(), last: [None, None], asked: 0, came: 0 }
     }
 }
 
@@ -617,6 +620,7 @@ impl Rooms {
                 Some(at) => before.remove(at),
                 None => Member::away(id),
             }).collect();
+            room.number();
             let here: Vec<Key> = room.members.iter().filter(|member| member.line.is_some()).map(|member| member.id).collect();
             here.iter().for_each(|id| room.is_back(id));
             for Member { id, line, .. } in before {
@@ -625,7 +629,9 @@ impl Rooms {
             }
         } else if !members.is_empty() && self.has_room_for_squad(address) {
             let squad = Squad { epoch, mark, papers: number, base, waits: Some((members.len() / 2 + 1, HashSet::new())), grown: members.len() > 1, ..Squad::new(address) };
-            self.rooms.insert(*key, Room { members: members.into_iter().map(Member::away).collect(), squad: Some(squad) });
+            let mut room = Room { members: members.into_iter().map(Member::away).collect(), squad: Some(squad) };
+            room.number();
+            self.rooms.insert(*key, room);
         }
     }
 
@@ -738,6 +744,15 @@ impl Rooms {
                 if room.leader() == Some(*id) && room.take_out(id, ids) { room.write_papers(&self.office, key) }
                 Passed::Yes
             }
+            kind::LEAD if member && squad => {
+                let (ids, []) = body.as_chunks::<32>() else { return Passed::No };
+                let Some((lead, next)) = ids.split_first().filter(|(_, next)| next.len() <= MOVERS) else { return Passed::No };
+                if room.leader() == Some(*id) && room.line_up(lead, next) {
+                    upload.charge((room.members.len() * room.members.len() * 32) as f64); // the papers
+                    room.write_papers(&self.office, key);
+                }
+                Passed::Yes
+            }
             _ => Passed::No,
         }
     }
@@ -811,7 +826,8 @@ impl Room {
         }
     }
 
-    /// Members stand in the order in which they came. The first one is the founder, until they leave.
+    /// Members stand in the order in which they get to lead: who leads, then who may put others into squads, then the
+    /// others, and each time in the order in which they came. So whoever is gone, the right one is first.
     fn leader(&self) -> Option<Key> {
         self.members.first().map(|member| member.id)
     }
@@ -833,6 +849,21 @@ impl Room {
         let paper = news.then(|| office.write(key, squad, self.members.iter().map(|member| member.id)));
         if let Some(lead) = lead { self.tell(None, frame(kind::LEAD, &[&lead])) }
         if let Some(paper) = paper { self.tell(None, frame(kind::PAPER, &[&paper])) }
+    }
+
+    /// Puts them in that order. Only somebody who is connected can be given the lead, or nobody could take others out
+    /// for a while. False if nothing has changed.
+    fn line_up(&mut self, lead: &Key, next: &[Key]) -> bool {
+        if !self.members.iter().any(|member| member.id == *lead && member.line.is_some()) { return false }
+        let order = |member: &Member| (member.id != *lead, !next.contains(&member.id), member.came);
+        if self.members.is_sorted_by_key(order) { return false }
+        self.members.sort_by_key(order);
+        true
+    }
+
+    /// After a restart, only the order of the paper is known.
+    fn number(&mut self) {
+        for (came, member) in (0..).zip(&mut self.members) { member.came = came }
     }
 
     /// Takes the places from these. All hear of it, they as well, and then have no business here any more.
@@ -876,7 +907,8 @@ impl Room {
             self.introduce(&new, &line);
             // Who is new is not asked before the others have had their turn.
             let asked = self.members.iter().map(|member| member.asked).max().unwrap_or(0);
-            self.members.push(Member { asked, ..Member::new(new, address, line) });
+            let came = self.members.iter().map(|member| member.came).max().map_or(0, |last| last + 1);
+            self.members.push(Member { asked, came, ..Member::new(new, address, line) });
             self.tell(Some(&new), frame(kind::HERE, &[&new]));
         }
         Some(true)
@@ -1487,7 +1519,7 @@ mod tests {
                 if let Some(keys) = player.visit.serve(speaks, now) { send(kind::KEYS, &keys) }
                 if speaks {
                     player.number += 1;
-                    let state = State { number: player.number, time_ms: 1, mark: random(), for_friends: vec![], beacon: Default::default(), also: None };
+                    let state = State { signs: Default::default(), number: player.number, time_ms: 1, mark: random(), for_friends: vec![], beacon: Default::default(), also: None };
                     send(kind::MESSAGE, &player.visit.seal(&group, &player.session, &Message::State(state)).unwrap());
                 }
             }

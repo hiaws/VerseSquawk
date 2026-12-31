@@ -5,8 +5,8 @@
 //!
 //! The texts are those of `readout`. A friend's program sees them as what somebody else wrote.
 use crate::crypto::DRAWER;
-use crate::hands::{Lets, HEAD};
-use crate::model::{cut, tidy, Beacon, Choice, Condition, Craft, Intent, Net, Status, System};
+use crate::hands::{Lets, HEAD, MORE};
+use crate::model::{Access, Alert, Beacon, Choice, Condition, Craft, Intent, Net, Status, System, cut, tidy};
 use crate::readout::{self, WORDS};
 use crate::shard::Mark;
 use crate::wire::{self, Also, ALSO, FULL, PLAIN};
@@ -23,7 +23,7 @@ pub const EVERY: Duration = Duration::from_secs(2);
 pub struct Item {
     pub group: &'static str,
     pub label: &'static str,
-    /// Its name in the telemetry. What comes several times there, such as the guns, is one value.
+    /// Its name in the telemetry, or the file that it comes from. What comes several times there, such as the guns, is one value.
     pub path: &'static str,
     /// The most bytes of its text. The 16 are for what is a word, see `WORDS`: those need only one byte.
     max: usize,
@@ -39,10 +39,12 @@ pub const GROUPS: [(&str, &str); 8] = [("who", "Who and where"), ("ship", "Ship 
 pub const HANDLE: usize = 0;
 pub const PLACE: usize = 1;
 pub const SHIP: usize = 2;
+/// Not in the telemetry, but from the game's log, see `gamelog`. It is read only while a friend gets it.
+pub const HELMET: usize = 158;
 
 /// The place in this list is what goes over the net and what the profile remembers. So a new value
 /// only ever comes at the end, and none is taken out.
-pub const ITEMS: [Item; 158] = [
+pub const ITEMS: [Item; 159] = [
     // Who and where
     v("who", "In-game handle", "actor.state.player_name", 33),
     v("who", "Location", "actor.state.location.hierarchy", 24),
@@ -209,6 +211,8 @@ pub const ITEMS: [Item; 158] = [
     // Money, CrimeStat
     v("private", "Money", "actor.state.uec_balance", 24),
     v("private", "CrimeStat", "actor.state.crime_stat", 24),
+    // After 0.9.0
+    v("body", "Helmet, last reported", "Game.log", 16),
 ];
 
 const BYTES: usize = 32;
@@ -271,16 +275,10 @@ impl Set {
         }).map(|(at, _)| at))
     }
 
-    /// As much as `standard` gives with the ship and its condition. Then a friend can also get what the program
-    /// makes of it, such as that somebody is under fire.
-    pub fn has_condition(&self) -> bool {
-        Set::standard(Choice { ship: true, condition: true, ..Choice::default() }).is_within(self)
-    }
-
     /// What the program makes of the values, for a friend with a choice of their own. Each part goes only with the
     /// values that it says something about.
     pub fn only(&self, beacon: Beacon) -> Beacon {
-        let (all, has) = (self.has_condition(), |path: &str| item(path).is_some_and(|at| self.has(at)));
+        let has = |path: &str| item(path).is_some_and(|at| self.has(at));
         let lit = |system: &System| match system {
             System::Power => has("vehicle.state.annunciators.pwr"),
             System::Weapons => has("vehicle.state.annunciators.wpn"),
@@ -292,27 +290,43 @@ impl Set {
             System::Unknown => false,
         };
         let decoys = has("weapons.countermeasures.amount") && has("weapons.countermeasures.type");
+        let (hull, shields) = (has("vehicle.state.health"), has("vehicle.state.shields.faces"));
+        let craft = |craft: Craft| Craft {
+            hull: craft.hull.filter(|_| hull),
+            shields: if shields { craft.shields } else { Vec::new() },
+            hydrogen: craft.hydrogen.filter(|_| has("vehicle.state.flight.instruments.hydrogen_fuel")),
+            quantum: craft.quantum.filter(|_| has("vehicle.state.flight.instruments.quantum_fuel")),
+            mode: craft.mode.filter(|_| has("vehicle.state.master_mode.mode")),
+            decoys: craft.decoys.filter(|_| decoys),
+            noise: craft.noise.filter(|_| decoys),
+            warnings: craft.warnings.into_iter().filter(lit).collect(),
+            destination: craft.destination.filter(|_| has("vehicle.state.quantum_travel.destination")),
+            eta_s: craft.eta_s.filter(|_| has("vehicle.state.quantum_travel.eta_seconds")),
+        };
         Beacon {
-            status: beacon.status.filter(|status| all && match status {
+            status: beacon.status.filter(|status| match status {
                 Status::OnFoot | Status::Eva | Status::Seated | Status::Driving => has("actor.state.locomotion"),
                 Status::Landed | Status::Flying => has("vehicle.state.flight.state.is_landed"),
                 Status::Quantum => has("vehicle.state.quantum_travel.state"),
-                Status::Downed | Status::Dead | Status::NotInGame | Status::NoSignal | Status::Unknown => true,
+                Status::Downed | Status::Dead | Status::NotInGame | Status::NoSignal | Status::Unknown => has(HEALTH),
             }),
-            condition: beacon.condition.filter(|_| all).map(|of| Condition {
+            condition: beacon.condition.map(|of| Condition {
+                hp: of.hp.filter(|_| has(HEALTH)),
                 role: of.role.filter(|_| has("actor.state.crew_role")),
-                craft: of.craft.map(|craft| Craft {
-                    decoys: craft.decoys.filter(|_| decoys),
-                    noise: craft.noise.filter(|_| decoys),
-                    warnings: craft.warnings.into_iter().filter(lit).collect(),
-                    destination: craft.destination.filter(|_| has("vehicle.state.quantum_travel.destination")),
-                    eta_s: craft.eta_s.filter(|_| has("vehicle.state.quantum_travel.eta_seconds")),
-                    ..craft
+                alert: of.alert.filter(|alert| match alert {
+                    Alert::Missile => has("vehicle.state.annunciators.misl"),
+                    Alert::Fire => has("vehicle.state.annunciators.hit"),
+                    // It can come from any of the three, and must not say more than they do.
+                    Alert::Damage | Alert::Unknown => has(HEALTH) && hull && shields,
                 }),
-                ..of
-            }),
+                craft: of.craft.map(craft).filter(|craft| *craft != Craft::default()),
+            }).filter(|condition| *condition != Condition::default()),
             ..beacon
         }
+    }
+
+    pub fn access(&self, at: usize) -> Access {
+        Access::of(self.has(at))
     }
 
     pub fn has(&self, at: usize) -> bool {
@@ -397,10 +411,11 @@ fn fitting(text: &str, at: usize) -> String {
 }
 
 /// Always `DRAWER` bytes: what the friend may do, how long the values are, the set, the values, and the beacon without what is a value.
+/// At the very end is what else they may do, see `Rights`.
 pub fn write(given: &Given, callsign: &str, also: Option<&Also>, lets: &Lets) -> Result<Vec<u8>, String> {
     let part = |at: usize| given.values.get(at).cloned().flatten().filter(|_| given.set.has(at));
-    let beacon = Beacon { callsign: callsign.into(), handle: part(HANDLE), ship: part(SHIP), place: part(PLACE), status: given.status, condition: given.condition.clone(), intent: given.intent, shard: given.shard }.tidied();
-    let room = DRAWER - HEAD - 2 - BYTES - PLAIN - ALSO;
+    let beacon = Beacon { callsign: callsign.into(), handle: part(HANDLE), ship: part(SHIP), place: part(PLACE), status: given.status, condition: given.condition.clone(), intent: given.intent, shard: given.shard, squad: None }.tidied();
+    let room = DRAWER - HEAD - 2 - BYTES - PLAIN - ALSO - MORE;
     let after = given.set.all().filter(|at| *at > SHIP).count();
     let mut values = Vec::new();
     for (n, at) in given.set.all().filter(|at| *at > SHIP).enumerate() {
@@ -421,15 +436,17 @@ pub fn write(given: &Given, callsign: &str, also: Option<&Also>, lets: &Lets) ->
     let fits = values.len() + FULL <= room + PLAIN;
     let beacon = wire::write(&Beacon { condition: beacon.condition.filter(|_| fits), ..beacon }, also);
     let mut all = [&lets.write()[..], &(values.len() as u16).to_be_bytes(), &given.set.0, &values, &beacon].concat();
-    if all.len() > DRAWER { return Err("The message for a friend is too long.".into()) }
-    all.resize(DRAWER, 0);
+    if all.len() > DRAWER - MORE { return Err("The message for a friend is too long.".into()) }
+    all.resize(DRAWER - MORE, 0);
+    all.extend(lets.rights.write_more());
     Ok(all)
 }
 
 /// None if it cannot be read. The texts are from somebody else, so they are tidied here.
 pub fn read_drawer(bytes: &[u8]) -> Option<(Given, Beacon, Option<Also>, Lets)> {
+    let more = bytes.last_chunk::<MORE>().filter(|_| bytes.len() == DRAWER).copied();
     let (lets, bytes) = bytes.split_first_chunk::<HEAD>()?;
-    let lets = Lets::read(lets)?;
+    let lets = Lets::read(lets, more)?;
     let (length, rest) = bytes.split_first_chunk::<2>()?;
     let (bits, rest) = rest.split_first_chunk::<BYTES>()?;
     let (mut values, beacon) = rest.split_at_checked(u16::from_be_bytes(*length) as usize)?;
@@ -470,16 +487,18 @@ pub(crate) mod tests {
         let rows = readout::rows(None);
         let mut found: Vec<usize> = rows.iter().filter(|row| !matches!(row.path.as_str(), "weapons.weapons" | "weapons.countermeasures")).map(|row| item(&row.path).unwrap_or_else(|| panic!("{} cannot be given", row.path))).collect();
         found.extend(ITEMS.iter().enumerate().filter(|(_, item)| item.path.starts_with("weapons.weapons.") || item.path.starts_with("weapons.countermeasures.")).map(|(at, _)| at));
+        found.push(HELMET); // the only one from the log
         found.sort();
         assert_eq!(found, (0..ITEMS.len()).collect::<Vec<_>>());
         assert!(ITEMS.iter().all(|item| GROUPS.iter().any(|(key, _)| *key == item.group) && item.max <= LONGEST));
         assert_eq!(item("weapons.weapons[2].name"), item("weapons.weapons.name"));
         let counts = GROUPS.map(|(key, _)| ITEMS.iter().filter(|item| item.group == key).count());
-        assert_eq!(counts, [12, 35, 17, 34, 12, 8, 38, 2]);
+        assert_eq!(counts, [12, 35, 17, 34, 13, 8, 38, 2]);
         // This is the format. If it is wrong now, two versions misread each other and a profile gives something else.
         use sha2::Digest;
         let hash = |all: String| data_encoding::HEXLOWER.encode(&sha2::Sha256::digest(all)[..8]);
-        assert_eq!((hash(ITEMS.map(|item| item.path).join(",")), hash(WORDS.join(","))), ("32d9d35034962dc7".into(), "25126c5e4b50bb93".into()));
+        let paths = ITEMS.map(|item| item.path);
+        assert_eq!([hash(paths[..HELMET].join(",")), hash(paths.join(",")), hash(WORDS.join(","))], ["32d9d35034962dc7", "45c019c670fb7652", "25126c5e4b50bb93"], "the first is what 0.9.0 has");
     }
 
     #[test]
@@ -529,7 +548,7 @@ pub(crate) mod tests {
     fn a_choice_says_whether_it_is_more() {
         let (some, more) = (Set::of([HANDLE, SHIP, 9]), Set::of([HANDLE, SHIP, 9, 157]));
         assert!(some.is_within(&more) && !more.is_within(&some) && !Set::of([SHIP]).has(HANDLE) && !some.has(400));
-        assert_eq!((some.count(), Set::from([255; BYTES]).count(), Set::from([0; BYTES])), (3, 158, Set::default()));
+        assert_eq!((some.count(), Set::from([255; BYTES]).count(), Set::from([0; BYTES])), (3, ITEMS.len(), Set::default()));
         let standard = Some(Set::of([SHIP]));
         assert!(adds(None, Some(more), standard) && adds(Some(some), Some(more), standard) && !adds(Some(more), Some(some), standard));
         assert!(!adds(Some(more), None, standard) && adds(Some(Set::of([])), None, standard) && !adds(None, Some(Set::of([SHIP])), standard));
@@ -539,14 +558,27 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_helmet_goes_to_nobody_who_did_not_get_it() {
+        let every = Choice { handle: true, ship: true, condition: true, place: true, flight: true, money: true, intent: true, ..Choice::default() };
+        assert!(!Set::standard(every).has(HELMET));
+        // In 0.9.0 there were 158 values. Who had all of them, or all of the group, still has just those.
+        let all: [u8; BYTES] = std::array::from_fn(|at| match at { 0..19 => 255, 19 => 0b11_1111, _ => 0 });
+        let before = Set::from(all);
+        assert_eq!((before.count(), before.has(HELMET), ITEMS[HELMET].group), (158, false, "body"));
+        assert!(adds(Some(before), Some(Set::of(0..ITEMS.len())), None), "it needs the hold");
+        let mut values = vec![None; ITEMS.len()];
+        values[HELMET] = Some("on".to_string());
+        let said = |set: Set| read_drawer(&write(&Given::new(set, &Beacon::default(), values.clone()), "Ada", None, &Lets::default()).unwrap()).unwrap().0.values[HELMET].clone();
+        assert_eq!((said(before), said(Set::of([HELMET]))), (None, Some("on".into())));
+    }
+
+    #[test]
     fn the_standard_is_what_the_rows_say() {
         let count = |choice: Choice| Set::standard(choice).count();
         let none = Choice::default();
         assert_eq!([Choice { handle: true, ..none }, Choice { place: true, ..none }, Choice { ship: true, ..none }, Choice { condition: true, ..none }, Choice { money: true, ..none }].map(count), [1, 1, 1, 1, 2]);
         assert_eq!((count(none), count(Choice { flight: true, ..none }), count(Choice { ship: true, condition: true, ..none })), (0, 51, 2 + CONDITION.len()));
         assert!(CONDITION.iter().chain([&HEALTH]).all(|path| item(path).is_some()));
-        assert!(!Set::standard(Choice { condition: true, ..none }).has_condition() && !Set::of([SHIP, item(HEALTH).unwrap()]).has_condition());
-        assert!(Set::standard(Choice { condition: true, ship: true, ..none }).has_condition() && Set::of(0..ITEMS.len()).has_condition());
     }
 
     #[test]
@@ -565,6 +597,23 @@ pub(crate) mod tests {
         assert_eq!(with("vehicle.state.quantum_travel.destination").condition.unwrap().craft.unwrap().destination.as_deref(), Some("Yela"));
         assert!(["actor.state.locomotion", "vehicle.state.flight.state.is_landed", "vehicle.state.annunciators.wpn", "vehicle.state.annunciators.thr", "vehicle.state.annunciators.shld", "vehicle.state.annunciators.cool",
             "vehicle.state.annunciators.qdrv", "vehicle.state.annunciators.radr", "weapons.countermeasures.amount", "weapons.countermeasures.type", "actor.state.crew_role", "vehicle.state.quantum_travel.eta_seconds"].iter().all(|path| item(path).is_some()));
+    }
+
+    /// In 0.9.0, one value of the condition that was not given kept back all the others, too.
+    #[test]
+    fn a_value_that_is_not_set_stands_in_nobodys_way() {
+        let craft = Craft { hull: Some(90), shields: vec![80, 70], hydrogen: Some(60), quantum: Some(50), mode: Some(crate::model::Mode::Scm), ..Craft::default() };
+        let all = Beacon { status: Some(Status::Dead), condition: Some(Condition { hp: Some(0), alert: Some(Alert::Damage), craft: Some(craft.clone()), role: None }), ..Beacon::default() };
+        let base = Set::standard(Choice { ship: true, condition: true, ..Choice::default() });
+        let without = |path: &str| Set::of(base.all().filter(|at| ITEMS[*at].path != path)).only(all.clone());
+        assert_eq!(base.only(all.clone()), all);
+        for path in ["vehicle.state.annunciators.misl", "vehicle.state.annunciators.pwr", "vehicle.state.shields.level"] { assert_eq!(without(path), all, "{path}") }
+        let fewer = without("vehicle.state.health").condition.unwrap();
+        assert_eq!((fewer.hp, fewer.alert, fewer.craft), (Some(0), None, Some(Craft { hull: None, ..craft.clone() })));
+        let ship = without(HEALTH);
+        assert_eq!((ship.status, ship.condition.unwrap()), (None, Condition { craft: Some(craft), ..Condition::default() }));
+        assert_eq!(Set::of([SHIP]).only(all).condition, None);
+        assert_eq!((base.access(SHIP), base.access(PLACE)), (Access::Allow, Access::NotSet));
     }
 
     #[test]

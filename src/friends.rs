@@ -10,7 +10,7 @@
 use crate::codes::{Code, Key};
 use crate::drawers::Set;
 use crate::crypto::{random, FriendKey, MAX_FRIENDS, SLOT, SLOTS};
-use crate::hands::Rights;
+use crate::hands::{Right, Rights, FIRST};
 use crate::model::MAX_CALLSIGN;
 use crate::names::named;
 use hmac::{Hmac, KeyInit, Mac};
@@ -23,15 +23,43 @@ use zeroize::Zeroizing;
 const TAG: usize = SLOT / 2;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(from = "Kept", into = "Kept")]
 pub struct Friend {
     pub name: String,
     pub id: Key,
     /// What the player chose to give them on IFF. None is the standard, which is the same for all.
-    #[serde(default)]
     pub gives: Option<Set>,
     /// What they may do at the player's controls, see `hands`. It is worth nothing without what else that needs.
-    #[serde(default)]
     pub lets: Rights,
+}
+
+/// How the profile keeps one. 0.9.0 wants exactly seven rights and cannot read a profile with another number of
+/// them, so those that came later have a place of their own, at which it does not look.
+#[derive(Clone, Serialize, Deserialize)]
+struct Kept {
+    name: String,
+    id: Key,
+    #[serde(default)]
+    gives: Option<Set>,
+    #[serde(default)]
+    lets: Vec<Right>,
+    #[serde(default)]
+    lets_more: Vec<Right>,
+}
+
+impl From<Kept> for Friend {
+    fn from(Kept { name, id, gives, mut lets, lets_more }: Kept) -> Friend {
+        lets.resize(FIRST, Right::Off);
+        lets.extend(lets_more);
+        Friend { name, id, gives, lets: lets.into() }
+    }
+}
+
+impl From<Friend> for Kept {
+    fn from(Friend { name, id, gives, lets }: Friend) -> Kept {
+        let (lets, more) = lets.0.split_at(FIRST);
+        Kept { name, id, gives, lets: lets.into(), lets_more: more.into() }
+    }
 }
 
 impl Friend {
@@ -61,6 +89,13 @@ impl Identity {
         shared.was_contributory().then(|| Hmac::new_from_slice(&*out).ok())?
     }
 
+    /// Says whether a name of `other` is the same as before, but not what it is. It stays here, see `alias`.
+    pub(crate) fn mark(&self, other: &Key, what: &[u8], name: &str) -> Option<[u8; 16]> {
+        let mut mac = self.shared(other)?;
+        for part in [&b"verseband name"[..], what, name.as_bytes()] { mac.update(&(part.len() as u32).to_be_bytes()); mac.update(part) }
+        mac.finalize().into_bytes()[..16].try_into().ok()
+    }
+
     /// Shows `other` that we have the secret to our id, and not just the id of somebody else.
     pub(crate) fn proof(&self, other: &Key, about: &[u8]) -> Option<Key> {
         let mut mac = self.shared(other)?;
@@ -70,7 +105,7 @@ impl Identity {
     }
 }
 
-/// Adds a friend to the list, or gives one a new name or code. Returns the name as it is kept.
+/// Adds a friend to the list, or gives one a new name. Returns the name as it is kept.
 pub fn befriend(me: &Identity, friends: &mut Vec<Friend>, name: &str, code: &str) -> Result<String, String> {
     let Code::Friend(id) = Code::read(code)? else { return Err("This is not a friend code. One starts with tpf1.".into()) };
     add(me, friends, name, id)
@@ -81,9 +116,11 @@ pub fn free_name(friends: &[Friend], name: &str, id: &Key) -> String {
     if let Some(known) = friends.iter().find(|friend| friend.id == *id) {
         return known.name.clone();
     }
+    // As it will be kept, or a taken one could look free here.
+    let name = Some(named(name)).filter(|name| !name.is_empty()).unwrap_or_else(|| "Friend".into());
     let short: String = name.chars().take(MAX_CALLSIGN - 3).collect();
     let more = (2..=MAX_FRIENDS + 1).map(|n| format!("{} {n}", short.trim()));
-    std::iter::once(name.to_string()).chain(more).find(|name| friends.iter().all(|friend| friend.name != *name)).unwrap_or_default()
+    std::iter::once(name).chain(more).find(|name| friends.iter().all(|friend| friend.name != *name)).unwrap_or_default()
 }
 
 pub fn add(me: &Identity, friends: &mut Vec<Friend>, name: &str, id: Key) -> Result<String, String> {
@@ -97,15 +134,22 @@ pub fn add(me: &Identity, friends: &mut Vec<Friend>, name: &str, id: Key) -> Res
     if me.shared(&id).is_none() {
         return Err("This friend code cannot belong to anybody.".into());
     }
-    let left = friends.iter().filter(|friend| friend.name != name && friend.id != id).count();
-    if left >= MAX_FRIENDS {
+    // It never takes the place of somebody else.
+    if friends.iter().any(|friend| friend.name == name && friend.id != id) {
+        return Err(format!("You already have a friend called {name}. Choose another name, or remove that one first."));
+    }
+    if !has_room(friends, &id) {
         return Err(format!("{MAX_FRIENDS} friends are the limit."));
     }
-    // Somebody else under the same name does not get what the other one got.
     let (gives, lets) = friends.iter().find(|friend| friend.id == id).map_or_else(Default::default, |friend| (friend.gives, friend.lets));
-    friends.retain(|friend| friend.name != name && friend.id != id);
-    friends.push(Friend { name: name.clone(), id, gives, lets });
+    let new = Friend { name: name.clone(), id, gives, lets };
+    match friends.iter_mut().find(|friend| friend.id == id) { Some(friend) => *friend = new, None => friends.push(new) }
     Ok(name)
+}
+
+/// Whether this one is there already, or can still be added.
+pub fn has_room(friends: &[Friend], id: &Key) -> bool {
+    friends.len() < MAX_FRIENDS || friends.iter().any(|friend| friend.id == *id)
 }
 
 /// The player and their friends, with everything computed that stays the same.
@@ -249,10 +293,13 @@ mod tests {
     #[test]
     fn the_choice_stays_with_the_person_and_not_with_the_name() {
         let (me, bob, eve) = (Identity::new(random()), Identity::new(random()), Identity::new(random()));
-        let lets = Rights([crate::hands::Right::Yes; 7]);
+        let lets = Rights([Right::Yes; crate::hands::ACTIONS.len()]);
         let mut friends = vec![Friend { gives: Some(Set::of([9])), lets, ..friend("Bob", &bob) }];
         add(&me, &mut friends, "Bobby", bob.id()).unwrap();
         assert_eq!(friends, [Friend { gives: Some(Set::of([9])), lets, ..friend("Bobby", &bob) }]);
+        // Somebody else gets neither the name nor what goes with it.
+        assert!(add(&me, &mut friends, "Bobby", eve.id()).is_err());
+        friends.clear();
         add(&me, &mut friends, "Bobby", eve.id()).unwrap();
         assert_eq!(friends, [friend("Bobby", &eve)]);
         let old: Friend = serde_json::from_str(&format!("{{\"name\":\"Bob\",\"id\":{:?}}}", [5; 32])).unwrap();
@@ -275,6 +322,8 @@ mod tests {
         assert_eq!(free_name(&friends, "Ada", &[3; 32]), "Ada");
         assert_eq!(free_name(&friends, "Bob", &[3; 32]), "Bob 3");
         assert_eq!(free_name(&friends, "Robert", &[2; 32]), "Bob 2");
+        assert_eq!(free_name(&friends, " Bob \u{200b}", &[3; 32]), "Bob 3", "as it is kept");
+        assert_eq!(free_name(&friends, "?!", &[3; 32]), "Friend");
     }
 
     #[test]
@@ -295,5 +344,27 @@ mod tests {
         assert_eq!(befriend(&me, &mut friends, " Bob ", &bob), Ok("Bob".into()));
         assert_eq!(befriend(&me, &mut friends, "Bobby", &bob), Ok("Bobby".into()));
         assert_eq!(friends.len(), 1, "the same code with a new name");
+        let eve = Code::Friend(Identity::new(random()).id()).write();
+        let before = friends.clone();
+        assert!(befriend(&me, &mut friends, "Bobby", &eve).is_err() && friends == before, "nobody takes the place of another one");
+    }
+
+    #[test]
+    fn a_profile_goes_from_0_9_0_to_here_and_back() {
+        // As 0.9.0 has written it.
+        let id = serde_json::to_string(&[5u8; 32]).unwrap();
+        let old = format!(r#"{{"name":"Bob","id":{id},"gives":null,"lets":["yes","off","off","off","off","off","ask"]}}"#);
+        let bob: Friend = serde_json::from_str(&old).unwrap();
+        assert_eq!((bob.lets.names(Right::Yes), bob.lets.names(Right::Ask)), (vec!["Lights"], vec!["Self-destruct"]));
+        // From before there were any.
+        assert!(!serde_json::from_str::<Friend>(&format!(r#"{{"name":"Bob","id":{id}}}"#)).unwrap().lets.any());
+        let mut more = bob.clone();
+        more.lets.0[15] = Right::Yes;
+        let now = serde_json::to_value(&more).unwrap();
+        assert_eq!(serde_json::from_value::<Friend>(now.clone()).unwrap(), more);
+        // 0.9.0 reads exactly seven, and nothing of the others.
+        #[derive(Deserialize)]
+        struct Before { lets: [Right; 7] }
+        assert_eq!(serde_json::from_value::<Before>(now).unwrap().lets, bob.lets.0[..7]);
     }
 }

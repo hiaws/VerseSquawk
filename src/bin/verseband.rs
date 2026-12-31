@@ -25,17 +25,20 @@ use verseband::codes::{fingerprint_text, read_short, short_text, Code, Key, Name
 use verseband::comms::{self, Act, Controls, Den, Event};
 use verseband::control::{self, Control};
 use verseband::drawers::{self, Given, Set, GROUPS, ITEMS};
-use verseband::fit::{About, Fit};
-use verseband::friends::{self, befriend, Friend, Identity};
+use verseband::fit::{About, Fit, HAND_OVER};
+use verseband::alias::{self, Named, Own};
+use verseband::friends::{self, Friend, Identity};
 use verseband::hands::{self, Deed, Gate, Outcome, Press, Right, Rights, ACTIONS};
 use verseband::mirror::Mirror;
-use verseband::model::{tidy, Choice, Intent, Net};
+use verseband::model::{tidy, Choice, Intent, Net, Team};
+use verseband::wing::Kind;
 use verseband::knock::Secret;
 use verseband::once::{self, Claim};
 use verseband::overture::{self, Step};
 use verseband::roster;
 use verseband::share::{self, Entry, Plan, Trust};
 use verseband::sighting::{attend, Ending, Game, Typed};
+use verseband::startup::{self, Startup};
 use verseband::switch::{By, Said, Switch, What};
 use verseband::vault::{self, ControlChoice, Part, Profile};
 use verseband::apps::{self, Running, Shelf};
@@ -54,6 +57,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ("/sound.js", "text/javascript; charset=utf-8", include_bytes!("../window/sound.js")),
     ("/window.js", "text/javascript; charset=utf-8", include_bytes!("../window/window.js")),
     ("/status.js", "text/javascript; charset=utf-8", include_bytes!("../window/status.js")),
+    ("/wing.js", "text/javascript; charset=utf-8", include_bytes!("../window/wing.js")),
     ("/people.js", "text/javascript; charset=utf-8", include_bytes!("../window/people.js")),
     ("/settings.js", "text/javascript; charset=utf-8", include_bytes!("../window/settings.js")),
     ("/hands.js", "text/javascript; charset=utf-8", include_bytes!("../window/hands.js")),
@@ -163,7 +167,6 @@ enum Ask {
     RemoveServer,
     /// Forgets what was set up for this net, or for all.
     Leave { net: Option<Net> },
-    Befriend { name: String, code: String },
     Unfriend { name: String },
     /// What this friend gets on IFF, by the places in the list of values. None is the standard. `agreed` says
     /// that the player held the button for it, which it takes to give more.
@@ -186,21 +189,30 @@ enum Ask {
     Drawers { on: bool },
     /// A new code for the squad. The old one opens nothing any more.
     NewCode,
-    /// Ask a member of the squad to be friends.
-    Ally { id: String },
+    /// Ask somebody in the squad or a stranger to be friends. A stranger gets the player's in-game handle with it, so
+    /// that came from a hold, as does the yes to a stranger.
+    Ally { net: Net, id: String },
     /// A yes to the number has to name it.
-    Answer { id: String, yes: bool, number: Option<String> },
+    Answer { net: Net, id: String, yes: bool, number: Option<String> },
     /// To a stranger, about forming a squad: "ask", "yes", "no" or "off". The first two came from a hold, and tell
     /// them the player's in-game handle.
     Overture { id: String, wish: String },
+    /// The player goes into this squad of the wing, or into none.
+    Join { squad: Option<Team> },
+    /// The same for somebody else. Only who leads can do it.
+    Move { ids: Vec<String>, squad: Option<Team> },
+    /// The player leads the squad and hands that over.
+    Lead { id: String },
+    /// Whether this member may put others into squads, too.
+    Allow { id: String, yes: bool },
+    /// The icon of a squad in the wing.
+    Sign { squad: Team, icon: Option<Kind> },
     /// Takes a member out of the squad, or all who are there and do not transmit.
     Remove { id: String },
     Silent,
     /// Does not show this stranger any more, or shows all again who were muted.
     Mute { id: String },
     Unmute,
-    /// Whether to show what strangers call themselves.
-    Callsigns { on: bool },
     /// The player's own telemetry for other programs on this computer.
     Mirror { on: bool },
     /// The API for other programs on this computer, and made-up players in it.
@@ -235,6 +247,8 @@ enum Ask {
     Minimize,
     Close,
     Pin { on: bool },
+    /// Whether Windows opens Verseband. Without a wish, only how it is now.
+    Startup { on: Option<bool> },
     /// The window fills the screen, or not any more.
     Full,
     Dock { on: bool },
@@ -262,14 +276,29 @@ fn asked(text: &str) -> Option<(usize, Ask)> {
     Some((site, serde_json::from_value(ask).ok()?))
 }
 
+type Called = (String, String);
+
+/// Who of the friends is there, and what they call themselves.
+fn called(all: &Value) -> Vec<Called> {
+    let text = |value: &Value| value.as_str().map(str::to_string);
+    all["contacts"].as_array().into_iter().flatten().filter(|one| one["lost"] != true).filter_map(|one| Some((text(&one["friend_name"])?, text(&one["callsign"])?))).collect()
+}
+
 /// What comes to the desk: from the page, and from the modules that run. With each comes the server that it is about.
 enum Job {
     Ask(Ask),
-    Friend { net: Net, terms: u64, friend: Friend },
+    /// The friends who are there, each with the name in the list and the callsign.
+    Names(Vec<Called>),
+    /// The game has said the player's own name.
+    Named(Named),
+    /// Gained by the uplink that began with this id of ours.
+    Friend { me: Option<Key>, friend: Friend },
     /// With the place in the squad, if it is still there, and whether the module was in one at all.
     Ended { net: Net, end: Result<String, String>, den: Option<Den>, been: bool },
     /// A transmission has begun: this is what the next start offers.
     OnAir,
+    /// The player is in the squad on this server now.
+    CameIn,
     /// A place in a squad that nobody wanted any more is given up.
     GaveUp,
     /// Another program connects with the terms that are in the window.
@@ -315,6 +344,8 @@ struct Asking {
     name: String,
     press: Press,
     deed: Deed,
+    /// What the player should know before they say yes.
+    why: Option<&'static str>,
     number: u64,
     until: Instant,
 }
@@ -363,6 +394,8 @@ enum ToWindow {
     Renew(PathBuf),
     /// The player has started the program again, and wants to see this one.
     Front,
+    /// The game has begun to send, and no uplink is on.
+    Game,
 }
 
 #[derive(Default)]
@@ -373,6 +406,8 @@ struct Options {
     no_api: bool,
     no_update_check: bool,
     home: Option<PathBuf>,
+    /// Windows has started it, so it stays out of the way.
+    at_login: bool,
 }
 
 impl Options {
@@ -389,6 +424,7 @@ impl Options {
                 "--no-api" => o.no_api = true,
                 "--no-update-check" => o.no_update_check = true,
                 "--home" => o.home = Some(value()?.into()),
+                startup::AT_LOGIN => o.at_login = true,
                 _ => return Err(bad()),
             }
         }
@@ -422,12 +458,14 @@ fn main() {
     }
     let events = EventLoopBuilder::<ToWindow>::with_user_event().build();
     let size = fitting(events.primary_monitor(), SIZE);
+    let at_login = matches!(&options, Ok(Options { at_login: true, .. }));
     let window = WindowBuilder::new()
         .with_title("Verseband")
         .with_window_icon(Icon::from_rgba(include_bytes!("../icon/verseband.rgba").to_vec(), 64, 64).ok())
         .with_inner_size(size)
         .with_min_inner_size(fitting(events.primary_monitor(), LEAST))
         .with_decorations(false)
+        .with_visible(!at_login)
         .with_background_color((19, 20, 22, 255))
         .build(&events)
         .expect("Windows can open a window");
@@ -458,6 +496,10 @@ fn main() {
         .with_url(HOME)
         .build(&window)
         .expect("this computer has the WebView2 runtime, as every Windows 11 has");
+    if at_login {
+        window.set_minimized(true);
+        window.set_visible(true);
+    }
 
     let own_home = matches!(&options, Ok(Options { home: Some(_), .. }));
     let (back, folder) = (events.create_proxy(), home.clone());
@@ -488,6 +530,7 @@ fn main() {
         };
         match event {
             Happened::WindowEvent { event: WindowEvent::CloseRequested, .. } => close(flow),
+            Happened::WindowEvent { event: WindowEvent::Focused(true), .. } => window.request_user_attention(None),
             // Also by a double click on the title, or by the keys of Windows.
             Happened::WindowEvent { event: WindowEvent::Resized(_), .. } => if full != window.is_maximized() {
                 full = !full;
@@ -498,9 +541,13 @@ fn main() {
             Happened::LoopDestroyed => {
                 vault::remove_addresses(); // the desk is not dropped
                 drop(only.take()); // else the new one would find the place taken
-                if let Some(program) = renewed.take() { let _ = std::process::Command::new(program).args(std::env::args_os().skip(1)).spawn(); }
+                if let Some(program) = renewed.take() { let _ = std::process::Command::new(program).args(std::env::args_os().skip(1).filter(|arg| arg != startup::AT_LOGIN)).spawn(); }
             }
+            // Only a few times: somebody who wants to play without it has seen it then.
+            Happened::UserEvent(ToWindow::Game) => window.request_user_attention(Some(tao::window::UserAttentionType::Informational)),
             Happened::UserEvent(ToWindow::Page(message)) => {
+                // Without the sound, somebody in another window would not know that they are asked.
+                if waits_for_player(&message) { window.request_user_attention(Some(tao::window::UserAttentionType::Critical)) }
                 let _ = page.evaluate_script(&format!("receive({message})"));
             }
             Happened::UserEvent(ToWindow::Wish(wish)) => {
@@ -508,9 +555,13 @@ fn main() {
                     let _ = page.evaluate_script(&format!("receive({})", json!({ "is": "intent", "intent": intent })));
                     return;
                 }
+                if let control::Window::Squad(at, squad) = wish {
+                    let _ = page.evaluate_script(&format!("receive({})", json!({ "is": "team", "site": at, "squad": squad, "by": null })));
+                    return;
+                }
                 if wish == control::Window::Show { show_only(&window) }
                 if let control::Window::Dock(on) = wish { dock(&window, on, &mut docked) }
-                let (what, on) = match wish { control::Window::Show => ("show", true), control::Window::Dock(on) => ("dock", on), control::Window::Pin(on) => ("pin", on), control::Window::Status(_) => return };
+                let (what, on) = match wish { control::Window::Show => ("show", true), control::Window::Dock(on) => ("dock", on), control::Window::Pin(on) => ("pin", on), control::Window::Status(_) | control::Window::Squad(..) => return };
                 let _ = page.evaluate_script(&format!("receive({})", json!({ "is": "window", "do": what, "on": on })));
             }
             Happened::UserEvent(ToWindow::Front) => {
@@ -533,6 +584,11 @@ fn main() {
                 }
                 Ask::Minimize => window.set_minimized(true),
                 Ask::Pin { on } => { raised = alarm && !on; keep_above(&window, on || alarm) }
+                Ask::Startup { on } => {
+                    let list = Startup::new();
+                    let problem = list.as_ref().and_then(|list| on.and_then(|on| list.turn(on).err()));
+                    let _ = page.evaluate_script(&format!("receive({})", json!({ "is": "startup", "on": list.map(|list| list.is_on()), "problem": problem })));
+                }
                 Ask::Full => if docked.is_none() { window.set_maximized(!window.is_maximized()) },
                 Ask::Dock { on } => dock(&window, on, &mut docked),
                 // Orders do not go through the queue: the desk is busy while the module runs.
@@ -544,14 +600,21 @@ fn main() {
                 Ask::StopAll => world.switches().iter().for_each(|switch| switch.halt(By::Window)),
                 Ask::Lend { net, terms } => if let Some(switch) = world.switch(site) { switch.grant(net, terms) },
                 Ask::NewCode => act(site, Act::NewCode),
-                Ask::Ally { id } => if let Some(id) = member(&id) { act(site, Act::Ally(id)) },
-                Ask::Answer { id, yes, number } => if let Some(id) = member(&id) { act(site, Act::Answer(id, yes, number)) },
+                Ask::Ally { net, id } => if let Some(id) = member(&id) { friendship(site, net, Act::Ally(id)) },
+                Ask::Answer { net, id, yes, number } => if let Some(id) = member(&id) { friendship(site, net, Act::Answer(id, yes, number)) },
                 Ask::Overture { id, wish } => {
                     let wish = match wish.as_str() { "ask" => Some(overture::Wish::Ask), "yes" => Some(overture::Wish::Yes), "bring" => Some(overture::Wish::Bring), "no" => Some(overture::Wish::No), "off" => Some(overture::Wish::CallOff), _ => None };
                     if let (Some(id), Some(wish)) = (member(&id), wish) { overture(site, id, wish) }
                 }
                 Ask::Remove { id } => if let Some(id) = member(&id) { act(site, Act::Remove(id)) },
                 Ask::Silent => act(site, Act::RemoveSilent),
+                Ask::Join { squad } => if let Some(switch) = world.switch(site) {
+                    if !switch.join(squad) { let _ = page.evaluate_script(&format!("receive({})", json!({ "is": "team", "site": site, "squad": switch.squad(), "by": null }))); }
+                },
+                Ask::Lead { id } => if let Some(id) = member(&id) { act(site, Act::Lead(id)) },
+                Ask::Allow { id, yes } => if let Some(id) = member(&id) { act(site, Act::Allow(id, yes)) },
+                Ask::Sign { squad, icon } => act(site, Act::Sign(squad, icon)),
+                Ask::Move { ids, squad } => act(site, Act::Move(ids.iter().filter_map(|id| member(id)).collect(), squad)),
                 // Not through the queue either: it changes nothing, so the module can go on.
                 Ask::Backup { password } => {
                     let (page, home, own) = (back.clone(), folder.clone(), own_home);
@@ -625,13 +688,13 @@ impl Updates {
             let mut watch = file.as_ref().is_none_or(|file| std::fs::read_to_string(file).map_or(true, |text| text.trim() != "off"));
             let (mut news, mut note, mut next) = (News::None, String::new(), std::time::Instant::now());
             let show = |news: &News, note: &str, watch: bool| {
-                let (text, yes, no) = match news {
-                    News::None => (String::new(), "", ""),
-                    News::Out(version) => (format!("Verseband {version} is out."), "Update now", "Download page"),
-                    News::Ready(package) => (format!("Version {} is ready. It disconnects you and starts again.", package.version), "Install", "Not now"),
-                    News::Failed(_, why) => (why.clone(), "Try again", "Download page"),
+                let (title, text, yes, no) = match news {
+                    News::None => ("", String::new(), "", ""),
+                    News::Out(version) => ("Update available", format!("Verseband {version} is out. You have {}.", update::MINE), "Update now", "Download page"),
+                    News::Ready(package) => ("Update ready", format!("Installing version {} disconnects you and starts Verseband again.", package.version), "Install", "Not now"),
+                    News::Failed(_, why) => ("Update failed", why.clone(), "Try again", "Download page"),
                 };
-                let _ = page.send_event(ToWindow::Page(json!({ "is": "update", "text": text, "yes": yes, "no": no, "watch": watch, "note": note, "mine": update::MINE })));
+                let _ = page.send_event(ToWindow::Page(json!({ "is": "update", "title": title, "text": text, "yes": yes, "no": no, "watch": watch, "note": note, "mine": update::MINE })));
             };
             loop {
                 let wait = if watch && !never { next.saturating_duration_since(std::time::Instant::now()) } else { AGAIN };
@@ -665,7 +728,7 @@ impl Updates {
                     },
                     (Wish::Yes, News::Out(version) | News::Failed(version, _)) => {
                         called_off.store(false, Ordering::SeqCst);
-                        let doing = |percent: u64| { let _ = page.send_event(ToWindow::Page(json!({ "is": "update", "text": format!("Downloading version {version}: {percent} %"), "yes": "", "no": "Cancel", "watch": watch, "note": "", "mine": update::MINE }))); };
+                        let doing = |percent: u64| { let _ = page.send_event(ToWindow::Page(json!({ "is": "update", "title": "Updating", "text": format!("Downloading version {version}: {percent} %"), "yes": "", "no": "Cancel", "watch": watch, "note": "", "mine": update::MINE }))); };
                         doing(0);
                         let mut shown = 0;
                         match update::prepare("verseband", &version, &called_off, |percent| if percent != shown { shown = percent; doing(percent) }) {
@@ -773,6 +836,12 @@ fn act(at: usize, act: Act) {
     if let Some(acts) = lock(&ACTS).get(&at) {
         let _ = acts.send(act);
     }
+}
+
+/// The same, or to the module among the strangers.
+fn friendship(at: usize, net: Net, what: Act) {
+    if net != Net::Stations { return act(at, what) }
+    if let Some(acts) = lock(&CALLS).get(&at) { let _ = acts.send(what); }
 }
 
 /// Hands it to the module among the strangers on this server, if one runs.
@@ -922,6 +991,8 @@ struct Desk {
     next: Option<Next>,
     /// The passphrase, if the player had to type it.
     typed: Typed,
+    /// Whether a friend gets that value. Only then the game's log is searched for it.
+    helmet: Arc<AtomicBool>,
     /// The page and API for this computer.
     local: Option<Local>,
     /// With the lock on its file.
@@ -931,6 +1002,8 @@ struct Desk {
     /// later it counts from the next start on, so that nothing opens in the middle of a connection.
     dev: bool,
     hands: Hands,
+    /// Whether the game is still about the same player.
+    own: Own,
     shelf: Shelf,
     /// The example app comes just now, or runs.
     getting: bool,
@@ -954,7 +1027,10 @@ impl Desk {
         let dev = FRIENDS && broken.is_none() && hands::is_allowed(&home);
         lock(&watched).hands = dev;
         let friends = watch::channel(known(&profile, dev)).0;
-        let mut desk = Desk { options, broken, home, profile, page, links: Vec::new(), at: 0, world, jobs, watched, next: None, typed: Arc::default(), local: None, control: None, friends, dev, hands: Hands::default(), shelf: Shelf::new(), getting: false, running: None };
+        let helmet = Arc::new(AtomicBool::new(share::gives_helmet(&profile)));
+        let own = Own::default();
+        own.is(profile.secret.filter(|_| FRIENDS).map(Identity::new), profile.own);
+        let mut desk = Desk { options, broken, home, profile, page, links: Vec::new(), at: 0, world, jobs, watched, next: None, typed: Arc::default(), helmet, own, local: None, control: None, friends, dev, hands: Hands::default(), shelf: Shelf::new(), getting: false, running: None };
         let known: Vec<String> = desk.profile.servers.keys().cloned().collect();
         for address in &known { desk.link_to(address); }
         if known.is_empty() { desk.add_link(""); }
@@ -984,7 +1060,6 @@ impl Desk {
         let switch = Switch::beside(self.world.changed.clone(), tell, move || lock(&watched).game.as_ref().is_some_and(share::has_game));
         let board = Board::default();
         board.know(&self.profile.friends);
-        board.hide_callsigns(self.profile.no_callsigns);
         switch.open(self.control.is_some());
         switch.intend(self.world.intent());
         self.world.add(Site { name: String::new(), address: String::new(), board: board.clone(), switch: Some(switch.clone()), gone: true });
@@ -1011,17 +1086,20 @@ impl Desk {
     fn work(mut self, inbox: Receiver<(usize, Job)>) {
         drop(Place::take(&self.home)); // takes away the address of the API that a crashed program has left
         std::thread::spawn({
-            let (watched, page, world) = (self.watched.clone(), self.page.clone(), self.world.clone());
-            move || watch_game(&watched, &page, &world)
+            let (watched, page, world, own, jobs) = (self.watched.clone(), self.page.clone(), self.world.clone(), self.own.clone(), self.jobs.clone());
+            move || watch_game(&watched, &page, &world, &own, &jobs)
         });
         for (at, job) in inbox {
             if at >= self.links.len() { continue }
             self.at = at;
             let ask = match job {
                 Job::Ask(ask) => ask,
-                Job::Friend { net, terms, friend } => { self.new_friend(net, terms, friend); continue }
+                Job::Names(all) => { self.names(&all); continue }
+                Job::Named(named) => { self.named(named); continue }
+                Job::Friend { me, friend } => { self.new_friend(me, friend); continue }
                 Job::Ended { net, end, den, been } => { self.ended(net, end, den, been); continue }
                 Job::OnAir => { self.remember(); continue }
+                Job::CameIn => { self.only_squad(); continue }
                 Job::GaveUp => { self.rested(); continue }
                 Job::Connect { net, terms } => { self.agree(net, terms, By::Other); continue }
                 Job::Hand { terms, friend, press, number, at } => { self.hand(terms, friend, press, number, at); continue }
@@ -1046,7 +1124,6 @@ impl Desk {
                 (_, Ask::Forget) => { self.forget(); Ok(()) }
                 (_, Ask::Mute { id }) => { if let Some(id) = member(&id) { self.links[self.at].board.mute(id) } Ok(()) }
                 (_, Ask::Unmute) => { self.links[self.at].board.unmute(); Ok(()) }
-                (_, Ask::Callsigns { on }) => { self.callsigns(on); Ok(()) }
                 (_, Ask::Less { on }) => { self.profile.less = on; self.keep(); Ok(()) }
                 (_, Ask::Sound { level, muted }) => { (self.profile.sound, self.profile.muted) = (level.min(100), muted); self.keep(); Ok(()) }
                 (_, Ask::Choose { net: of, choice }) => { net = Some(of); self.choose(of, choice) }
@@ -1064,14 +1141,13 @@ impl Desk {
                 (_, Ask::Control { on, port }) => { self.set_control(on, port); Ok(()) }
                 (_, Ask::Rekey) => { self.rekey(); Ok(()) }
                 (_, Ask::Example { wish }) => { self.example(wish); Ok(()) }
-                (_, Ask::Befriend { name, code }) => { self.befriend(&name, &code); Ok(()) }
                 (_, Ask::Unfriend { name }) => { self.unfriend(&name); Ok(()) }
                 (_, Ask::Give { name, values, lets, agreed }) => { self.give(&name, values.map(Set::of), lets, agreed); Ok(()) }
                 (_, Ask::Risk { on }) => { self.risk(on); Ok(()) }
                 (_, Ask::Press { name, press }) => { if self.look_again() { hand_over(at, Act::Press { name, press, at: Instant::now() }) } Ok(()) }
                 (_, Ask::Do { id }) => { self.do_it(id); Ok(()) }
                 (_, Ask::Refuse { id, never }) => { self.refuse(id, never); Ok(()) }
-                (_, Ask::Mine { id }) => { if let Some(id) = member(&id) { self.take_from(&id, |_| Right::Off) } Ok(()) }
+                (_, Ask::Mine { id }) => { if let Some(id) = member(&id) { self.take_from(&id, |_, _| Right::Off) } Ok(()) }
                 (_, Ask::Fine) => { self.hands.done.clear(); self.show_hands(); Ok(()) }
                 (_, Ask::Boom { again }) => { self.boom(again); Ok(()) }
                 (_, Ask::Restore { data, password }) => { self.restore(&data, &Zeroizing::new(password)); Ok(()) }
@@ -1098,7 +1174,7 @@ impl Desk {
         let callsign = self.profile.callsign.clone().or_else(|| self.profile.recall.first().map(|part| part.callsign.clone())).filter(|callsign| !callsign.is_empty());
         let recall: Vec<Value> = self.profile.recall.iter().filter(|part| part.live).filter_map(|part| Some(json!([self.links.iter().position(|link| link.address == part.server)?, part.net]))).collect();
         let last = self.profile.last.clone().filter(|last| self.profile.servers.contains_key(last));
-        self.say(json!({ "is": "start", "groups": groups, "rows": rows, "server": last, "callsign": callsign, "less": self.profile.less, "sound": self.profile.sound, "muted": self.profile.muted, "nocallsigns": self.profile.no_callsigns, "problem": self.broken, "recall": recall }));
+        self.say(json!({ "is": "start", "groups": groups, "rows": rows, "server": last, "callsign": callsign, "less": self.profile.less, "sound": self.profile.sound, "muted": self.profile.muted, "problem": self.broken, "recall": recall }));
         self.show_friends(None);
         self.show_mirror(None);
         self.say(json!({ "is": "key", "known": self.profile.control.hash.is_some() }));
@@ -1373,12 +1449,6 @@ impl Desk {
         self.say(json!({ "is": "control", "on": self.profile.control.on, "open": self.control.is_some(), "port": self.control_port(), "file": self.home.join("control.json").display().to_string(), "problem": problem }));
     }
 
-    fn callsigns(&mut self, on: bool) {
-        self.links.iter().for_each(|link| link.board.hide_callsigns(!on));
-        self.profile.no_callsigns = !on;
-        self.keep();
-    }
-
     fn me(&self) -> Option<Identity> {
         self.profile.secret.filter(|_| FRIENDS).map(Identity::new)
     }
@@ -1386,8 +1456,8 @@ impl Desk {
     fn show_friends(&self, problem: Option<String>) {
         let mut message = friends(&self.profile, problem);
         if self.dev {
-            let presses: Vec<Value> = Press::ALL.iter().map(|press| json!([press, press.name(), press.action()])).collect();
-            message["hands"] = json!({ "risk": self.profile.risk, "actions": ACTIONS, "presses": presses, "lets": self.profile.friends.iter().map(|friend| friend.lets).collect::<Vec<_>>() });
+            let presses: Vec<Value> = Press::all().map(|press| json!([press, press.name(), press.action()])).collect();
+            message["hands"] = json!({ "risk": self.profile.risk, "later": if self.profile.risk_later { &[][..] } else { &hands::LATER[..] }, "actions": ACTIONS, "presses": presses, "lets": self.profile.friends.iter().map(|friend| friend.lets).collect::<Vec<_>>() });
         }
         self.say(message);
     }
@@ -1414,22 +1484,22 @@ impl Desk {
     /// The player has held the button for it, or locks it for all friends.
     fn risk(&mut self, on: bool) {
         if on && !self.look_again() { return }
-        let before = std::mem::replace(&mut self.profile.risk, on);
+        let before = (std::mem::replace(&mut self.profile.risk, on), std::mem::replace(&mut self.profile.risk_later, on));
         let mut friends = self.profile.friends.clone();
-        // In both cases it begins with nothing.
-        friends.iter_mut().for_each(|friend| friend.lets = Rights::default());
+        // It begins with nothing, and locked it ends with nothing. Who only says yes to what came later keeps the rest.
+        if before != (true, false) || !on { friends.iter_mut().for_each(|friend| friend.lets = Rights::default()) }
         self.keep_friends(friends, None);
         // Not to be saved is no reason to keep it open, but one not to open it.
-        if on && !before && vault::load::<Profile>(&self.home.join("profile")).ok().flatten().is_none_or(|kept| !kept.risk) {
-            self.profile.risk = false;
+        if on && before != (true, true) && vault::load::<Profile>(&self.home.join("profile")).ok().flatten().is_none_or(|kept| !kept.risk || !kept.risk_later) {
+            (self.profile.risk, self.profile.risk_later) = before;
             self.show_friends(Some("This cannot be saved, so it stays locked.".into()));
         }
     }
 
-    fn take_from(&mut self, id: &Key, to: impl Fn(Right) -> Right) {
+    fn take_from(&mut self, id: &Key, to: impl Fn(usize, Right) -> Right) {
         let mut friends = self.profile.friends.clone();
         let Some(friend) = friends.iter_mut().find(|friend| friend.id == *id) else { return };
-        friend.lets = friend.lets.less(&Rights(friend.lets.0.map(to)));
+        friend.lets = friend.lets.less(&Rights(std::array::from_fn(|at| to(at, friend.lets.0[at]))));
         self.keep_friends(friends, None);
     }
 
@@ -1445,11 +1515,12 @@ impl Desk {
             _ if at.elapsed() > comms::STALE => Outcome::Late,
             _ if !self.hands.gate.pass(&friend, press, Instant::now()) || self.hands.asking.iter().any(|asking| asking.friend == friend) => Outcome::TooMany,
             _ => {
-                let deed = press.deed(&share::now_all(&game).1);
-                if right == Right::Yes { return self.trigger(deed, press, Hand::Friend { at: self.at, id: friend, name: found.name, number }) }
+                let values = share::now_all(&game).1;
+                let (deed, why) = (press.deed(&values), press.needs_asking(&values));
+                if right == Right::Yes && why.is_none() { return self.trigger(deed, press, Hand::Friend { at: self.at, id: friend, name: found.name, number }) }
                 self.hands.count += 1;
                 let id = self.hands.count;
-                self.hands.asking.push(Asking { id, at: self.at, friend, name: found.name, press, deed, number, until: Instant::now() + ASKED });
+                self.hands.asking.push(Asking { id, at: self.at, friend, name: found.name, press, deed, why, number, until: Instant::now() + ASKED });
                 self.later(id, ASKED);
                 self.show_hands();
                 Outcome::Asked
@@ -1491,8 +1562,8 @@ impl Desk {
         if let Hand::Friend { at, id, number, .. } | Hand::Asked { at, id, number, .. } = by { hand_over(at, Act::Handled { friend: id, number, outcome }) }
         self.say(json!({ "is": "pressed", "name": name, "asked": asked, "words": deed.words, "text": outcome.text(), "failed": !maybe }));
         match (press, &by) {
-            (Press::Destruct, Hand::Player) => if let Some(alarm) = &mut self.hands.alarm { alarm.note = Some(format!("Pressed again. {}", outcome.text())) },
-            (Press::Destruct, _) if maybe => {
+            (Press::DESTRUCT, Hand::Player) => if let Some(alarm) = &mut self.hands.alarm { alarm.note = Some(format!("Pressed again. {}", outcome.text())) },
+            (Press::DESTRUCT, _) if maybe => {
                 self.hands.count += 1;
                 self.hands.alarm = Some(Alarm { id: self.hands.count, name, asked, since: Instant::now(), note: None });
                 self.later(self.hands.count, ALARM);
@@ -1530,9 +1601,10 @@ impl Desk {
     }
 
     fn refuse(&mut self, id: u64, never: bool) {
-        let friend = self.hands.asking.iter().find(|asking| asking.id == id).map(|asking| asking.friend);
+        let friend = self.hands.asking.iter().find(|asking| asking.id == id).map(|asking| (asking.friend, asking.press));
         self.nobody_asks(|asking| asking.id == id, Outcome::No);
-        if let Some(friend) = friend.filter(|_| never) { self.take_from(&friend, |right| if right == Right::Ask { Right::Off } else { right }) }
+        // What was asked for may have been a "Yes" that still needed the player.
+        if let Some((friend, press)) = friend.filter(|_| never) { self.take_from(&friend, |at, right| if right == Right::Ask || at == press.action() { Right::Off } else { right }) }
     }
 
     /// These questions are over, and whoever asked gets to know.
@@ -1551,7 +1623,7 @@ impl Desk {
     /// stops it, and the page says so.
     fn boom(&mut self, again: bool) {
         if self.hands.alarm.is_none() { return }
-        if again { return self.trigger(Press::Destruct.deed(&[]), Press::Destruct, Hand::Player) }
+        if again { return self.trigger(Press::DESTRUCT.deed(&[]), Press::DESTRUCT, Hand::Player) }
         self.hands.alarm = None;
         let _ = self.page.send_event(ToWindow::Alarm(false));
         self.show_hands();
@@ -1559,7 +1631,7 @@ impl Desk {
 
     fn show_hands(&self) {
         let Hands { asking, done, alarm, .. } = &self.hands;
-        let asking: Vec<Value> = asking.iter().map(|a| json!({ "id": a.id, "name": a.name, "words": a.deed.words, "boom": a.press == Press::Destruct, "left": a.until.saturating_duration_since(Instant::now()).as_millis() as u64 })).collect();
+        let asking: Vec<Value> = asking.iter().map(|a| json!({ "id": a.id, "name": a.name, "words": a.deed.words, "boom": a.press == Press::DESTRUCT, "why": a.why, "left": a.until.saturating_duration_since(Instant::now()).as_millis() as u64 })).collect();
         // By the name that they have now.
         let done: Vec<Value> = done.iter().map(|done| {
             let name = self.profile.friends.iter().find(|friend| friend.id == done.friend).map_or_else(|| format!("{} (removed)", done.name), |friend| friend.name.clone());
@@ -1569,11 +1641,52 @@ impl Desk {
         self.say(json!({ "is": "hands", "asking": asking, "done": done, "alarm": alarm }));
     }
 
-    fn befriend(&mut self, name: &str, code: &str) {
+    /// Tells the player if one of them has another callsign than before.
+    fn names(&mut self, all: &[Called]) {
         let Some(me) = self.me() else { return };
-        let mut friends = self.profile.friends.clone();
-        let done = befriend(&me, &mut friends, name, code);
-        self.keep_friends(friends, done.err());
+        let mut save = false;
+        for (name, callsign) in all {
+            let Some(id) = self.profile.friends.iter().find(|friend| friend.name == *name).map(|friend| friend.id) else { continue };
+            let (news, new) = alias::look(&me, &mut self.profile.seen, &id, callsign);
+            if news { self.say(json!({ "is": "renamed", "name": name, "callsign": callsign })) }
+            save |= new;
+        }
+        if save { self.keep() }
+    }
+
+    /// The game says the player's own name for the first time, or another one. Then they are somebody else from now on,
+    /// and all uplinks end: what goes on would show that it is the same person.
+    fn named(&mut self, named: Named) {
+        match named {
+            Named::First(mark) => {
+                self.profile.own = Some(mark);
+                self.keep();
+            }
+            Named::Other if !self.own.is_other() => {} // done already
+            Named::Other => {
+                let mut new = self.profile.clone();
+                new.reroll();
+                let kept = vault::save(&self.home.join("profile"), &new).err();
+                self.become_other(new);
+                self.tell_friends();
+                self.show_friends(kept);
+                self.say(json!({ "is": "fresh" }));
+            }
+        }
+    }
+
+    /// With another id nothing goes on that has begun.
+    fn become_other(&mut self, new: Profile) {
+        self.everywhere(|desk| {
+            Net::ALL.into_iter().for_each(|net| desk.links[desk.at].switch.disconnect(net, By::Window));
+            desk.leave(None);
+        });
+        self.profile = new;
+        self.own.is(self.me(), self.profile.own);
+        self.everywhere(|desk| for net in Net::ALL {
+            desk.ready(net);
+            let _ = desk.offer(net); // the id is in place, whatever comes of this
+        });
     }
 
     fn unfriend(&mut self, name: &str) {
@@ -1585,6 +1698,7 @@ impl Desk {
     fn keep_friends(&mut self, friends: Vec<Friend>, problem: Option<String>) {
         let mut problem = problem;
         if problem.is_none() {
+            self.profile.seen.retain(|seen| friends.iter().any(|friend| friend.id == seen.id)); // nothing stays about others
             let old = std::mem::replace(&mut self.profile.friends, friends);
             if let Err(why) = vault::save(&self.home.join("profile"), &self.profile) {
                 let new = std::mem::replace(&mut self.profile.friends, old);
@@ -1651,7 +1765,7 @@ impl Desk {
         let gives = gives.map(Set::with_handle);
         friend.gives = friend.gets();
         let standards = self.standards();
-        let lets = lets.filter(|_| open).unwrap_or(friend.lets);
+        let lets = allowed(&self.profile, true, lets.filter(|_| open).unwrap_or(friend.lets));
         if !agreed && (lets.adds(&friend.lets) || adds(friend.gives, gives, &standards)) {
             // The page did not know the newest state. What it wanted to take away is still taken away.
             let before = (friend.gives, friend.lets);
@@ -1672,16 +1786,20 @@ impl Desk {
     /// The modules that run go on with the new list. Without friends there is nobody on the IFF net.
     fn tell_friends(&self) {
         self.friends.send_replace(known(&self.profile, self.dev));
+        self.helmet.store(share::gives_helmet(&self.profile), Ordering::Relaxed);
         if self.profile.friends.is_empty() {
             self.links.iter().for_each(|link| link.switch.disconnect(Net::Iff, By::Itself));
         }
     }
 
     /// Both have compared the number, on the Tacnet.
-    fn new_friend(&mut self, net: Net, terms: u64, friend: Friend) {
-        if self.links[self.at].seats[net as usize].running != Some(terms) { return }
-        let (Some(me), mut friends) = (self.me(), self.profile.friends.clone()) else { return };
-        let done = friends::add(&me, &mut friends, &friend.name, friend.id);
+    /// Also if the uplink has ended in the meantime: the other one has us on their list already. Only an id that is no
+    /// longer ours has no friends.
+    fn new_friend(&mut self, mine: Option<Key>, friend: Friend) {
+        let Some(me) = self.me().filter(|me| Some(me.id()) == mine) else { return };
+        let mut friends = self.profile.friends.clone();
+        let name = friends::free_name(&friends, &friend.name, &friend.id);
+        let done = friends::add(&me, &mut friends, &name, friend.id);
         self.keep_friends(friends, done.err());
     }
 
@@ -1690,16 +1808,9 @@ impl Desk {
         let result = file.and_then(|file| backup::read(&file, password)).and_then(|backup| {
             let mut new = self.profile.clone();
             (new.secret, new.friends) = (Some(backup.secret).filter(|_| FRIENDS), backup.friends.iter().map(|friend| Friend { lets: Rights::default(), ..friend.clone() }).collect());
+            (new.seen, new.own) = (Vec::new(), None); // another id of ours makes other marks
             vault::save(&self.home.join("profile"), &new)?;
-            self.everywhere(|desk| {
-                Net::ALL.into_iter().for_each(|net| desk.links[desk.at].switch.disconnect(net, By::Window));
-                desk.leave(None);
-            });
-            self.profile = new;
-            self.everywhere(|desk| for net in Net::ALL {
-                desk.ready(net);
-                let _ = desk.offer(net); // the backup is in place, whatever comes of this
-            });
+            self.become_other(new);
             Ok(())
         });
         let (text, failed) = match result {
@@ -1724,8 +1835,26 @@ impl Desk {
             self.links[self.at].switch.withdraw(net);
             self.links[self.at].switch.revoke(net);
             self.say(json!({ "is": "left", "net": net }));
+            if net == Net::Tacnet { self.join(None) }
         }
         self.rest();
+    }
+
+    /// One squad at a time, on all servers together. The one on another server ends only now, so that a wrong code
+    /// does not cost it.
+    fn only_squad(&mut self) {
+        let here = self.at;
+        if self.links[here].seats[Net::Tacnet as usize].running.is_none() { return } // stopped again in the meantime
+        let mut left = Vec::new();
+        self.everywhere(|desk| {
+            let link = &desk.links[desk.at];
+            let seat = &link.seats[Net::Tacnet as usize];
+            if desk.at == here || seat.plan.is_none() { return }
+            if seat.running.is_some() || seat.den.is_some() { left.push(desk.profile.name(&link.address)) }
+            link.switch.disconnect(Net::Tacnet, By::Window);
+            desk.leave(Some(Net::Tacnet));
+        });
+        for name in left { self.say(json!({ "is": "note", "text": format!("You left your squad on {name}.") })) }
     }
 
     /// Nothing is set up and nothing runs: then the game is left alone, too.
@@ -1880,19 +2009,27 @@ impl Desk {
         }
     }
 
+    /// The player's squad in the wing, which begins anew with every other one.
+    fn join(&self, squad: Option<Team>) {
+        self.links[self.at].switch.put(squad);
+        self.say(json!({ "is": "team", "squad": squad, "by": null }));
+    }
+
     fn enter(&mut self, server: Server, code: &str) -> Result<(), String> {
         let code = code.trim();
+        let mut wing = None;
         let entry = match (read_short(code), code) {
             (_, "") => Ok(Entry::New),
             (Some((squad, secret)), _) => Ok(Entry::Code { squad, secret: Secret::Short(secret) }),
             _ if !code.contains('.') => Err("A squad code has nine letters and digits, such as K7M2Q-83TF.".to_string()),
             _ => match Code::read(code) {
-                Ok(Code::Invite(_, squad, secret)) => Ok(Entry::Code { squad, secret: Secret::Long(secret) }),
+                Ok(Code::Invite(_, squad, secret, into)) => { wing = into; Ok(Entry::Code { squad, secret: Secret::Long(secret) }) }
                 Ok(_) => Err("This is no invite to a squad.".into()),
                 Err(why) => Err(why),
             },
         };
         self.leave(Some(Net::Tacnet));
+        self.join(wing);
         let Some(callsign) = self.profile.callsign.clone() else { return Ok(()) };
         self.links[self.at].seats[Net::Tacnet as usize].plan = Some(Plan::new(Net::Tacnet, server, entry?, callsign, self.profile.wants(&self.links[self.at].address, Net::Tacnet), &self.profile)?);
         self.offer(Net::Tacnet)
@@ -1953,7 +2090,7 @@ impl Desk {
         let (Some(plan), None) = (&seat.plan, seat.running) else { return Ok(()) };
         if net == Net::Iff && self.profile.friends.is_empty() { return Ok(()) }
         // One connection to the game is enough for all nets.
-        let game = lock(&self.watched).game.get_or_insert_with(|| attend(self.options.game_port, self.options.game.clone(), self.typed.clone())).clone();
+        let game = lock(&self.watched).game.get_or_insert_with(|| attend(self.options.game_port, self.options.game.clone(), self.typed.clone(), self.helmet.clone(), self.own.clone())).clone();
         let terms = terms(plan, api, &game);
         let squad = match &plan.entry { Entry::Code { squad, .. } | Entry::Back(squad) if net == Net::Tacnet => Some(String::from_utf8_lossy(squad).into_owned()), _ => None };
         let id = switch.offer(plan);
@@ -2004,26 +2141,31 @@ impl Desk {
     fn start(&mut self, plan: Plan, game: watch::Receiver<Game>, terms: u64, den: Option<(Server, Den)>) -> Result<(), (String, Option<(Server, Den)>)> {
         // Another program can have the port, or the terminal client the API. That is no reason to stay off the net.
         if let Err(why) = self.open_local() { self.show_api(Some(why)) }
-        let (page, jobs, net, at) = (self.page.clone(), self.jobs.clone(), plan.net, self.at);
+        let (page, jobs, net, at, me) = (self.page.clone(), self.jobs.clone(), plan.net, self.at, self.me().map(|me| me.id()));
         let been = Arc::new(AtomicBool::new(false));
         let came_in = been.clone();
         let silent = AtomicBool::new(true);
+        let last = Mutex::new(Vec::new());
         let bridge = self.links[self.at].bridge.clone();
         let meeting = bridge.clone();
         let (switch, world) = (self.links[self.at].switch.clone(), self.world.clone());
         let tell = Box::new(move |event| {
             switch.hear(net, terms, &event);
             lock(&meeting).hear(at, net, &event);
-            // The others do not go on either: nobody is left who could tell them anything new.
-            if event == Event::GameOver { switch.halt(By::Itself) }
+            if event == Event::GameOver { switch.game_over() }
+            if let Event::Moved { squad, .. } = &event { switch.assign(*squad) }
             match &event {
                 // Only the start of a transmission counts: who ends one net after the other gets all of them back.
                 Event::Sent { .. } => if silent.swap(false, Ordering::SeqCst) { drop(jobs.send((at, Job::OnAir))) },
                 Event::Cut | Event::GameOver => { silent.store(true, Ordering::SeqCst); if net == Net::Iff { drop(jobs.send((at, Job::Silent))) } }
-                Event::Paused if net == Net::Iff => drop(jobs.send((at, Job::Silent))),
-                Event::Door { .. } => came_in.store(true, Ordering::SeqCst),
+                Event::Away(true) => drop(jobs.send((at, Job::Silent))),
+                Event::Door { .. } => if !came_in.swap(true, Ordering::SeqCst) { drop(jobs.send((at, Job::CameIn))) },
                 Event::Hand { friend, press, number, at: when } => drop(jobs.send((at, Job::Hand { terms, friend: *friend, press: *press, number: *number, at: *when }))),
-                Event::Friend(friend) => drop(jobs.send((at, Job::Friend { net, terms, friend: friend.clone() }))),
+                Event::Group(all) => {
+                    let (now, mut last) = (called(all), lock(&last));
+                    if *last != now { last.clone_from(&now); drop(jobs.send((at, Job::Names(now)))) }
+                }
+                Event::Friend(friend) => drop(jobs.send((at, Job::Friend { me, friend: friend.clone() }))),
                 _ => {}
             }
             if let (Event::Group(_), true) = (&event, world.has_demo()) { return } // `watch_game` shows those
@@ -2064,7 +2206,10 @@ impl Desk {
                 RUNS.fetch_add(1, Ordering::SeqCst); // the window does not close without giving it up
                 seat.den = Some((plan.server.clone(), den));
             }
-            (Some(plan), None) if !seat.fresh && (been || matches!(plan.entry, Entry::Back(_))) => plan.entry = Entry::New,
+            (Some(plan), None) if !seat.fresh && (been || matches!(plan.entry, Entry::Back(_))) => {
+                plan.entry = Entry::New;
+                if net == Net::Tacnet { self.join(None) }
+            }
             (plan, Some(den)) => {
                 // The server is that of the new plan, if there is one. A place at another one runs out by itself.
                 RUNS.fetch_add(1, Ordering::SeqCst);
@@ -2095,7 +2240,7 @@ impl Desk {
 
 /// The terms for the page. It speaks of friends, the squad and strangers, and not of nets.
 fn terms(plan: &Plan, api: Option<u16>, game: &watch::Receiver<Game>) -> Vec<Value> {
-    let start = "One hold starts everything that is ready: friends, squad and strangers. If the game does not run yet, that waits for it, for up to 2 minutes. Something new after that needs one more click.";
+    let start = "One hold starts everything that is ready: friends, squad and strangers. If the game does not run yet, squad and strangers wait for it, for up to 2 minutes. Something new after that needs one more click.";
     let terms = share::terms(plan, api, &share::now_words(game, plan, None), &[], start, "Click \"Stop uplink\", or close this window. That ends it for everybody.");
     terms.iter().skip(1).map(|(head, lines)| json!({ "head": head, "lines": lines.iter().map(|line| plainly(line)).collect::<Vec<_>>() })).collect()
 }
@@ -2134,7 +2279,11 @@ fn said(what: Said) -> Value {
 /// The friends as all others here get to know them: what they may do in the player's game is only there with
 /// the file and the player's yes to the risk.
 fn known(profile: &Profile, dev: bool) -> Vec<Friend> {
-    profile.friends.iter().map(|friend| Friend { lets: if dev && profile.risk { friend.lets } else { Rights::default() }, ..friend.clone() }).collect()
+    profile.friends.iter().map(|friend| Friend { lets: allowed(profile, dev, friend.lets), ..friend.clone() }).collect()
+}
+
+fn allowed(profile: &Profile, dev: bool, lets: Rights) -> Rights {
+    match (dev && profile.risk, profile.risk_later) { (false, _) => Rights::default(), (true, false) => lets.as_before(), (true, true) => lets }
 }
 
 /// Hands it to the module on IFF of this server, if one runs.
@@ -2149,15 +2298,31 @@ fn adds(before: Option<Set>, after: Option<Set>, standards: &[Set]) -> bool {
 
 /// Who is there, from all nets.
 fn everybody(all: &Value) -> Value {
-    json!({ "is": "contacts", "demo": all["demo"], "contacts": all["contacts"], "nets": all["nets"] })
+    json!({ "is": "contacts", "demo": all["demo"], "contacts": all["contacts"], "nets": all["nets"], "squad": all["me"]["squad"] })
 }
 
-/// The list, and the player's own code for their friends.
+/// The list, and what each of them gets.
 fn friends(profile: &Profile, problem: Option<String>) -> Value {
     let names: Vec<&str> = profile.friends.iter().map(|friend| friend.name.as_str()).collect();
-    let code = profile.secret.filter(|_| FRIENDS).map(|secret| Code::Friend(Identity::new(secret).id()).write());
     let gives: Vec<Option<Vec<usize>>> = profile.friends.iter().map(|friend| friend.gets().map(|set| set.all().collect())).collect();
-    json!({ "is": "friends", "possible": FRIENDS, "names": names, "gives": gives, "code": code, "problem": problem })
+    json!({ "is": "friends", "possible": FRIENDS, "names": names, "gives": gives, "problem": problem })
+}
+
+/// The same invite, but into each squad of the wing.
+fn into(invite: &str) -> Value {
+    let Ok(Code::Invite(server, name, secret, _)) = Code::read(invite) else { return Value::Null };
+    let one = |squad: Team| (json!(squad).as_str().unwrap_or_default().to_string(), json!(Code::Invite(server.clone(), name, secret, Some(squad)).write()));
+    Value::Object(Team::ALL.into_iter().map(one).collect())
+}
+
+/// Whether this is about a friend or a squad, and only the player can go on with it. Then the taskbar blinks.
+fn waits_for_player(message: &Value) -> bool {
+    let step = message["step"].as_str().unwrap_or_default();
+    match message["is"].as_str() {
+        Some("befriend") => matches!(step, "wants" | "compare"),
+        Some("overture") => matches!(step, "wants" | "invites" | "agreed"),
+        _ => false,
+    }
 }
 
 /// What the page gets to know of it. The passphrase for the API is not among it.
@@ -2165,10 +2330,10 @@ fn message(event: Event) -> Option<Value> {
     Some(match event {
         Event::Met(about) => {
             let fit = about.map(|about| match About::client().fits(&about) { Fit::Good => "good", Fit::WeAreOld(_) => "app", Fit::TheyAreOld(_) => "server" });
-            json!({ "is": "met", "version": about.map(|about| about.number()), "fit": fit })
+            json!({ "is": "met", "version": about.map(|about| about.number()), "fit": fit, "hands_over": about.is_some_and(|about| about.can(HAND_OVER)) })
         }
         Event::Ready => json!({ "is": "ready" }),
-        Event::Door { code, invite, closed } => json!({ "is": "door", "code": code, "invite": invite, "closed": closed }),
+        Event::Door { code, invite, closed } => json!({ "is": "door", "code": code, "invite": invite, "into": into(&invite), "closed": closed }),
         Event::Crew(others) => json!({ "is": "crew", "others": others }),
         Event::Entered => json!({ "is": "entered" }),
         Event::Wrong => json!({ "is": "wrong" }),
@@ -2183,7 +2348,7 @@ fn message(event: Event) -> Option<Value> {
         Event::Here(name) => json!({ "is": "here", "name": name }),
         Event::Faded(name) => json!({ "is": "signal", "name": name }),
         Event::Gone { name, dropped } => json!({ "is": "gone", "name": name, "dropped": dropped }),
-        Event::Ally { id, name, sight } => {
+        Event::Ally { id, name, handle, sight } => {
             let (step, number, text) = match sight {
                 Sight::Asked => ("asked", None, None),
                 Sight::Wants => ("wants", None, None),
@@ -2192,7 +2357,7 @@ fn message(event: Event) -> Option<Value> {
                 Sight::Done(_) => ("done", None, Some(format!("{name} is your friend now. From now on you see each other on every shard."))),
                 Sight::Over(why) => ("over", None, Some(why.to_string())),
             };
-            json!({ "is": "befriend", "id": data_encoding::BASE64URL_NOPAD.encode(&id), "name": name, "step": step, "number": number, "text": text })
+            json!({ "is": "befriend", "id": data_encoding::BASE64URL_NOPAD.encode(&id), "name": name, "handle": handle, "step": step, "number": number, "text": text })
         }
         Event::Overture { id, name, step } => {
             let (step, handle, code, text) = match step {
@@ -2208,7 +2373,9 @@ fn message(event: Event) -> Option<Value> {
             json!({ "is": "overture", "id": data_encoding::BASE64URL_NOPAD.encode(&id), "name": name, "step": step, "handle": handle, "code": code, "text": text })
         }
         Event::Note(text) => json!({ "is": "note", "text": text }),
+        Event::Moved { squad, by } => json!({ "is": "team", "squad": squad, "by": by }),
         Event::NoGame => json!({ "is": "nogame" }),
+        Event::Away(on) => json!({ "is": "away", "on": on }),
         Event::Paused => json!({ "is": "paused", "seconds": share::RETURN.as_secs() }),
         Event::Resumed => json!({ "is": "resumed" }),
         Event::GameOver => json!({ "is": "gameover" }),
@@ -2218,11 +2385,12 @@ fn message(event: Event) -> Option<Value> {
 }
 
 /// Tells the page which vehicle the player controls, for the colours, and what a message would say now.
-fn watch_game(watched: &Mutex<Watched>, page: &EventLoopProxy<ToWindow>, world: &World) {
+fn watch_game(watched: &Mutex<Watched>, page: &EventLoopProxy<ToWindow>, world: &World, own: &Own, jobs: &Sender<(usize, Job)>) {
     let (mut shown, mut clients) = (Value::Null, None);
-    let (mut readings, mut looks) = (Value::Null, 0u32);
+    let (mut readings, mut looks, mut there) = (Value::Null, 0u32, false);
     loop {
         std::thread::sleep(Duration::from_millis(250));
+        if let Some(named) = own.named() { drop(jobs.send((0, Job::Named(named)))) }
         let (game, listen, open, hands) = { let now = lock(watched); (now.game.clone(), now.mirror.as_ref().map(Mirror::clients), now.drawers, now.hands) };
         if listen != clients {
             clients = listen;
@@ -2240,9 +2408,11 @@ fn watch_game(watched: &Mutex<Watched>, page: &EventLoopProxy<ToWindow>, world: 
             }
         }
         let Some(game) = game else {
-            shown = Value::Null;
+            (shown, there) = (Value::Null, false);
             continue;
         };
+        let before = std::mem::replace(&mut there, share::has_game(&game));
+        if there && !before && RUNS.load(Ordering::SeqCst) == 0 && page.send_event(ToWindow::Game).is_err() { return }
         // Why there is no game, if there is none.
         let ended = match &*game.borrow() { Game::Ended(ending) => Some(*ending), _ => None };
         let own = share::own_vehicle(&game);
@@ -2253,7 +2423,7 @@ fn watch_game(watched: &Mutex<Watched>, page: &EventLoopProxy<ToWindow>, world: 
             "signal": matches!(&*game.borrow(), Game::Playing(_, at) if at.elapsed() < share::GAME_SILENT),
             "shard": share::shard(&game).is_some(), // which one it is does not leave the program
             "mine": mine(&game),
-            "game": share::has_game(&game),
+            "game": there,
             "ended": ended.map(Ending::text),
             "brief": ended.map(Ending::brief),
             "ask": matches!(ended, Some(Ending::NoPassphrase | Ending::WrongPassphrase)),

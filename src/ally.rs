@@ -141,6 +141,11 @@ impl Ally {
         self.talk.as_ref().map(|talk| talk.with)
     }
 
+    /// Whether somebody waits for our player's first yes or no.
+    pub fn is_question(&self) -> bool {
+        self.talk.as_ref().is_some_and(|talk| !talk.first && !talk.taken)
+    }
+
     /// Our player wants this member as a friend.
     pub fn ask(&mut self, me: &Key, with: Key) -> Said {
         if self.talk.is_some() {

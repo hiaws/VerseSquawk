@@ -181,7 +181,7 @@ mod tests {
     fn everything_that_can_be_sent_is_marked() {
         let craft = Craft { hull: Some(1), shields: vec![1], hydrogen: Some(1), quantum: Some(1), mode: Some(Mode::Nav), decoys: Some(1), noise: Some(1), warnings: vec![System::Power], destination: Some("a".into()), eta_s: Some(1) };
         let condition = Condition { hp: Some(1), role: Some(Role::Pilot), alert: Some(Alert::Fire), craft: Some(craft) };
-        let beacon = Beacon { callsign: "a".into(), handle: Some("a".into()), ship: Some("a".into()), place: Some("a".into()), status: Some(Status::Flying), condition: Some(condition), intent: None, shard: None };
+        let beacon = Beacon { callsign: "a".into(), handle: Some("a".into()), ship: Some("a".into()), place: Some("a".into()), status: Some(Status::Flying), condition: Some(condition), intent: None, shard: None, squad: None };
         fn names(value: &serde_json::Value, before: &str, all: &mut Vec<String>) {
             match value {
                 serde_json::Value::Object(parts) => parts.iter().for_each(|(name, value)| names(value, &format!("{before}{name}."), all)),

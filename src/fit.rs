@@ -28,7 +28,13 @@ pub struct About {
     pub part: Part,
     pub version: Version,
     oldest: [Version; 3],
+    /// What a server can do that not all of them can, one bit each. One that says nothing about it can do none of it,
+    /// and gets no message that it does not know, because it would hang up.
+    can: u8,
 }
+
+/// Who leads a squad can hand that over, and say who is next in line.
+pub const HAND_OVER: u8 = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fit {
@@ -41,7 +47,7 @@ pub enum Fit {
 impl About {
     /// `version` is the program's own: a server has another one than the library.
     pub fn new(part: Part, version: &str) -> About {
-        About { part, version: update::numbers(version).unwrap_or_default(), oldest: OLDEST }
+        About { part, version: update::numbers(version).unwrap_or_default(), oldest: OLDEST, can: if part == Part::Server { HAND_OVER } else { 0 } }
     }
 
     pub fn client() -> About {
@@ -54,9 +60,19 @@ impl About {
         About { oldest: [oldest; 3], ..self }
     }
 
+    pub fn can(&self, what: u8) -> bool {
+        self.can & what == what
+    }
+
+    /// As a server before 0.10 that says nothing about it. Only tests need that.
+    #[doc(hidden)]
+    pub fn unable(self) -> About {
+        About { can: 0, ..self }
+    }
+
     pub fn write(&self) -> Vec<u8> {
         let numbers = [self.version].into_iter().chain(self.oldest).flatten().flat_map(u32::to_be_bytes);
-        std::iter::once(self.part as u8).chain(numbers).collect()
+        std::iter::once(self.part as u8).chain(numbers).chain([self.can]).collect()
     }
 
     /// None from one that says nothing, or something that we do not know. A later version may say more.
@@ -65,7 +81,7 @@ impl About {
         let part = [Part::Client, Part::Server, Part::Receiver].into_iter().find(|known| *known as u8 == *part)?;
         let mut numbers = rest.get(..48)?.chunks_exact(4).map(|n| u32::from_be_bytes([n[0], n[1], n[2], n[3]]));
         let mut version = || [0; 3].map(|_: u32| numbers.next().unwrap_or_default());
-        Some(About { part, version: version(), oldest: [version(), version(), version()] })
+        Some(About { part, version: version(), oldest: [version(), version(), version()], can: rest.get(48).copied().unwrap_or_default() })
     }
 
     pub fn fits(&self, other: &About) -> Fit {
@@ -110,9 +126,10 @@ mod tests {
     fn what_is_said_arrives_and_nonsense_does_not() {
         let about = About::new(Part::Server, "1.20.300").needing([4, 5, 6]);
         let said = about.write();
-        assert_eq!((said.len(), About::read(&said)), (49, Some(about)));
+        assert_eq!((said.len(), About::read(&said)), (50, Some(about)));
         assert_eq!(About::read(&[&said[..], b"more"].concat()), Some(about), "a later version may say more");
-        for cut in 0..said.len() { assert_eq!(About::read(&said[..cut]), None) }
+        assert_eq!((About::read(&said[..49]), about.can(HAND_OVER), about.unable().can(HAND_OVER)), (Some(about.unable()), true, false), "0.9.0 ends there");
+        for cut in 0..49 { assert_eq!(About::read(&said[..cut]), None) }
         assert_eq!(About::read(&[9; 49]), None);
     }
 }

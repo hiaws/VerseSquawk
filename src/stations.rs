@@ -277,7 +277,7 @@ mod tests {
         fn says(&mut self, room: &Group) -> Vec<u8> {
             self.number += 1;
             let beacon = Beacon { callsign: format!("{}", self.number), ..Beacon::default() };
-            self.visit.seal(room, &self.session, &Message::State(State { number: self.number, time_ms: 1, mark: random(), for_friends: vec![], beacon, also: None })).unwrap()
+            self.visit.seal(room, &self.session, &Message::State(State { signs: Default::default(), number: self.number, time_ms: 1, mark: random(), for_friends: vec![], beacon, also: None })).unwrap()
         }
     }
 

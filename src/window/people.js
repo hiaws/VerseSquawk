@@ -44,7 +44,7 @@ function nice(text, at) {
 }
 function facts(m, net) {
   const c = m.condition ?? {}, k = c.craft ?? {}, some = (name, v, unit = '') => v === undefined || v === null || v === '' ? [] : [[name, v + unit]], sides = ['front', 'back', 'left', 'right'];
-  return [...some('Name in the game', m.handle ?? (net === 'stations' ? 'Never sent' : 'Not sent')), ...some('Callsign', m.callsign !== m.name ? m.callsign : ''), ...some('Status they set', intentText(plain(m.intent))), ...some('Shard', { same: 'Same as yours', different: 'Different from yours' }[m.shard]), ...some('Distance', distance(m)), ...some('Health', c.hp), ...some('Seat', c.role && c.role !== 'unknown' ? start(c.role) : ''), ...some('Hull', k.hull),
+  return [...some('Name in the game', m.handle ?? (net === 'stations' ? 'Never sent' : 'Not sent')), ...some('Callsign', m.callsign !== m.name ? m.callsign : ''), ...some('Squad', m.group && wing() ? teamName(inTeam(m)) : ''), ...some('Status they set', intentText(plain(m.intent))), ...some('Shard', { same: 'Same as yours', different: 'Different from yours' }[m.shard]), ...some('Distance', distance(m)), ...some('Health', c.hp), ...some('Seat', c.role && c.role !== 'unknown' ? start(c.role) : ''), ...some('Hull', k.hull),
     ...(k.shields?.length ? [['Shields', k.shields.length > 1 ? k.shields.map((n, i) => `${sides[i]} ${n}`).join(', ') : k.shields[0]]] : []), ...some('Hydrogen', k.hydrogen, ' %'), ...some('Quantum fuel', k.quantum, ' %'), ...some('Mode', k.mode), ...some('Decoys', k.decoys), ...some('Noise', k.noise),
     ...(k.warnings?.length ? [['Warning lights', k.warnings.join(', ')]] : []), ...some('Jumps to', k.destination && k.destination + (k.eta_s ? `, in ${span(k.eta_s)}` : '')), ...some('Heard', m.absent ? '' : age(m) < 3 ? 'Just now' : `${ago(age(m))} ago`)];
 }
@@ -54,13 +54,13 @@ function facts(m, net) {
 const button = (textContent, onclick, set = {}) => make('button', { type: 'button', className: 'key', textContent, onclick, ...set });
 const heading = (text, ...right) => make('div', { className: 'bar' }, make('h2', { className: 'cap', textContent: text }), ...right);
 function people() {
-  if (!adv.secs) { adv.secs = Object.fromEntries(NETS.map((net) => { const count = make('span'), key = button('', () => { tell('unmute'); Sound.play('relay', .4); }, { hidden: true }), list = make('div'), note = make('p'), e = make('section', {}, heading(WHO[net], count, key), list, note); return [net, { e, count, key, list, note }]; })); $('people').replaceChildren(...NETS.map((net) => adv.secs[net].e)); }
+  if (!adv.secs) { adv.secs = Object.fromEntries(NETS.map((net) => { const count = make('span'), key = button('', () => { tell('unmute'); Sound.play('relay', .4); }, { hidden: true }), list = make('div'), note = make('p'), top = heading(WHO[net], count, key), e = make('section', {}, top, list, note); top.prepend(icon(GROUP[net])); e.dataset.net = net; return [net, { e, count, key, list, note }]; })); $('people').replaceChildren(...NETS.map((net) => adv.secs[net].e)); }
   const seen = new Set(), shown = on() || s.demo;
   for (const net of NETS) {
     const sec = adv.secs[net], here = shown ? inColumn(net) : [], quiet = net === 'iff' ? 0 : s.nets[net]?.silent ?? 0, muted = net === 'stations' ? s.nets[net]?.muted ?? 0 : 0;
     const all = net === 'iff' && !s.demo ? s.friends.map((name) => here.find((m) => m.friend_name === name) ?? { id: name, name, friend_name: name, friend: true, absent: true, nets: [], age_s: 0 }).sort((a, b) => !!a.absent - !!b.absent || !!trouble(b) - !!trouble(a)) : here;
     write(sec.count, [shown && `${here.filter((m) => !m.lost).length + quiet + muted} here`, here.some((m) => m.lost) && `${here.filter((m) => m.lost).length} disconnected`, quiet && `${quiet} silent`, muted && `${muted} muted`].filter(Boolean).join(', ')); sec.key.hidden = !muted; write(sec.key, 'Show muted');
-    write(sec.note, all.length ? '' : net === 'iff' ? 'No friends yet. Add one in the main window.' : shown ? 'Nobody here.' : 'Nobody while the uplink is off.');
+    write(sec.note, all.length ? '' : net === 'iff' ? 'No friends yet. Click a name in the squad or among strangers.' : shown ? 'Nobody here.' : 'Nobody while the uplink is off.');
     all.forEach((m, i) => { const id = `${net} ${net === 'iff' ? m.friend_name ?? m.id : m.id}`; seen.add(id); const r = adv.known.get(id) ?? person(id, net); r.m = m; if (sec.list.children[i] !== r.e) sec.list.insertBefore(r.e, sec.list.children[i] ?? null); drawPerson(r); });
   }
   for (const [id, r] of adv.known) if (!seen.has(id)) { r.e.remove(); adv.known.delete(id); }
@@ -73,20 +73,20 @@ function person(id, net) {
   r.flip = button('More', () => { adv.open = adv.open === id ? '' : id; adv.group = ''; Sound.play('relay', .5); render(); }); r.more = make('div', { className: 'more' }, r.facts); r.e.append(make('div', { className: 'top' }, r.name, r.says, r.bars, r.flip), r.more); adv.known.set(id, r); return r;
 }
 function drawPerson(r) {
-  const { m, net } = r, open = adv.open === r.id, why = trouble(m), far = elsewhere(m), k = m.condition?.craft, c = m.condition, what = [m.ship, m.status].filter(Boolean).join(', ');
+  const { m, net } = r, open = adv.open === r.id, why = trouble(m), far = elsewhere(m), k = m.condition?.craft, c = m.condition, what = [m.ship, doing(m)].filter(Boolean).join(', ');
   r.e.className = 'body' + (open ? ' open' : '') + (why ? ' alert' : '') + (m.lost || m.absent ? ' lost' : '') + (far ? ' far' : ''); write(r.name, m.name); write(r.flip, open ? 'Less' : 'More'); r.flip.ariaExpanded = open; r.flip.ariaLabel = `${r.flip.textContent} about ${m.name}`; r.more.hidden = !open;
-  const lines = m.absent ? [on() ? 'Not here now' : ''] : [m.lost && `No signal for ${ago(age(m))}`, intentText(plain(m.intent)), start([what, [near(m.place), distance(m)].filter(Boolean).join(', ')].filter(Boolean).join('. ')) || (m.lost ? '' : 'Sends only the callsign'), m.note].filter(Boolean), bars = m.lost || !c ? [] : [k?.hull !== undefined && ['Hull', k.hull], k?.shields?.length && ['Shields', mean(k.shields)], c.hp !== undefined && k?.hull === undefined && ['Health', c.hp]].filter(Boolean);
+  const lines = m.absent ? [on() ? 'Not here now' : ''] : [net === 'tacnet' && wing() && `${teamName(inTeam(m))}${inTeam(m) === myTeam() ? ', your squad' : ''}`, m.lost && `No signal for ${ago(age(m))}`, intentText(plain(m.intent)), start([what, [near(m.place), distance(m)].filter(Boolean).join(', ')].filter(Boolean).join('. ')) || (m.lost ? '' : 'Sends only the callsign'), m.note].filter(Boolean), bars = m.lost || !c || brief(m) ? [] : [k?.hull !== undefined && ['Hull', k.hull], k?.shields?.length && ['Shields', mean(k.shields)], c.hp !== undefined && k?.hull === undefined && ['Health', c.hp]].filter(Boolean);
   const key = JSON.stringify([why, far, lines, bars, net === 'iff' && riskText(m.friend_name)]); if (key !== r.key) { r.key = key; r.says.replaceChildren(...(why ? [make('strong', { textContent: why })] : []), ...(far ? [make('p', { className: 'shard', textContent: far })] : []), ...lines.map((textContent) => make('p', { textContent })), ...(net === 'iff' && riskText(m.friend_name) ? [make('p', { textContent: riskText(m.friend_name), className: 'bad' })] : [])); r.bars.replaceChildren(...bars.map(([label, n]) => make('span', {}, label, meter(n), make('b', { textContent: n })))); }
   if (!open) return;
   const all = facts(m, net), text = JSON.stringify(all); if (text !== r.said) { r.said = text; r.facts.replaceChildren(...(m.absent ? [] : all).map(([name, v]) => make('div', {}, make('small', { textContent: name }), make('b', { textContent: v })))); }
   if (!r.keys) { r.keys = make('div', { className: 'row' }); r.more.append(r.keys); acts(r); }
-  if (net === 'tacnet') { r.out.hidden = !s.nets.tacnet?.lead; r.ask.hidden = !(s.possible && !m.friend && !m.lost && cols.tacnet.state === 'live'); r.ask.disabled = !!s.ally; }
+  if (net === 'tacnet') { r.out.hidden = !s.nets.tacnet?.lead; r.ask.hidden = !(s.possible && !m.friend && !m.lost && cols.tacnet.state === 'live'); r.ask.disabled = !!s.ally || !!unnamed(m); r.ask.title = unnamed(m) || ''; }
   if (net === 'iff' && !s.demo) drawFriend(r);
 }
 function acts(r) {
   if (s.demo) return;
-  if (r.net === 'stations') r.keys.append(button('Form a squad', () => openDuo(r.m.id, r.m.name)), button('Mute', () => { tell('mute', { id: r.m.id }); adv.open = ''; Sound.play('relay', .4); }, { title: 'Hides them from you. They are not notified' }), make('p', { textContent: 'They are not notified, and still see your callsign.' }));
-  if (r.net === 'tacnet') { r.out = button('Remove from squad'); twice(r.out, 'Really remove?', () => tell('remove', { id: r.m.id })); r.ask = button('Ask to be friends', () => { Sound.play('relay', .6); tell('ally', { id: r.m.id }); }); r.keys.append(r.ask, r.out); }
+  if (r.net === 'stations') r.keys.append(button('Form a squad', () => openDuo(r.m.id, r.m.name)), ...(s.possible ? [button('Ask to be friends', () => openDuo(r.m.id, r.m.name, true))] : []), button('Mute', () => { tell('mute', { id: r.m.id }); adv.open = ''; Sound.play('relay', .4); }, { title: 'Hides them from you. They are not notified' }), make('p', { textContent: 'They are not notified, and still see your callsign.' }));
+  if (r.net === 'tacnet') { r.out = button('Remove from squad'); twice(r.out, 'Really remove?', () => tell('remove', { id: r.m.id })); r.ask = button('Ask to be friends', () => { Sound.play('relay', .6); tell('ally', { net: 'tacnet', id: r.m.id }); }); r.keys.append(r.ask, r.out); }
   if (r.net === 'iff') {
     const name = r.m.friend_name, out = button('Remove friend'); twice(out, 'Really remove?', () => { adv.open = ''; tell('unfriend', { name }); }); r.keys.append(make('div', { className: 'grow' }), out);
     r.gift = make('div'); r.give = make('div'); r.risk = make('div'); r.press = make('div'); r.keys.before(r.gift, r.press, r.give, r.risk);
@@ -105,13 +105,13 @@ function drawFriend(r) {
     const row = make('div', { className: 'group' }, make('div', {}, make('b', { textContent: g.name }), make('p', { textContent: state === 'All' ? `All ${g.values.length} values` : state === 'None' ? 'Nothing' : `${n} of ${g.values.length} values` })), pick(open ? 'Close' : 'Pick', false, toggle, g.key + '-pick'),
       pick('All', state === 'All', () => part(name, g, true), g.key + '-all'), pick('Some', state === 'Some', () => { if (!open) toggle(); }, g.key + '-some'), pick('None', state === 'None', () => part(name, g, false), g.key + '-none'));
     return !open ? [row] : [row, make('div', { className: 'values' }, ...g.values.map(([at, label]) => {
-      const yes = then.has(at), wait = yes && !now.has(at), b = pick(label, yes, () => { const to = new Set(wanted(name)); if (!to.delete(at)) to.add(at); want(name, to); }, 'v' + at); b.title = `${label}. Right now: ${nice(adv.mine[at], at) || 'nothing'}`; if (adv.rows.handle.includes(at)) { b.disabled = true; b.title = `${label} always goes along`; }
+      const yes = then.has(at), wait = yes && !now.has(at), b = pick(label, yes, () => { const to = new Set(wanted(name)); if (!to.delete(at)) to.add(at); want(name, to); }, 'v' + at); b.title = adv.items[at].path === 'Game.log' ? `${label}: ${nice(adv.mine[at], at) || 'not read now'}. It comes from the game's log, which is searched for it only while a friend gets it. Some changes are missing there` : `${label}. Right now: ${nice(adv.mine[at], at) || 'nothing'}`; if (adv.rows.handle.includes(at)) { b.disabled = true; b.title = `${label} always goes along`; }
       if (wait) b.classList.add('wait'); return b;
     }))];
   });
   const news = [...moreText(moreRights(name)), ...more.sort((a, b) => b - a).map((at) => adv.items[at].label)], wait = [];
   if (news.length) {
-    const rights = moreRights(name).length > 0, give = make('button', { type: 'button', className: 'key wait holds' }, make('i'), make('span', { textContent: rights ? 'Hold to allow' : 'Give it' })), all = () => { pass(name, adv.wanted.has(name) ? adv.wanted.get(name) : s.gives.get(name) ?? null, true, true); adv.wanted.delete(name); hands.wanted.delete(name); Sound.play('relay', 1); render(); };
+    const rights = moreRights(name).length > 0, give = make('button', { type: 'button', className: rights ? 'key hold' : 'key wait' }, make('span', { textContent: rights ? 'Hold to allow' : 'Give it' })), all = () => { pass(name, adv.wanted.has(name) ? adv.wanted.get(name) : s.gives.get(name) ?? null, true, true); adv.wanted.delete(name); hands.wanted.delete(name); Sound.play('relay', 1); render(); };
     if (rights) slow(give, () => give.isConnected ? 'yes' : '', all); else give.onclick = all;
     wait.push(make('div', { className: 'waits' }, make('p', { textContent: `Not given yet: ${news.slice(0, 8).join(', ')}${news.length > 8 ? ` and ${news.length - 8} more` : ''}.`, title: news.join(', ') }), give, button('Undo', () => { adv.wanted.delete(name); hands.wanted.delete(name); Sound.play('release', .5); render(); })));
   }

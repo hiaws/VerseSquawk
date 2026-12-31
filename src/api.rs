@@ -18,7 +18,9 @@ use crate::demo::{Cast, Demo};
 use crate::friends::Friend;
 use crate::mcp;
 use crate::mirror::Mirror;
-use crate::model::{Beacon, Condition, Intent, Net, Status};
+use crate::drawers::{Set, ITEMS};
+use crate::model::{Beacon, Condition, Craft, Intent, Net, Status, Team};
+use crate::wing::{Kind, Signs};
 use crate::names::{Likeness, Look, Taken};
 use crate::official::{self, About};
 use crate::places;
@@ -68,6 +70,10 @@ pub struct Group {
     pub shard: Option<Shard>,
     /// Where the player is, whether or not they share it. It stays on this computer, for the distances.
     pub place: Option<String>,
+    /// The icons of the squads in the wing.
+    pub signs: Signs,
+    /// Who may put others into squads apart from who leads, by the temporary ids.
+    pub movers: Vec<Key>,
 }
 
 pub type Shared = Arc<Mutex<Group>>;
@@ -197,8 +203,13 @@ impl World {
 
     /// By name or address, or the one that the window shows.
     pub fn site(&self, name: Option<&str>) -> Option<Site> {
+        self.find(name).map(|(_, site)| site)
+    }
+
+    /// The same with its place in the list.
+    pub fn find(&self, name: Option<&str>) -> Option<(usize, Site)> {
         let shown = self.shown.load(Ordering::SeqCst);
-        self.sites().into_iter().find(|(at, site)| name.map_or(*at == shown, |name| site.name == name || site.address == name)).map(|(_, site)| site)
+        self.sites().into_iter().find(|(at, site)| name.map_or(*at == shown, |name| site.name == name || site.address == name))
     }
 
     /// The one that the window shows, also before the player has any server.
@@ -257,6 +268,22 @@ impl World {
         let Everything { me, contacts, demo, .. } = self.public(now);
         let all: Vec<(bool, Contact)> = contacts.into_iter().map(|c| (false, c)).chain(me.map(|c| (true, c))).collect();
         official::frames(all.iter().map(|(me, c)| (&c.id, &c.beacon, About { name: &c.name, me: *me, demo, friend: c.friend_name.as_deref(), group: c.group, nets: &c.nets, age_s: c.age_s, lost: c.lost })))
+    }
+
+    /// Which values go to whom, and which ones the friends who are there give. It says nothing of what is in them.
+    fn access(&self) -> serde_json::Value {
+        let demo = self.has_demo();
+        let one = |set: &Set| ITEMS.iter().enumerate().map(|(at, item)| (item.path.to_string(), serde_json::json!(set.access(at)))).collect::<serde_json::Map<_, _>>();
+        let sites = if demo { Vec::new() } else { self.sites() };
+        let servers: Vec<_> = sites.iter().map(|(_, site)| {
+            let given = |net| site.switch.as_ref().and_then(|switch| switch.given(net));
+            let friends: Vec<_> = given(Net::Iff).map(|(_, own)| own).unwrap_or_default().iter().map(|(name, set)| serde_json::json!({ "friend_name": name, "values": one(set) })).collect();
+            let nets: BTreeMap<Net, _> = Net::ALL.map(|net| (net, given(net).map(|(choice, _)| choice.access(net)))).into();
+            serde_json::json!({ "name": site.name, "address": site.address, "nets": nets, "friends": friends })
+        }).collect();
+        let gifts = if demo { Vec::new() } else { self.gifts() };
+        let from: Vec<_> = gifts.iter().map(|(name, gift)| serde_json::json!({ "friend_name": name, "values": one(&gift.given.set) })).collect();
+        serde_json::json!({ "version": 1, "demo": demo, "to_others": servers, "from_friends": from })
     }
 
     /// What friends give the player, by the names in the friends list. Who is on two servers gives the same on both.
@@ -335,10 +362,12 @@ struct Contact {
     friend: bool,
     /// The name that the player gave this friend.
     friend_name: Option<String>,
-    /// In the player's squad.
+    /// Came in with the same squad code as the player. If they are split up into squads, `squad` says which one.
     group: bool,
     /// Leads it, as the one who has been in it the longest. Only they can take others out.
     lead: bool,
+    /// Can put others into another squad of the wing: who leads, and whom they let do it.
+    assigns: bool,
     nets: Vec<Net>,
     /// On which servers, by the names that the player gave them.
     servers: Vec<String>,
@@ -372,6 +401,10 @@ struct NetState {
     muted: usize,
     /// Whether it is the player who leads the squad.
     lead: bool,
+    /// Whether the player can put others into another squad of the wing.
+    assigns: bool,
+    /// The icons that the squads of the wing have, by their names. Empty on the other nets.
+    icons: BTreeMap<Team, Kind>,
 }
 
 /// What the API says about one server.
@@ -418,6 +451,7 @@ fn join(known: &mut Contact, more: Contact) {
     known.servers.extend(more.servers);
     known.group |= more.group;
     known.lead |= more.lead;
+    known.assigns |= more.assigns;
     known.ids.extend(more.ids);
     if known.lost != more.lost {
         // What is only last known does not mix with what is known.
@@ -449,7 +483,8 @@ fn together(all: Vec<(String, String, Answer)>, demo: bool) -> Everything {
                 None => drop(sum.nets.insert(*net, Some(state.clone()))),
                 Some(known) => {
                     if state.on_air && !known.on_air { known.server = state.server.clone() }
-                    (known.connected, known.on_air, known.lead) = (known.connected || state.connected, known.on_air || state.on_air, known.lead || state.lead);
+                    if known.icons.is_empty() { known.icons = state.icons.clone() }
+                    (known.connected, known.on_air, known.lead, known.assigns) = (known.connected || state.connected, known.on_air || state.on_air, known.lead || state.lead, known.assigns || state.assigns);
                     (known.silent, known.away, known.muted) = (known.silent + state.silent, known.away + state.away, known.muted + state.muted);
                 }
             }
@@ -483,15 +518,42 @@ fn together(all: Vec<(String, String, Answer)>, demo: bool) -> Everything {
     sum
 }
 
-/// What `more` says fills the gaps.
+/// What `more` says fills the gaps, value by value: somebody can give a friend what they do not give the squad.
 fn fill(beacon: &mut Beacon, more: Beacon) {
+    // Who has just left a ship may still have one there.
+    let no_ship = matches!(beacon.status, Some(Status::OnFoot | Status::Eva | Status::Seated));
+    // Without the condition, the first one does not say that somebody is down.
+    let down = more.status.filter(|status| beacon.condition.is_none() && matches!(status, Status::Downed | Status::Dead));
     if beacon.callsign.is_empty() { beacon.callsign = more.callsign }
     beacon.handle = beacon.handle.take().or(more.handle);
-    beacon.ship = beacon.ship.take().or(more.ship);
+    beacon.ship = beacon.ship.take().or(more.ship.filter(|_| !no_ship));
     beacon.place = beacon.place.take().or(more.place);
-    beacon.status = beacon.status.or(more.status);
-    beacon.condition = beacon.condition.take().or(more.condition);
+    beacon.status = down.or(beacon.status).or(more.status);
+    beacon.condition = match (beacon.condition.take(), more.condition) {
+        (Some(first), Some(more)) => Some(Condition {
+            hp: first.hp.or(more.hp),
+            role: first.role.or(more.role),
+            alert: first.alert.or(more.alert),
+            craft: match (first.craft, more.craft.filter(|_| !no_ship)) {
+                (Some(first), Some(more)) => Some(Craft {
+                    hull: first.hull.or(more.hull),
+                    shields: if first.shields.is_empty() { more.shields } else { first.shields },
+                    hydrogen: first.hydrogen.or(more.hydrogen),
+                    quantum: first.quantum.or(more.quantum),
+                    mode: first.mode.or(more.mode),
+                    decoys: first.decoys.or(more.decoys),
+                    noise: first.noise.or(more.noise),
+                    warnings: if first.warnings.is_empty() { more.warnings } else { first.warnings },
+                    destination: first.destination.or(more.destination),
+                    eta_s: first.eta_s.or(more.eta_s),
+                }),
+                (first, more) => first.or(more),
+            },
+        }),
+        (first, more) => first.or(more),
+    };
     beacon.intent = beacon.intent.or(more.intent);
+    beacon.squad = beacon.squad.or(more.squad);
 }
 
 /// Every field, also those that were not sent, so that programs need not ask whether one is there.
@@ -505,9 +567,10 @@ fn with_nulls<S: Serializer>(beacon: &Beacon, to: S) -> Result<S::Ok, S::Error> 
         status: &'a Option<Status>,
         condition: &'a Option<Condition>,
         intent: &'a Option<Intent>,
+        squad: &'a Option<Team>,
     }
-    let Beacon { callsign, handle, ship, place, status, condition, intent, .. } = beacon;
-    All { callsign, handle, ship, place, status, condition, intent }.serialize(to)
+    let Beacon { callsign, handle, ship, place, status, condition, intent, squad, .. } = beacon;
+    All { callsign, handle, ship, place, status, condition, intent, squad }.serialize(to)
 }
 
 impl Contact {
@@ -540,7 +603,7 @@ fn contact(mut signals: Vec<Signal>) -> Option<Contact> {
     let mut all = signals.into_iter();
     let Signal { id, mut beacon, friend, .. } = all.next()?;
     for Signal { beacon: more, .. } in all { fill(&mut beacon, more) }
-    Some(Contact { id, name: String::new(), beacon, shard, near: None, distance_gm: None, friend: friend.is_some(), friend_name: friend, group, lead: false, nets, servers: Vec::new(), age_s, lost, note: None, ids, since })
+    Some(Contact { id, name: String::new(), beacon, shard, near: None, distance_gm: None, friend: friend.is_some(), friend_name: friend, group, lead: false, assigns: false, nets, servers: Vec::new(), age_s, lost, note: None, ids, since })
 }
 
 /// Gives everybody the name that is shown. The closest choose first, and of equals who came first.
@@ -622,12 +685,13 @@ impl Board {
         // Somebody's signals, and which contact on All stations they say to be.
         let mut people: Vec<(Vec<Signal>, Option<Key>)> = Vec::new();
         let mut strangers: Vec<Signal> = Vec::new();
-        let (mut lead, mut place) = (None, None);
+        let (mut lead, mut place, mut movers) = (None, None, Vec::new());
         for group in self.nets().iter() {
             let mut group = lock(group);
             group.roster.sweep(now);
             let net = group.net;
-            nets.insert(net, Some(NetState { server: group.server.clone(), connected: group.connected, on_air: group.me.is_some(), silent: group.silent, away: group.away, muted: 0, lead: group.lead.is_some() && group.lead == group.me.as_ref().map(|(id, _)| *id) }));
+            nets.insert(net, Some(NetState { server: group.server.clone(), connected: group.connected, on_air: group.me.is_some(), silent: group.silent, away: group.away, muted: 0, lead: group.lead.is_some() && group.lead == group.me.as_ref().map(|(id, _)| *id), icons: group.signs.all(), assigns: group.me.as_ref().is_some_and(|(id, _)| group.lead == Some(*id) || group.movers.contains(id)) }));
+            movers.extend(group.movers.iter().copied().chain(group.lead));
             lead = lead.or(group.lead);
             place = place.or_else(|| group.place.clone());
             mine.extend(group.me.iter().map(|(id, beacon)| Signal { net, id: *id, beacon: beacon.clone(), friend: None, age: Duration::ZERO, since: None, lost: false, shard: None }));
@@ -666,7 +730,10 @@ impl Board {
         contacts.sort_by(|a, b| (&a.beacon.callsign, &a.id).cmp(&(&b.beacon.callsign, &b.id)));
         contacts.iter_mut().for_each(|contact| contact.measure(place.as_deref()));
         let mut me = contact(mine);
-        for contact in contacts.iter_mut().chain(&mut me) { contact.lead = lead.is_some_and(|lead| contact.ids.contains(&lead)) }
+        for contact in contacts.iter_mut().chain(&mut me) {
+            contact.lead = lead.is_some_and(|lead| contact.ids.contains(&lead));
+            contact.assigns = contact.ids.iter().any(|id| movers.contains(id));
+        }
         let friends = self.friends.lock().unwrap_or_else(PoisonError::into_inner).clone();
         let shut = self.shut();
         call(&mut contacts, me.as_mut(), &friends, &mut self.called.lock().unwrap_or_else(PoisonError::into_inner), shut.callsigns);
@@ -717,6 +784,10 @@ impl Board {
     /// Whether to read what strangers call themselves.
     pub fn hide_callsigns(&self, hide: bool) {
         self.shut().callsigns = hide;
+    }
+
+    pub fn hides(&self) -> bool {
+        self.shut().callsigns
     }
 
     /// The name that the screen shows for this temporary id. None if there is nobody or no name.
@@ -820,6 +891,7 @@ pub fn router(world: World, hash: watch::Receiver<Key>, port: u16) -> Router {
         .route("/viewer.css", file("text/css; charset=utf-8", include_str!("viewer/viewer.css")))
         .route("/v1/contacts", get(show))
         .route("/v1/telemetry", get(telemetry))
+        .route("/v1/access", get(access))
         .route("/mcp", post(ai).layer(DefaultBodyLimit::max(64 << 10)))
         .layer(middleware::from_fn_with_state(api.clone(), guard))
         .with_state(api)
@@ -827,6 +899,10 @@ pub fn router(world: World, hash: watch::Receiver<Key>, port: u16) -> Router {
 
 async fn show(State(api): State<Api>, headers: HeaderMap) -> Response {
     api.allowed(&headers, |world| Json(world.public(Instant::now())).into_response())
+}
+
+async fn access(State(api): State<Api>, headers: HeaderMap) -> Response {
+    api.allowed(&headers, |world| Json(world.access()).into_response())
 }
 
 async fn telemetry(State(api): State<Api>, headers: HeaderMap) -> Response {
@@ -885,11 +961,54 @@ mod tests {
             let since = Instant::now(); // in the order of the list
             roster.members.insert([id; 32], Member { beacon, friend: friend.map(str::to_string), heard: since - Duration::from_secs(age), since, away: false, also: None, gift: None });
         }
-        Group { net, roster, me: None, server: "x:1".into(), connected: true, silent: 0, away: 0, session: None, lead: None, shard: None, place: None }
+        Group { signs: Default::default(), movers: Vec::new(), net, roster, me: None, server: "x:1".into(), connected: true, silent: 0, away: 0, session: None, lead: None, shard: None, place: None }
     }
 
     fn beacon(callsign: &str, handle: Option<&str>, ship: Option<&str>, status: Option<Status>) -> Beacon {
         Beacon { callsign: callsign.into(), handle: handle.map(Into::into), ship: ship.map(Into::into), status, ..Beacon::default() }
+    }
+
+    /// What the squad does not get takes nothing away from what the same person gives as a friend.
+    #[test]
+    fn what_one_way_leaves_out_the_other_one_fills() {
+        let craft = |hull, shields: Vec<u8>, mode| Some(Craft { hull, shields, mode, ..Craft::default() });
+        let with = |callsign: &str, ship: Option<&str>, status, condition: Option<Condition>| Beacon { condition, ..beacon(callsign, None, ship, status) };
+        let seen = |squad: Beacon, friend: Beacon| {
+            let board = Board::default();
+            let _seats = [board.seat(group(Net::Tacnet, vec![(1, squad, Some("Bobby"), 0)])), board.seat(group(Net::Iff, vec![(2, friend, Some("Bobby"), 3)]))];
+            let all = board.snapshot();
+            assert_eq!((all["contacts"].as_array().unwrap().len(), &all["contacts"][0]["nets"]), (1, &serde_json::json!(["tacnet", "iff"])));
+            all["contacts"][0].clone()
+        };
+        let full = Condition { hp: Some(80), craft: craft(Some(90), vec![70, 60], Some(crate::model::Mode::Scm)), ..Condition::default() };
+        // The squad gets only the health, and not that somebody flies.
+        let one = seen(with("Bob", None, None, Some(Condition { hp: Some(81), ..Condition::default() })), with("Bob", Some("Cutlass"), Some(Status::Flying), Some(full.clone())));
+        assert_eq!((&one["condition"]["hp"], &one["condition"]["craft"]["hull"], &one["condition"]["craft"]["shields"][1], &one["ship"], &one["status"]), (&81.into(), &90.into(), &60.into(), &"Cutlass".into(), &"flying".into()));
+        // The squad knows the ship, but not that Bob is dead.
+        let one = seen(with("Bob", Some("Cutlass"), Some(Status::Flying), None), with("Bob", None, Some(Status::Dead), Some(Condition { hp: Some(0), ..Condition::default() })));
+        assert_eq!((&one["status"], &one["condition"]["hp"], &one["ship"]), (&"dead".into(), &0.into(), &"Cutlass".into()));
+        // Bob has just left the ship, and the slower message still has it.
+        let one = seen(with("Bob", None, Some(Status::OnFoot), Some(Condition { hp: Some(80), ..Condition::default() })), with("Bob", Some("Cutlass"), Some(Status::Flying), Some(full)));
+        assert!(one["ship"].is_null() && one["condition"]["craft"].is_null() && one["status"] == "on foot", "{one}");
+    }
+
+    #[test]
+    fn the_api_says_which_values_go_to_whom() {
+        let world = World::default();
+        let board = Board::default();
+        let mut iff = group(Net::Iff, vec![(2, beacon("Bob", None, None, None), Some("Bobby"), 0)]);
+        let set = Set::of([crate::drawers::HANDLE, crate::drawers::SHIP]);
+        let given = crate::drawers::Given::new(set, &Beacon::default(), vec![]);
+        iff.roster.members.get_mut(&[2; 32]).unwrap().gift = Some(Gift { given: Arc::new(given), at: Instant::now(), own: true, lets: Default::default(), number: 1 });
+        let _seat = board.seat(iff);
+        world.add(Site { name: "Org".into(), address: "x:1".into(), board, switch: None, gone: false });
+        let all = world.access();
+        let values = &all["from_friends"][0]["values"];
+        assert_eq!((&all["from_friends"][0]["friend_name"], values.as_object().unwrap().len()), (&"Bobby".into(), ITEMS.len()));
+        assert_eq!((&values[ITEMS[crate::drawers::SHIP].path], &values[ITEMS[crate::drawers::PLACE].path]), (&"allow".into(), &"not_set".into()));
+        assert!(all["to_others"][0]["name"] == "Org" && all["to_others"][0]["nets"]["iff"].is_null(), "no uplink is on");
+        let rows = serde_json::to_value(crate::model::Choice { ship: true, money: true, ..Default::default() }.access(Net::Tacnet)).unwrap();
+        assert_eq!(["callsign", "handle", "ship", "place", "money"].map(|row| rows[row].as_str().unwrap()), ["allow", "allow", "allow", "not_set", "not_set"]);
     }
 
     /// Both are at one address. Whoever has only the game's passphrase gets nothing of the API.
@@ -915,7 +1034,7 @@ mod tests {
         let local = open(Place::take(&home).unwrap(), door_, Some(hash), World::default(), Some(&mirror)).unwrap();
         mirror.renew(Some(hash));
         assert_eq!((told(port, "made up"), told(port, &secret), told(port, "wrong")), (Status::UNAVAILABLE, Status::UNAVAILABLE, Status::UNAUTHENTICATED));
-        for path in ["GET /v1/contacts", "GET /v1/telemetry", "POST /mcp"] { assert_eq!(asked(port, path, "made up"), "401", "{path}") }
+        for path in ["GET /v1/contacts", "GET /v1/telemetry", "GET /v1/access", "POST /mcp"] { assert_eq!(asked(port, path, "made up"), "401", "{path}") }
         assert_eq!(asked(port, "GET /v1/contacts", &secret), "200");
         drop(local);
         // Without a key, only the mirror answers.

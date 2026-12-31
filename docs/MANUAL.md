@@ -9,7 +9,7 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 dist\verseband-server.exe
 ```
 
-The server shows a *server code*. Start the client and paste it. That works without the game. To start the uplink, it has to run:
+The server shows a *server code*. Start the client and paste it. That works without the game. Friends can also see you without it. For the squad and strangers, it has to run:
 
 ```powershell
 dist\Verseband\verseband.exe
@@ -52,7 +52,7 @@ own keys and its own temporary id.
 | **Strangers** | All stations, `stations` | Everyone on the same server, on any shard, up to 100 people | Callsign | Place, status |
 
 - **Name** is your in-game handle. Friends and squad always get it, so there is no switch for it. Strangers never do, unless you form a squad
-  with one of them, see "A squad with a stranger". It cannot be verified. A friend is one because
+  or become friends with one of them, see "A squad with a stranger" and "Friends". It cannot be verified. A friend is one because
   of the code, not the name. Nobody else in the squad can see who your friends are.
 - **Ship** is its name, and what you do with it, such as flying or landed.
 - **Condition** is your health, downed or dead, and alerts for missiles, incoming fire and damage. With the ship also your
@@ -65,9 +65,13 @@ own keys and its own temporary id.
 - Somebody whom you hear in several ways is one contact. Between squad and friends this works for friends only. Your squad and
   your friends also learn which of the callsigns among the strangers is you. The terms say so.
 
+- **Each group has a colour and a sign,** the same in every ship's colours: friends blue with a heart, squad pink with three triangles, strangers grey with
+  a globe and a dashed edge. A small sign behind a name says that this one is in the other group, too. Red stays for who needs help, green for what is sent.
+- ***No data from the game*** means that somebody is connected but their game says nothing, such as in its menu. *No signal* means that they are gone.
+
 ### Your status
 
-Your callsign is on the left under *Incoming*, with your status below it. Click it to say one or both of these:
+The status has its own row under *Outgoing*. Click it to say one or both of these:
 
 - **How you want to play:** Solo, Looking for group, Looking for more, Can help, Needs help, Busy.
 - **What you do,** on a wheel. Four groups are inside, and what belongs to the chosen one is around them. A group alone is enough, too.
@@ -80,12 +84,12 @@ Your callsign is on the left under *Incoming*, with your status below it. Click 
 | **Free time** | Exploring, Racing, Event, Learning, Roleplay |
 
 - What you choose counts at once, and *None* in the middle takes it away. A click elsewhere or Esc closes the menu.
-- *Goes to* chooses who gets it. That is the same as the row *Status* in the table. At first, friends and squad do, and strangers do not. If you had
-  made your choices before this version, nobody gets it until you switch it on.
+- *Goes to* chooses who gets it. That is the same as the buttons beside it in the table. At first, all three do. If you had
+  made your choices with an earlier version, they stay: up to 0.9.0, strangers did not get it until you switched it on.
 - **It goes out at once,** without another agreement, to those who get it. It is the same on all your servers.
 - **There are only these words.** Nobody can write a text of their own to you with it.
 - *Needs help* here is only a word. It raises no alarm. That comes from the game, when you are down or under attack.
-- It is not saved: it is gone when you close Verseband. Without the game it is not sent.
+- It is not saved: it is gone when you close Verseband. Without the game, only your friends get it.
 
 ## Distance
 
@@ -103,9 +107,9 @@ Your callsign is on the left under *Incoming*, with your status below it. Click 
 - **Everybody on the server is there,** whatever shard they are on. Who is on another one is greyed and marked *Different shard*, and stands
   below the others. That also goes for friends and squad. A stranger who is in the menu has *Not on a shard*.
 - **Which shard.** The game writes it into its log, `Game.log`, whenever you enter the game world. Your program looks only
-  for that in there. If it cannot find the log, *Game Telemetry Debug Info* helps, under *Options > Comms, FOIP, VR & Head
-  Tracking*: then the telemetry says it too.
-- **On no shard,** such as in the menu, everything runs, but nobody can be compared with you, so nobody is marked.
+  for that in there, and for your helmet while a friend gets that, see "What friends may see". If it cannot find the
+  log, *Game Telemetry Debug Info* helps, under *Options > Comms, FOIP, VR & Head Tracking*: then the telemetry says the shard too.
+- **On no shard,** such as in the menu of the game, everything runs, but nobody can be compared with you, so nobody is marked.
 - **What the others learn.** Your program makes a mark from the shard's ID, the server's certificate and your temporary id (Argon2id, on
   purpose slowly), and sends it sealed with the rest. Only a program that has the same ID gets the same mark. Others see that you are on another
   shard, but not which one. Whoever tries out all IDs can find it out.
@@ -113,9 +117,8 @@ Your callsign is on the left under *Incoming*, with your status below it. Click 
   transmission. You make a key for what you say and seal it for each listener. It changes with every message, and is
   replaced when somebody has left and every three minutes. So who comes later can open your last message and what follows,
   but nothing before. A recording opens nothing.
-- **Strangers can write what they want** into their callsign and location. *Mute* under *Advanced* hides one of them until they
-  start again, *Show muted* brings all back. *Hide callsigns* shows everybody as *Stranger*, and is kept for the
-  next start (in the terminal: `--hide-callsigns`). Your friends and your squad always stay visible. It happens only on your
+- **Strangers can write what they want** into their callsign and location. *Mute* in the menu of their name hides one of them until
+  they start again, *Show muted* below the strangers brings all back. The terminal can show everybody as *Stranger*: `--hide-callsigns`. Your friends and your squad always stay visible. It happens only on your
   computer: nobody is told, and who is muted can still read what you say.
 - **You see how many listen.** Who gets your key has to say that they are there. The window says how many of them
   say nothing.
@@ -127,10 +130,10 @@ Your callsign is on the left under *Incoming*, with your status below it. Click 
 
 ### A squad with a stranger
 
-Click a name for its menu: *Form a squad*, *Add friend* or *Show what they send*. For a friend, *Custom values* leads to what this friend alone gets from you. *Form a squad* opens a sheet that says what they see, and what the squad gets.
+Click a name for its menu: *Form a squad*, *Add friend*, *Show what they send* or, for a stranger, *Mute*. For a friend, *Custom values* leads to what this friend alone gets from you. *Form a squad* opens a sheet that says what they see, and what the squad gets.
 
 1. **You hold *Hold to ask*.** They see your in-game name now, whether they accept or not. If you are in no squad, a new one starts.
-2. **They see *Answer squad request*** under your callsign, with a sound. No window jumps up. A click shows them your in-game name, and says that you and
+2. **They see *Answer squad request*** under your callsign, with a sound. The taskbar icon blinks until they open Verseband. No window jumps up. A click shows them your in-game name, and says that you and
    your squad see theirs if they accept.
 3. **They hold *Hold to accept*.** You see their in-game name, they get the squad code automatically and join.
 
@@ -161,11 +164,13 @@ a squad with others in it, the sheet says so.
   cannot read what was sent before, and who is out cannot read what is sent later.
 - **A new code whenever somebody goes.** Who left knows the old code, so it dies with their place, and so does the old
   invite. All members see the new one. Nobody has to do anything.
-- **Taking somebody out.** Only who leads can: whoever has been in the squad the longest, at first the one who started it. *Squad
+- **Taking somebody out.** Only who leads can, at first the one who started the squad. *Squad
   code* shows who that is. *Remove* is there, also for those who say nothing. The others are told who did it. Whoever is out needs the new code.
   Everybody else gets it by itself, and the old one lets nobody in. They are not barred: with the new code they can come back.
-- **When the one who leads goes,** the role passes to the next, and they are told. It passes on at once when they disconnect,
-  and after 5 minutes when they have lost the connection.
+- **When the one who leads goes,** the role passes to whoever has been in the squad the longest of those who can assign others, see below. If nobody else can, it is who has been
+  there the longest of all. They are told. It passes on at once when the leader leaves, and after 5 minutes when they stop the uplink or lose the connection.
+- **Handing over the lead.** Open the wing manager, it is behind *Split up*. Tick one person, then *Make leader* twice. It works at once and only with somebody who is connected. You can
+  not take it back, only get it back. The server has to be newer than 0.9.0. On an older one, the lead always passes to who has been there the longest.
 - **Lost signal.** A contact turns grey as soon as the server says that the connection is gone, or after 35 seconds
   without a word. After 5 minutes it is gone. Stopping removes it at once. With nothing new to say, a
   program is silent for 15 seconds, so up to that is normal: see [MESSAGES.md](MESSAGES.md).
@@ -179,9 +184,33 @@ a squad with others in it, the sheet says so.
   out again as soon as one of you is back. There is no key in the note: your programs go on with the one they have. New notes
   come only when more than half of you are back. If the server is restarted again before that, a squad can be lost.
 
+### A wing: several squads with one code
+
+A big squad can be split up. It is then a *wing*, and still has one code, one leader and room for 100 people.
+
+- **Pick your squad:** *Split up*, below the list, opens all ten: Alpha, Bravo, Charlie, Delta, Echo, Foxtrot, Golf, Hotel, India and Juliett. Click one to
+  go into it, or *No squad* to be in none. It counts at once. As soon as somebody is in one, *Squad* is called *Wing* everywhere, and the key has your squad's name.
+- **Your own squad comes first,** with everything they send. If you are in none, that is everybody without a squad.
+- **The others are one line each:** how many are there without you, and who needs help. If nobody does, it says what at least half of them have set as their status, or else
+  what the icon means. A click opens the squad: who, where, how far, and their status. Hull, shields and health are not in it, and neither are missiles and hits. Only
+  who is down or dead shows as needing help, also while the squad is closed. That also goes for a friend in another squad. *Show what they send*, in the menu of a name, has everything.
+- **It hides nothing.** All of the wing can still read what you give to the squad, and nothing more goes out than before. It only decides what is in front.
+- **The wing manager** has everybody, by squad. Its key is in the column as soon as you are in a wing, and before that behind *Split up*.
+  - **To assign people,** tick one, several or a whole squad, and click where they go. For one person, there is also *Move to squad* in the menu of the name. They
+    are told who did it. If somebody does not move, the window says so. Their version may be older.
+  - **Who can do that:** the leader and up to 10 others for whom the leader switches on *Can assign*. The leader can switch it off
+    again. If the leader goes, the next one has the same list and can change it. They can assign everybody, also the leader, but not take anybody out or pass the right on.
+  - **3 seconds:** who was just assigned cannot pick another squad before that. They can be assigned again, though.
+  - Everybody else sees the same list there, and can click a squad to go into it.
+- **An icon for each squad** says what it does, such as light fighters, on foot, mining or medical. Click the sign beside a name in the same menu, and choose from the round one.
+  Who leads can set all of them, also of squads that are still empty, everybody else only that of their own. There are no texts or pictures of your own, on purpose.
+- **An invite right into a squad:** the sheet with the code has *The invite leads into*. It then needs a version after 0.9.0. The short code always leads into none.
+- **Players with 0.9.0** can be in it and see everybody as before. For you they are under *No squad*, and nobody can move them.
+- If you leave the wing, you leave your squad. A stopped uplink or a restarted server changes nothing. After a restart of Verseband, you pick again.
+
 ## Friends
 
-**In the squad:** click *Add friend*, and then *Ask* at somebody in the squad. The other person accepts, and both windows show a six-digit number.
+**In the squad:** click somebody's name and *Add friend*. The other person accepts, and both windows show a six-digit number.
 Read it out to each other, for example over voice chat. Only if both of you say that it is the same, the two programs
 exchange the permanent ids.
 
@@ -189,8 +218,26 @@ If the server or somebody else swapped the keys on the way, the numbers differ. 
 million to go unnoticed. The number protects you only if you really compare it, and over a channel where you know the
 other's voice.
 
-**By code:** *Add friend* has your code to copy, and a field for theirs. Both must add each other. Send them over a channel
-that you trust, because here nothing is compared.
+**From the strangers:** it is the same, but they do not know your in-game name yet. So you hold *Hold to ask*, and they see it then, even if
+they decline. They get *Answer friend request* under your callsign, and hold too, because you see theirs with the yes. Then both compare the number, by
+voice or in the game's chat. You are not told if they decline, and what else is under "A squad with a stranger" about asking again counts here too.
+Both need a version after 0.9.0. Older ones do not notice the question.
+
+***Add friend*** below the friends lists everybody whom you can ask right now, from your squad and from the strangers. Codes are gone from the window.
+
+- **Both in-game names must be known.** Until the game has said yours, nobody can be added. In the squad and with strangers, the other one's is checked
+  too.
+- **A friend stays a friend** if either of you gets another in-game name or callsign, or starts anew. The name in your list stays as well. Under it stand
+  their callsign, if it is another one now, and their in-game name.
+- **Another in-game name makes you somebody else.** If the game says another name than before, all uplinks stop, you get a new ID, and your friends list is empty.
+  So nobody can tell that the two names belong together. Nothing goes out under the new name before that. This also happens if you play with a second account.
+  - Your callsign stays, so change it if nobody should know you by it.
+  - Add your friends again if you like. For them, you are a stranger until then.
+  - If you have a backup of your ID and friends, you can restore it. Then your friends see the new name.
+- **Another callsign of a friend** is a line in the news. It works also after a restart. Your computer does not keep the name for that, only a mark of it.
+- **No name twice in your list.** The second one gets a number.
+- **Remove a friend** and they stay in your squad. They are not told. To be friends again, add each other again.
+- In the terminal, close the window first. It would write over what you change.
 
 Your contact book is only on your computer, encrypted for your Windows user. For another computer or a new Windows, make a
 backup in the window's settings or with `verseband-terminal friends backup FILE`. It is encrypted with a password of at least
@@ -202,18 +249,23 @@ Once both of you have added each other while on air, you see each other as frien
 
 All friends get what the table says for *Friends*. For each one you can choose differently: *Advanced*, then *More* at a friend.
 
-- There are 158 values in eight groups: everything the game says about you. *All* and *None* switch a group, and *Pick* opens it.
+- There are 159 values in eight groups: everything the game's telemetry says about you, and your helmet. *All* and *None* switch a group, and *Pick* opens it.
 - **More needs your agreement.** While the uplink is on, it waits until you click *Give it*. **Less counts at once.** While
   the uplink is off, you agree with the next start.
 - Point at a value to see what it says now. What your friend gives you stands above.
+- **Helmet, last reported** is under *Body and suit*: on, off or unknown. It is not in the telemetry, so it comes from the game's log. The log
+  misses some changes, so do not rely on it. Nobody gets it until you give it, also not who has all other values. Your program looks for it only
+  while a friend gets it. The same lines name other players near you: only yours count, and the others are not kept, shown or sent.
 - *Same as all friends* gives them again what the table says. For friends with a choice of their own, the table does not count.
 - **Money, CrimeStat and contracts can be given too.** The terms name them for each friend who gets them. Think of the shard
   and the location as well: they say where to find you.
-- **What the program makes of the values,** such as flying, the seat or an alert, goes along only with all of the ship's
-  condition and health, and only with the value that it is about. The callsign always goes along.
+- **Each value is either allowed or not set.** *Not set* means that it is not sent this way. It takes nothing away from what the same person gets in
+  another way: a friend in your squad sees everything that they get as a friend and everything that the squad gets.
+- **What the program makes of the values,** such as flying, the seat or an alert, goes along with the value that it is about. *Taking damage* needs
+  health, hull and shields. The callsign always goes along.
 - Your in-game name goes to every friend, whatever you choose here.
-- In the squad, a friend gets what the squad gets.
-- Your friend sees the values under *Advanced*. They are not in the API, and nobody else gets them.
+- To keep something from a friend who is in your squad, do not give it to the squad either.
+- Your friend sees the values under *Advanced*. The API says which ones they are, but not what is in them, and nobody else gets them.
 - One friend at a time gets a message, every 2 seconds. So with five friends of their own choice, each one gets new values
   about every 10 seconds, and those who are not heard more rarely. Who has just come is first.
 - The choice is kept with your friends, encrypted for your Windows user, and is in their backup. In the terminal,
@@ -299,7 +351,7 @@ come back by themselves, and squads go on.
 
 **Do client and server fit?** Each tells the other its version and the oldest one that it still works with, inside the encrypted connection.
 If one is too old, they do not connect, nothing is sent, and the client says which of the two needs the update. If it is the client, it asks GitHub at once,
-unless you switched that off, and *Update now* gets a frame. The settings show the version of each server. The server keeps nothing of that.
+unless you switched that off, and *Update now* gets a frame. The update has a bar of its own on every page. Docked, there is *Update* at the top, which opens the whole window. The settings show the version of each server. The server keeps nothing of that.
 Anybody who can reach a server can ask for its version, also that of a private one. 0.7.0 does not say its version yet, but works with this one.
 
 ## The window
@@ -313,22 +365,26 @@ Anybody who can reach a server can ask for its version, also that of a private o
    something else is open in front, the key is at the top.
 
 - **Green means that somebody can see you.** *Sending* is said only when a message with it has really gone out.
-- **Change your choice while the uplink is on:** *Change* opens the table, and it stays open until you fold it. What you switch off stops at once. What you switch
+- **Change your choice while the uplink is on:** *Show* next to *Outgoing* opens the table, and it stays open until you click *Hide*. What you switch off stops at once. What you switch
   on *waits* and turns the big button into *Refresh uplink*. One click sends it, without a break. *Undo* takes it back. A
   squad that you join later and your first friend wait for the same click. If you have friends already, a new one
   gets what you give to friends as soon as both of you have added each other.
 - **Incoming** has everybody who is there, in three columns. Who needs help is red and comes first, and is named on the left too. Grey
   has lost the connection. A friend in your squad stands in both columns.
-- ***Less detail*** leaves only names and bars. ***Advanced*** shows everything about everybody: shields on each side, fuel,
+- ***Less detail*** next to *Incoming* leaves only names and bars. ***Advanced*** (with *Back* at the bottom left, or Esc) shows everything about everybody: shields on each side, fuel,
   warning lights. There you also mute strangers, take somebody out of the squad, or choose what one friend gets.
 - **The bottom** always says how it is and what is missing: no game, no server, a wrong squad code.
 - **If the squad code is wrong,** the uplink runs for the others. *Type it again* leads to the field.
 - **The squad code is covered** until you click it, so that it does not show in a stream. *Copy code* works without showing it.
+- **On the left of *Incoming*** are open requests, who needs help, and below that what has just changed among your friends and in the squad, the newest
+  first. Up to 40 entries, for each server by itself. They are nowhere else, and gone when the uplink ends. Strangers are not in it.
+- **The taskbar icon blinks** when somebody asks for a friendship or a squad, or has answered you, and you are in another window. It does that without the sound, too.
+- **It also blinks a few times when Star Citizen starts to send its telemetry** and no uplink is on. Nothing starts by itself.
 - **The sound** starts at a quarter of its volume. Its key at the top changes that, or mutes it. Alarms can be made quieter, but
   not muted.
 - **The checklist** on the left says what is still missing before you can start. What you should do next has a yellow frame or glows: the
   start itself, *Refresh uplink*, a wrong squad code, a passphrase that the game asks for.
-- **The signs** beside *Friends*, *Squad* and *Strangers*, and on each server: waves are on, an hourglass is connecting or waiting, crossed
+- **The signs** beside *Friends*, *Squad* and *All* (which is what strangers get), and on each server: waves are on, an hourglass is connecting or waiting, crossed
   waves are a server that does not answer. On a server there is also a triangle if somebody needs help, and a person if somebody wants to be friends.
 - ***Home* and *Settings*** at the top change the page. The one you are on is lit.
 - **Full screen** is at the top right, or double-click the title. Text and keys keep their size. A wide window has the table on the left, always open, and
@@ -343,24 +399,36 @@ Your org can have a server, and a friend's org another one. You can be on up to 
   *Steven's Org Server*. Only you see the name. *Name* beside the list changes it, and removes a server whose uplink is off.
 - **The list chooses which one you look at.** The table, the people and the big button are all for that one. What runs on
   the others goes on.
-- **All that is on stands beside the list,** whatever you look at. One click there shows it. With more than one, *Stop all* at the top ends
+- **All that is on stands beside the list,** whatever you look at. One click there shows it. With more than one, *Cut all* to the right of them (hold it for a second) ends
   everything at once. *Stop uplink* at the bottom is only for the server you see. The sign of each one shows how it is.
   The program's own sign at the top left sends out a wave now and then while somebody can see you on any of them.
-- **Each has its own squad and its own choices.** A new one begins with the choices that a first start has, and what you had switched off on the
+- **Where friends and your squad are.** The squad sign on one of these means that your squad is on that server. A heart with a number, such as +2, counts friends who are online there and
+  not on the server you look at. Point at it to read their names.
+- **One squad at a time, on all servers together.** If you start or join one on another server, you leave the first. The window says so before you hold, and you leave only once you are in
+  the new one. The rest of the uplink there goes on.
+- **Each has its own choices.** A new one begins with the choices that a first start has, and what you had switched off on the
   server before stays off. You hold once for each, because each is an agreement of its own.
 - **Your callsign and your friends are the same everywhere.** Another callsign stops every uplink. A friend sees you on every server
   where you both are. What you give one friend counts on all of them.
-- **An invite to another server** asks you whether you trust it, and shows it then. Your squad here goes on.
+- **An invite to another server** asks you whether you trust it, and shows it then. Your squad here goes on until you are in the other one.
 - **At the next start** the window lists what was on, server by server. One hold starts all of it again, after you have read it.
 
 Someone who runs one server learns nothing about the others from Verseband. But each sees your internet address, so two who
 compare notes can tell that it is you. The terminal client is on one server at a time.
 
+### With Windows
+
+**Verseband can open with Windows.** *Settings > Start with Windows*, below *For developers*. It is off at first. Verseband then waits minimized in the taskbar and
+sends nothing: the uplink still needs your hold. If you move the program to another folder, switch it on again. The Task Manager lists it under *Startup apps*, too.
+
 ### If the game goes away
 
-The uplink pauses, and the others see that your signal is lost. If the telemetry is back within 2 minutes, it goes on by
-itself, and you hear it. After that you have to hold again. *Stop
-uplink* ends the waiting. *Read all* says this before you agree. If the game is still there and only says nothing for a moment, such as in
+**Your friends stay connected.** They see your callsign, your status and *Not in game*, and nothing else. It goes on until you stop the uplink or close
+Verseband. You can also start it like that, without the game. When the game is back, they get again what you gave them. Nobody can use your controls without it.
+
+**For the squad and strangers, the uplink pauses,** and they see that your signal is lost. If the telemetry is back within 2 minutes, it goes on by
+itself, and you hear it. After that it takes one click on *Refresh uplink* once the game runs, or a new hold if you have no friends connected. You keep
+your place in the squad. *Stop uplink* ends all of it. *Read all* says this before you agree. If the game is still there and only says nothing for a moment, such as in
 a loading screen, the others see your callsign and nothing else.
 
 ### The last state at the next start
@@ -369,7 +437,7 @@ The program remembers who got what when you were last on air. At the next start 
 
 - It lists what each group would get. Nothing is connected or sent yet. Friends can be left out. For the squad, type its
   code to join it. Otherwise it is a new one, because the code from last time opens nothing any more.
-- **Hold to go on air like this** counts as your agreement. If the game is not there yet, it waits for it for up to 2 minutes.
+- **Hold to go on air like this** counts as your agreement. Friends see you at once. If the game is not there yet, the others wait for it, for up to 2 minutes.
 - **No, start normally** forgets it. It is not offered again until you have been on air again.
 
 ### Good to know
@@ -405,8 +473,8 @@ and gets the API key only when you make a new one, to show it once. The program 
 | Strangers cannot follow you | The temporary id is new for every connection on the Tacnet, and for every transmission on IFF and All stations. The permanent id goes only to people whom you add as friends, sealed for them. |
 | Friends recognise you | Both must have added each other. Everybody else sees random bytes. |
 | You notice silent readers | The window counts who is connected to the squad without saying who they are, as far as the server is honest. |
-| You decide every time | No autostart. Every start needs a full hold, and giving more while it runs needs a click. The terminal needs a keyboard. There are two exceptions, and you agree to each: telemetry that is back within 2 minutes, and, only if you have switched it on, your apps, which can start again what you have started, until you stop it or close Verseband. |
-| Nothing is stored about the squad | The server has no log and no files but its certificate and, if it is private, its secret. Squads are in its memory only. The client keeps your id, friends and what each of them gets, trusted servers your callsign and what you chose to send, encrypted for your Windows user. No values from the game are among them. |
+| You decide every time | No uplink starts with Windows or with the program. Every start needs a full hold, and giving more while it runs needs a click. The terminal needs a keyboard. There are three exceptions, and you agree to each: friends stay connected without the game and get your values again when it is back, the others only if that is within 2 minutes, and, only if you have switched it on, your apps, which can start again what you have started, until you stop it or close Verseband. |
+| Nothing is stored about the squad | The server has no log and no files but its certificate and, if it is private, its secret. Squads are in its memory only. The client keeps your id, friends, what each of them gets, marks of your in-game name and their callsigns to notice a change, trusted servers, your callsign and what you chose to send, encrypted for your Windows user. No values from the game are among them. |
 
 ## The two ids
 
@@ -415,7 +483,8 @@ and gets the API key only when you make a new one, to show it once. The program 
 - **Temporary:** made for every connection or transmission, and the only id that the server and the squad see. The callsign comes with
   it, encrypted.
 
-See "Friends" above, or use `verseband-terminal friends add NAME CODE`. Your friend must add you too.
+In the window, see "Friends" above. The terminal cannot ask anybody, so it still adds friends by code: `verseband-terminal friends add NAME CODE`, on both
+sides. Send the codes over a channel that you trust, because nothing is compared there.
 
 ## The mirror
 
@@ -570,7 +639,7 @@ in the window under *For developers*, or without a window with `verseband-termin
   "demo": false,
   "nets": {
     "tacnet": { "server": "http://127.0.0.1:8470", "connected": true, "on_air": true, "silent": 0, "away": 0,
-                "muted": 0, "lead": true },
+                "muted": 0, "lead": true, "assigns": true, "icons": { "alpha": "light_fighters" } },
     "iff": null,
     "stations": null
   },
@@ -580,7 +649,7 @@ in the window under *For developers*, or without a window with `verseband-termin
     { "id": "…", "name": "Bobby", "callsign": "Bob", "handle": "Bob_L", "ship": "…", "place": "…", "status": "flying",
       "condition": { "hp": 87, "role": "pilot", "craft": { "hull": 90, "shields": [100, 50], "mode": "SCM" } },
       "intent": { "call": "lfg", "activity": "mining" },
-      "shard": "same", "near": false, "distance_gm": 31.9, "friend": true, "friend_name": "Bobby", "note": null, "group": true, "lead": false, "nets": ["tacnet"], "age_s": 1, "lost": false }
+      "shard": "same", "near": false, "distance_gm": 31.9, "friend": true, "friend_name": "Bobby", "note": null, "group": true, "squad": "alpha", "lead": false, "assigns": false, "nets": ["tacnet"], "age_s": 1, "lost": false }
   ]
 }
 ```
@@ -590,13 +659,16 @@ in the window under *For developers*, or without a window with `verseband-termin
 | Field | What it says |
 |---|---|
 | `name` | What to show. No two contacts have the same. Your name for a friend, or else the callsign, with a number if it is taken |
-| `lead` | They have been in the squad the longest, and can take others out. At `nets.tacnet`: whether that is you |
+| `lead` | They lead the squad, and can take others out. At `nets.tacnet`: whether that is you |
 | `shard` | `same` or `different`: whether they are on your shard. `null` if you or they are on none, or if their version does not say it. The ID is never here |
 | `near` | `true` if they are less than 1 Gm (1 million km) from you, `false` if they are further. `null` if it cannot be said, see "Distance" |
 | `distance_gm` | How far they are in Gm, if `near` is `false`. Else `null`. From place to place, so it is not exact. It is also there if you do not share your own place |
 | `friend` | You added each other. `friend_name` is the name you gave them, and the only one here that nobody can fake |
 | `note` | Their callsign is the same as somebody else's or looks like it, such as *Same callsign as your friend Rook*. Else `null`. It is a text to show, and may change |
-| `group` | They are in your squad |
+| `group` | They came in with the same squad code as you |
+| `squad` | Their squad in the wing: `alpha`, `bravo`, `charlie`, `delta`, `echo`, `foxtrot`, `golf`, `hotel`, `india` or `juliett`. `null` if they are in none, or if nobody has split it up. `me` has it, too. So all of Alpha are those with `alpha` |
+| `assigns` | They can assign others to squads: the leader, and those whom the leader lets do it. At `nets.tacnet`: whether you can |
+| `icons` | At `nets.tacnet`: what each squad does, if it has an icon. `mixed`, `light_fighters`, `heavy_fighters`, `bombers`, `gunships`, `capital`, `on_foot`, `vehicles`, `boarding`, `snipers`, `dropships`, `turrets`, `industry`, `mining`, `salvage`, `cargo`, `trading`, `exploring`, `support`, `medical`, `repair`, `scouts`, `escort` or `command`. More can come later |
 | `nets` | On which nets they are heard now, or were heard last if `lost` is true |
 | `servers` | On which of your servers, by the names you gave them |
 | `intent` | The status they set themselves, or `null`. One of the two can be `null`. It is also in `transponder` of `/v1/telemetry`. `status` is something else: what the game says, such as flying |
@@ -609,11 +681,12 @@ in the window under *For developers*, or without a window with `verseband-termin
 - **Treat every text as text.** `name`, `callsign`, `handle`, `place` and all others come from other people's computers. We
   take out signs that cannot be seen, but `<`, `&` and quotes are allowed. In a web page, use `textContent` and never
   `innerHTML`. An overlay that does otherwise lets a stranger run code in it.
-- **Muted strangers are not in the API.** `nets.stations.muted` says how many there are. If callsigns are hidden, a stranger's
+- **Muted strangers are not in the API.** `nets.stations.muted` says how many there are. If the terminal hides callsigns, a stranger's
   `callsign` is empty and `name` is *Stranger*, *Stranger 2* and so on.
 - `friend` and `group` do not depend on each other, or on a net: both, one or none can be true. A program that asks these
   two goes on working when another net comes. Strangers on All stations have both `false`.
-- **One person, one entry.** If somebody is known on several nets, the values are put together. The id is then the one of
+- **One person, one entry.** If somebody is known on several nets, the values are put together, each by itself. What the squad does not get comes from
+  what they give you as a friend. The id is then the one of
   the Tacnet, or else of IFF.
 - **With several servers,** `nets` puts them together: whether a net is on for one of them, and how many are there on all. `servers` has
   each by itself. A friend who is on two of them is one contact. Others are not put together, because nobody can know whether two with the
@@ -623,6 +696,34 @@ in the window under *For developers*, or without a window with `verseband-termin
   normal. `silent` are connected to the squad
   without transmitting, or listen on All stations and say nothing. `away` have lost the connection and still have their place.
 - A net is `null` while it is off. `me` is `null` while you do not transmit on any.
+
+**`GET http://127.0.0.1:2952/v1/access`** says which values go to whom. With it, your app can tell a value that somebody does not share from one that
+the game does not say right now:
+
+```json
+{
+  "version": 1,
+  "demo": false,
+  "to_others": [
+    { "name": "Steven's Org Server", "address": "http://127.0.0.1:8470",
+      "nets": { "iff": { "callsign": "allow", "handle": "allow", "ship": "allow", "condition": "allow", "place": "not_set",
+                         "intent": "allow", "flight": "not_set", "money": "not_set" }, "tacnet": { "…": "as above" }, "stations": null },
+      "friends": [{ "friend_name": "Bobby", "values": { "vehicle.state.health": "allow", "actor.state.uec_balance": "not_set", "…": "all 159" } }] }
+  ],
+  "from_friends": [{ "friend_name": "Bobby", "values": { "vehicle.state.health": "allow", "…": "all 159" } }]
+}
+```
+
+| Word | What it means |
+|---|---|
+| `allow` | It is sent |
+| `not_set` | It is not sent this way. An `allow` in another place still counts |
+| `deny` | Reserved for later. Nothing has it yet. Treat it like `not_set` |
+
+- `to_others` is what you give, for each of your servers. A net is `null` while its uplink is off. `friends` has only those for whom you chose something
+  of your own. For them, `nets.iff` does not count.
+- `from_friends` has the friends who are there. The names of the values are those of the game's telemetry. `Game.log` is the helmet.
+- It only reads. What you give is changed in the window.
 
 ## Remote start and stop
 
@@ -647,7 +748,7 @@ anything in the game. Not tested yet with the Stream Deck software itself.
 
 | They can | It needs |
 |---|---|
-| Read how each net is, cut, bring up the window, dock it, keep it above others, set your status | the key |
+| Read how each net is, cut, bring up the window, dock it, keep it above others, set your status, pick your squad in the wing | the key |
 | Disconnect | a hold of 1 second |
 | Connect, transmit | your yes in the window, and a hold of 2.6 seconds for each |
 
@@ -671,10 +772,11 @@ POST /v1/control/hold               {"net":"tacnet","do":"connect"}, or "transmi
 POST /v1/control/hold/<id>/finish   {}
 POST /v1/control/window             {"do":"show"}, {"do":"dock","on":true} or {"do":"pin","on":true}
 POST /v1/control/status             {"call":"lfg","activity":"mining"}, one of them, or {} for none
+POST /v1/control/squad              {"squad":"bravo"}, or {"squad":null} for none
 ```
 
 - **The nets** are `tacnet`, `iff` and `stations`. To disconnect, there is also `all`. Each has:
-  - `state`: `off`, `connecting`, `connected`, `on_air`, `paused` (the game is gone), `waiting` (restored, waits for the
+  - `state`: `off`, `connecting`, `connected`, `on_air`, `paused` (the game is gone, never for `iff`), `waiting` (restored, waits for the
     game) or `link_lost`.
   - `grant`: `none`, `given` or `paused`.
   - `heard_by`: how many can read you now, or `null` if you are not on air.
@@ -683,11 +785,13 @@ POST /v1/control/status             {"call":"lfg","activity":"mining"}, one of t
 - **Versions:** `app_version` is this program. For each server, `server_version` is what it said the last time, and `fits` whether the two work
   together. Both are `null` before the first connection, and with a server that does not say it.
 - **The status** is in `intent`, with the words from "Who is who". The window says that an app has set it.
+- **The squad in the wing** is in `squad`. It takes a `"server"` as well. It moves only you, and does not join or leave the wing.
+  In the 3 seconds after somebody else has assigned you, the answer is `assigned`.
 - **A hold has two requests.** Send `hold` when the key goes down. The answer has the hold's `hold`, `ready_ms` and `until_ms`. Send
   `finish` when the key goes up. It counts between those two times, only once. Whoever can send only one request per press
   needs two presses.
 - **What is refused** answers with a word in `error` and a sentence in `text`: `not_granted`, `suspended`, `terms_changed`,
-  `not_connected`, `already`, `too_early`, `too_late`, `called_off`, `busy`, `no_game`, `too_many`, `unauthorized`,
+  `not_connected`, `assigned`, `already`, `too_early`, `too_late`, `called_off`, `busy`, `no_game`, `too_many`, `unauthorized`,
   `forbidden`, `bad_request`, `not_found`.
 - 10 requests per second and 4 streams at the same time. A cut is never limited.
 - For a Stream Deck plugin: send from its Node part, because requests from a web page are refused. Keep the key in the
@@ -717,7 +821,7 @@ These builds have no window. Add it with `--features window`.
 ## Not solved
 
 - **Every member of a squad can let others in** and pass the code on. Only taking out is for the one who leads. That one
-  cannot give the role away, except by leaving.
+  can hand it over, to one other at a time.
 - **A member with a changed program** can throw another one out by a broken key change. They can come back with the code.
 - **The server says who leads.** A dishonest one could name somebody else. It can shut members out anyway. It cannot let
   anybody in or read anything.

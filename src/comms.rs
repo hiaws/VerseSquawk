@@ -3,17 +3,21 @@
 //! On the Tacnet it is in the squad all that time, and lets others in who know the code. Nothing
 //! about the player is sent before there is an order to transmit. On the other nets it is in no room
 //! until then. What is sent when is in `pace`.
+use data_encoding::BASE64URL_NOPAD;
+use std::sync::atomic::{AtomicBool, Ordering};
 use crate::ally::{Ally, Sight, Step};
+use crate::bond::{self, Bond};
 use crate::api::{self, lock, Board};
 use crate::codes::{letters, short_text, Code, Key, Name, Server};
-use crate::crypto::{mark, nothing_for_friends, random, Drawer, FriendKey, Group, Marks, Message, Session, State, SEALED_HELLO, SLOTS};
+use crate::crypto::{mark, nothing_for_friends, random, Drawer, FriendKey, Group, Marks, Message, Session, State, MAX_FRIENDS, SEALED_HELLO, SLOTS};
 use crate::drawers::{self, Given, Set};
 use crate::fit;
 use crate::friends::{self, Circle, Friend, Identity};
 use crate::hands::{Lets, Outcome, Press, Right, Rights, Sent, Slip};
 use crate::knock::{self, Entrance, Knocking, Opening, Place, Secret, TRIES};
 use crate::link::{Failure, Link};
-use crate::model::{Beacon, Choice, Net, News, Words};
+use crate::model::{Beacon, Choice, Net, News, Team, Words};
+use crate::wing::{Kind, Signs};
 use crate::pace::{Due, Pace, LOOK};
 use crate::relay::kind;
 use crate::overture::{self, Overtures, Wish};
@@ -21,7 +25,7 @@ use crate::roster::{Ear, Member, Pressed, Refused, Roster};
 use crate::shard::Follow;
 use crate::share::{self, now_all, now_words, Entry, Orders, Plan};
 use crate::sighting::Game;
-use crate::squad::{room_of, About, Change, Closed, Heard, Newcomer, Secrets, Squad, Talk, Tally};
+use crate::squad::{self, room_of, About, Change, Closed, Heard, Newcomer, Secrets, Squad, Talk, Tally};
 use crate::stations::{Call, Visit};
 use crate::vault::Profile;
 use crate::FRIENDS;
@@ -94,6 +98,8 @@ pub enum Event {
     NotSent,
     /// The same, but the game does not run.
     NoGame,
+    /// The game has gone (true) or is back (false) while friends stay connected.
+    Away(bool),
     /// The game's telemetry has stopped, so nothing is sent. If it is back in time, see `share::RETURN`, the
     /// transmission goes on by itself.
     Paused,
@@ -103,6 +109,8 @@ pub enum Event {
     GameOver,
     /// Something about the squad that the player should know.
     Note(String),
+    /// Who leads has put the player into this squad of the wing. Whoever gave the orders has to follow.
+    Moved { squad: Option<Team>, by: String },
     Lost,
     Back,
     ClocksDiffer,
@@ -114,8 +122,9 @@ pub enum Event {
     Group(serde_json::Value),
     /// How many others are in the squad, while the player does not transmit and so does not see them.
     Crew(usize),
-    /// Becoming friends with a member: the temporary id, the callsign, and how far it is.
-    Ally { id: Key, name: String, sight: Sight },
+    /// Becoming friends with a member or a stranger: the temporary id, the callsign, the in-game handle as they say
+    /// it, and how far it is.
+    Ally { id: Key, name: String, handle: Option<String>, sight: Sight },
     /// Forming a squad with a stranger: their temporary id on All stations, the callsign, and how far it is.
     Overture { id: Key, name: String, step: overture::Step },
     /// A new friend, to be kept.
@@ -136,6 +145,14 @@ pub enum Act {
     /// Takes this member out, or all who are connected and do not transmit. Only who leads can do it.
     Remove(Key),
     RemoveSilent,
+    /// Puts this member into another squad of the wing. Only who leads can do it.
+    Move(Vec<Key>, Option<Team>),
+    /// Who leads lets this member move others, or no longer.
+    Allow(Key, bool),
+    /// Who leads hands that over to this member.
+    Lead(Key),
+    /// The icon of a squad in the wing. Who leads can set all, and the others that of their own squad.
+    Sign(Team, Option<Kind>),
     /// Press at the controls of this friend. Only the player's own click in the window makes one.
     Press { name: String, press: Press, at: Instant },
     /// To a stranger on All stations. The player has held a button for whatever tells them something.
@@ -169,7 +186,7 @@ fn runtime() -> Result<tokio::runtime::Runtime, String> {
 pub fn run(plan: Plan, profile: &Profile, game: watch::Receiver<Game>, board: &Board, controls: Controls, tell: Tell) -> (Result<String, String>, Option<Den>) {
     let Controls { orders, acts, friends, terms, hands, den } = controls;
     let runtime = match runtime() { Ok(runtime) => runtime, Err(why) => return (Err(why), den) };
-    let state = api::Group { net: plan.net, roster: Roster::default(), me: None, server: plan.server.address.clone(), connected: false, silent: 0, away: 0, session: None, lead: None, shard: None, place: None };
+    let state = api::Group { signs: Default::default(), movers: Vec::new(), net: plan.net, roster: Roster::default(), me: None, server: plan.server.address.clone(), connected: false, silent: 0, away: 0, session: None, lead: None, shard: None, place: None };
     let seat = board.seat(state);
     let mut off = orders.clone();
     let end = runtime.block_on(async {
@@ -183,8 +200,8 @@ pub fn run(plan: Plan, profile: &Profile, game: watch::Receiver<Game>, board: &B
         };
         let now = Instant::now();
         let mut module = Module {
-            room, den, ear: Ear { net: plan.net, circle }, me, friends: list, hands, plan, game, state: seat.group.clone(), board: board.clone(), tell, orders, acts, news: friends, terms,
-            shard: Follow::default(), keep: false, done: 0, on_air: None, waits: None, pending: Vec::new(), present: Vec::new(), fresh: Vec::new(), crew: None, warned_about_clock: false, tries: 0, full: false, opened: now, kept: now, shown: now,
+            hands_over: AtomicBool::new(false), room, den, ear: Ear { net: plan.net, circle }, me, friends: list, hands, plan, game, state: seat.group.clone(), board: board.clone(), tell, orders, acts, news: friends, terms,
+            shard: Follow::default(), keep: false, done: 0, on_air: None, waits: None, away: false, pending: Vec::new(), present: Vec::new(), fresh: Vec::new(), crew: None, warned_about_clock: false, tries: 0, full: false, opened: now, kept: now, shown: now,
         };
         module.board.know(&module.friends);
         let mut link = None;
@@ -193,6 +210,7 @@ pub fn run(plan: Plan, profile: &Profile, game: watch::Receiver<Game>, board: &B
             end = module.run(&mut link) => Err(end),
         };
         if end.is_ok() { module.keep = off.borrow().keeps() }
+        module.no_bond();
         module.no_overtures();
         if module.keep && module.den.is_some() {
             // The place stays ours for a while, but we say nothing more about the player.
@@ -244,6 +262,9 @@ struct OnAir {
     /// The keys on All stations, and what goes on there with single strangers.
     visit: Option<Visit>,
     overtures: Overtures,
+    bond: Bond,
+    /// Questions of those of whom nothing else has come yet.
+    early: Vec<(Key, overture::Slip, Instant)>,
     since: Instant,
     drawers: Turns,
     /// Which drawers went out, for the presses that come back.
@@ -259,6 +280,10 @@ type Inside = (Set, Lets);
 
 /// The friends as this module needs them. Who may do something on IFF gets a drawer in any case, because it
 /// says so. If they have no choice of their own, the standard is in it.
+/// A state comes at least every 15 seconds.
+const EARLY: Duration = Duration::from_secs(20);
+const NO_ROOM: &str = "Your friends list is full.";
+
 fn settle(mut friends: Vec<Friend>, plan: &Plan, hands: bool) -> Vec<Friend> {
     for friend in &mut friends {
         friend.gives = friend.gets();
@@ -351,6 +376,12 @@ pub struct Den {
     /// Who has been in the squad the longest, and may take others out. The server says it, as it also decides
     /// who has a place. Everybody else would only be believed by some.
     lead: Option<Key>,
+    /// The icons of the squads in the wing, and whether the player has just changed one.
+    signs: Signs,
+    signed: bool,
+    /// Who may move others into squads apart from who leads, and when who leads says it again for those who came.
+    movers: Vec<Key>,
+    movers_due: Option<Instant>,
     /// What the server wants to see if it was restarted. It says who is in the squad, and lets us back in.
     paper: Vec<u8>,
     /// Our own number when it came.
@@ -365,6 +396,8 @@ pub struct Den {
     /// How often the server seemed to hide a change, and when last.
     behind: (u8, Option<Instant>),
     ally: Ally,
+    /// Somebody asks to be friends, but nothing they send has come yet, so the player could not see who it is.
+    early: Option<(Key, Step, Instant)>,
 }
 
 /// In three quarters of an hour to five quarters, so that not all do it at once.
@@ -377,7 +410,7 @@ impl Den {
         let now = Instant::now();
         Den {
             squad, name: place.squad, place, secrets, tried, tally: Tally::default(), tallied: now, repeated: now, correct: None, count, number: 0, inside: true, since: now, seats: HashMap::new(), heard: HashMap::new(), said: now,
-            guests: HashMap::new(), welcome: VecDeque::new(), pending: None, strays: HashMap::new(), lead: None, paper: Vec::new(), paper_count: 0, left: None, doubts: HashSet::new(), changed: None, renew: next_renewal(), behind: (0, None), ally: Ally::default(),
+            guests: HashMap::new(), welcome: VecDeque::new(), pending: None, strays: HashMap::new(), lead: None, signs: Signs::default(), signed: false, movers: Vec::new(), movers_due: None, paper: Vec::new(), paper_count: 0, left: None, doubts: HashSet::new(), changed: None, renew: next_renewal(), behind: (0, None), ally: Ally::default(), early: None,
         }
     }
 
@@ -392,6 +425,11 @@ impl Den {
 
     fn is_mine(&self) -> bool {
         self.lead == Some(self.squad.me.id())
+    }
+
+    /// Whether this member may put others into another squad.
+    fn may_move(&self, id: &Key) -> bool {
+        self.lead == Some(*id) || self.movers.contains(id)
     }
 
     /// Our turn among those who are connected. What one member has to do, the first one does, and if
@@ -418,6 +456,8 @@ struct Module {
     shard: Follow,
     /// Whether the place in the squad is worth keeping when this ends.
     keep: bool,
+    /// The server knows how to hand over who leads.
+    hands_over: AtomicBool,
     ear: Ear,
     me: Option<Identity>,
     friends: Vec<Friend>,
@@ -435,6 +475,8 @@ struct Module {
     on_air: Option<OnAir>,
     /// Until when a transmission that lost the game waits for it.
     waits: Option<Instant>,
+    /// On air without the game, which only friends can be told, see `Net::needs_game`.
+    away: bool,
     /// With whom a squad is being formed. Kept here, as an end can come while the transmission itself is lent out.
     pending: Vec<Key>,
     /// Whom the player was told about, and whether their signal is lost.
@@ -516,7 +558,14 @@ impl Module {
 
     /// What has to be done again and again.
     async fn look(&mut self, link: &mut Line) -> Result<(), String> {
-        if self.on_air.is_some() && !share::has_game(&self.game) { self.pause(link).await }
+        if self.on_air.is_some() {
+            let away = !share::has_game(&self.game);
+            if away && self.plan.net.needs_game() {
+                self.pause(link).await;
+            } else if std::mem::replace(&mut self.away, away) != away {
+                (self.tell)(Event::Away(away));
+            }
+        }
         self.tune().await;
         self.resume(link).await;
         // If it does not work, we try less often, so that a server that has just started is not overrun.
@@ -549,6 +598,17 @@ impl Module {
         }
         self.tell_tally(link).await;
         for (id, step) in self.on_air.as_mut().map(|on_air| on_air.overtures.sweep(Instant::now())).unwrap_or_default() { self.overture(id, step) }
+        let there: Vec<Key> = self.on_air.iter().flat_map(|on_air| &on_air.early).map(|(from, ..)| *from).filter(|from| lock(&self.state).roster.members.contains_key(from)).collect();
+        let slips: Vec<(Key, overture::Slip, Instant)> = self.on_air.as_mut().map(|on_air| on_air.early.extract_if(.., |(from, _, at)| at.elapsed() > EARLY || there.contains(from)).collect()).unwrap_or_default();
+        for (from, slip, at) in slips { if at.elapsed() <= EARLY { self.slipped(link, &from, slip, true).await } }
+        let early = self.den.as_mut().and_then(|den| den.early.take_if(|(from, _, at)| at.elapsed() > EARLY || lock(&self.state).roster.members.contains_key(from)));
+        match early {
+            Some((from, _, at)) if at.elapsed() > EARLY || self.on_air.is_none() => self.talk(link, Talk::Ally { to: from, step: Step::No }).await,
+            Some((from, step, _)) => self.hear(link, &from, Talk::Ally { to: self.den.as_ref().map_or([0; 32], |den| den.squad.me.id()), step }, true).await,
+            None => {}
+        }
+        let late = self.me.as_ref().and_then(|me| self.on_air.as_mut()?.bond.sweep(me));
+        if let Some((id, said)) = late { self.bonded(link, id, said).await }
         self.send(link).await?;
         if self.shown.elapsed() >= SHOW {
             self.shown = Instant::now();
@@ -583,7 +643,10 @@ impl Module {
     async fn open(&self) -> Result<Link, Failure> {
         let link = Link::open(&self.plan.server).await;
         match &link {
-            Ok(Link { about, .. }) | Err(Failure::OtherVersion(about @ Some(_))) => (self.tell)(Event::Met(*about)),
+            Ok(Link { about, .. }) | Err(Failure::OtherVersion(about @ Some(_))) => {
+                self.hands_over.store(about.is_some_and(|about| about.can(fit::HAND_OVER)), Ordering::Relaxed);
+                (self.tell)(Event::Met(*about));
+            }
             Err(_) => {}
         }
         let link = link?;
@@ -701,6 +764,7 @@ impl Module {
 
     /// Ends the transmission. The connection stays.
     async fn hush(&mut self, link: &mut Line) {
+        self.no_bond();
         self.on_air = None;
         self.no_overtures();
         self.present.clear();
@@ -762,7 +826,8 @@ impl Module {
 
     /// An error is what the player gets to know. Then nothing was sent.
     async fn begin(&mut self, link: &mut Line) -> Result<(), Event> {
-        if !share::has_game(&self.game) { return Err(Event::NoGame) }
+        self.away = !share::has_game(&self.game);
+        if self.away && self.plan.net.needs_game() { return Err(Event::NoGame) }
         let Some(open) = link else { return Err(Event::NotSent) };
         let session = match (&self.den, &self.room) {
             (Some(den), _) if den.inside => den.squad.me.clone(),
@@ -779,7 +844,7 @@ impl Module {
         }
         let number = self.den.as_ref().map_or(0, |den| den.number);
         let visit = (self.plan.net == Net::Stations).then(|| Visit::new(session.id(), Instant::now()));
-        self.on_air = Some(OnAir { visit, overtures: Overtures::default(), session, key: FriendKey::new(), salt: random(), slots: random(), number, shown: Words::default(), choice: None, stated: false, more: None, pace: Pace::default(), joined: self.den.is_some(), since: Instant::now(), drawers: Turns::default(), told: Sent::default(), answers: HashMap::new(), pressers: HashMap::new() });
+        self.on_air = Some(OnAir { visit, overtures: Overtures::default(), bond: Bond::default(), early: Vec::new(), session, key: FriendKey::new(), salt: random(), slots: random(), number, shown: Words::default(), choice: None, stated: false, more: None, pace: Pace::default(), joined: self.den.is_some(), since: Instant::now(), drawers: Turns::default(), told: Sent::default(), answers: HashMap::new(), pressers: HashMap::new() });
         self.talk(link, Talk::Hello).await;
         if self.den.is_some() {
             let _ = self.send(link).await; // the next look would say the same trouble
@@ -898,11 +963,15 @@ impl Module {
         let id = on_air.session.id();
         // On IFF the server can read what is not for friends, so there it goes with their part.
         let part = if net == Net::Iff { words.friends.as_mut() } else { Some(&mut words.all) };
-        if let Some(part) = part { part.shard = self.shard.now().map(|shard| shard.mark(&id)) }
+        // The shard is still known for a while after the game has gone. The friends do not get it then.
+        let there = share::has_game(&self.game);
+        if let Some(part) = part { part.shard = self.shard.now().filter(|_| there).map(|shard| shard.mark(&id)) }
         let also = self.here().filter(|_| net != Net::Stations).and_then(|room| self.board.vouch(&room, &id));
         words.also = also.as_ref().map(|also| also.id);
+        if net == Net::Tacnet { words.all.squad = self.orders.borrow().squad }
         let now = Instant::now();
         let news = if on_air.choice == Some(choice) { words.news(&on_air.shown, on_air.pace.ago(now).as_secs() as u32) } else { News::Urgent };
+        let news = if self.den.as_ref().is_some_and(|den| den.signed) { News::Urgent } else { news };
         let due = on_air.pace.due(now, news);
         // Who has just tuned in needs our key, and before a message there may be a new one for all.
         if let Some(keys) = on_air.visit.as_mut().and_then(|visit| visit.serve(due != Due::Nothing, now)) {
@@ -926,12 +995,13 @@ impl Module {
         // On IFF the friends' part has it all, on the Tacnet only the handle.
         let (inside, outside) = if net == Net::Iff { (also, None) } else { (None, also) };
         let for_friends = match &words.friends {
-            // How they are has no room here. It comes right after this.
-            Some(words) => on_air.key.seal(net, &id, on_air.number, &Beacon { status: None, condition: None, ..words.clone() }, inside.as_ref(), choice)?,
+            // How they are has no room here. It comes right after this. Without the game there is little else, and
+            // it is for all friends, also those who get no more than this.
+            Some(words) => on_air.key.seal(net, &id, on_air.number, &Beacon { status: words.status.filter(|_| !there), condition: None, ..words.clone() }, inside.as_ref(), choice)?,
             None => nothing_for_friends(net),
         };
         let time_ms = time_ms();
-        let state = State { number: on_air.number, time_ms, mark: mark(&on_air.salt), for_friends, beacon: words.all.clone(), also: outside };
+        let state = State { number: on_air.number, time_ms, mark: mark(&on_air.salt), for_friends, beacon: words.all.clone(), also: outside, signs: self.den.as_mut().map(|den| { den.signed = false; den.signs }).unwrap_or_default() };
         let sealed = self.seal(on_air, &Message::State(state))?;
         if open.send(&sealed).await.is_err() { return Ok(false) }
         on_air.pace.sent(now, due);
@@ -979,7 +1049,12 @@ impl Module {
         let (beacon, values) = now_all(&self.game);
         // The player sets the status for all friends, so it is no part of what one of them gets.
         let shown = on_air.shown.friends.as_ref();
-        let beacon = Beacon { intent: shown.and_then(|words| words.intent), shard: shown.and_then(|words| words.shard), ..set.only(beacon) };
+        let mut beacon = Beacon { intent: shown.and_then(|words| words.intent), shard: shown.and_then(|words| words.shard), ..set.only(beacon) };
+        // Without the game nobody can press anything, and all friends are told that the player is not there.
+        let lets = if share::has_game(&self.game) { lets } else {
+            beacon.status = shown.and_then(|words| words.status);
+            Lets { rights: Rights::default(), ..lets }
+        };
         let also = self.board.vouch(&room, &id);
         let body = Zeroizing::new(drawers::write(&Given::new(set, &beacon, values), &self.plan.callsign, also.as_ref(), &lets)?);
         on_air.number += 1;
@@ -1056,13 +1131,21 @@ impl Module {
         }
         if let (Some(visit), kind::GONE | kind::AWAY) = (&mut on_air.visit, kind) {
             visit.left(id);
+            on_air.early.retain(|(from, ..)| from != id);
+            let bond = on_air.bond.end(Some(id));
             if let Some(step) = on_air.overtures.left(id) { self.overture(*id, step) }
+            if bond.is_some() { self.sight(*id, Sight::Over("They are gone.")) }
         }
         let (Some(on_air), Some(group)) = (&mut self.on_air, &self.room) else { return Ok(()) };
         if let Some(slip) = on_air.visit.as_ref().filter(|_| kind == kind::KEYS).and_then(|visit| visit.read_slip(id, rest)) {
-            let ears = !self.board.is_muted(id) && lock(&self.state).roster.members.contains_key(id);
-            let done = on_air.overtures.hear(*id, slip, ears, Instant::now());
-            self.overtured(link, *id, done).await;
+            let there = lock(&self.state).roster.members.contains_key(id);
+            on_air.early.retain(|(from, ..)| from != id || !matches!(slip.note, overture::Note::Over));
+            // They have only just come, and the player could not see who asks. The question waits for them.
+            if !there && on_air.early.len() < 16 && matches!(slip.note, overture::Note::Ask(_) | overture::Note::Befriend(_) | overture::Note::Part(0, _)) {
+                on_air.early.push((*id, slip, Instant::now()));
+                return Ok(());
+            }
+            self.slipped(link, id, slip, there).await;
             return Ok(());
         }
         match kind {
@@ -1123,6 +1206,10 @@ impl Module {
                 match heard {
                     // Who does not transmit does not get to see the others.
                     Heard::Message(message) => if let Some(on_air) = &mut self.on_air {
+                        // The next state of ours has it as well. Nobody sends one only for that.
+                        if let Message::State(state) = &*message {
+                            if den.signs.hear(state.signs) { lock(&self.state).signs = den.signs }
+                        }
                         let added = lock(&self.state).roster.receive(*message, &den.squad.room(), &self.ear, id, time_ms(), Instant::now())?;
                         if added { on_air.pace.greet(soon(den.seats.len())) }
                     },
@@ -1142,6 +1229,8 @@ impl Module {
             }
             kind::LEAD => {
                 let before = den.lead.replace(*id);
+                // The server may have been restarted, or somebody has come. If nothing is new to it, it says nothing.
+                if den.is_mine() && !den.movers.is_empty() { den.movers_due.get_or_insert(Instant::now() + Duration::from_secs(1)); }
                 lock(&self.state).lead = Some(*id);
                 if before.is_some_and(|before| before != *id) {
                     let mine = den.is_mine();
@@ -1205,6 +1294,7 @@ impl Module {
         den.changed = Some(now);
         if ours { den.renew = next_renewal() }
         den.heard.extend(came.iter().map(|id| (*id, now)));
+        den.movers.retain(|id| !went.contains(id));
         for id in &went {
             den.strays.remove(id);
             den.heard.remove(id);
@@ -1242,7 +1332,7 @@ impl Module {
 
     fn show_door(&self) {
         let Some(den) = &self.den else { return };
-        let invite = Code::Invite(self.plan.server.clone(), den.name, den.secrets.long).write();
+        let invite = Code::Invite(self.plan.server.clone(), den.name, den.secrets.long, None).write();
         (self.tell)(Event::Door { code: short_text(&den.name, &den.secrets.short), invite, closed: den.tried >= TRIES });
     }
 
@@ -1368,6 +1458,7 @@ impl Module {
         let vain = old.iter().filter_map(|id| den.guests.remove(id)).filter(|guest| guest.opening.short).count();
         let repeat = members.len() > 1 && (rank == 0 && den.repeated.elapsed() >= REPEAT || den.correct.is_some_and(|at| at <= now));
         if repeat { (den.repeated, den.correct) = (now, None) }
+        let movers = den.is_mine() && den.movers_due.is_some_and(|at| at <= now);
         let late = den.ally.late();
         let again = self.me.as_ref().and_then(|me| den.ally.again(me));
         for _ in 0..vain { self.passed(link).await }
@@ -1384,7 +1475,36 @@ impl Module {
             for step in steps { self.talk(link, Talk::Ally { to, step }).await }
         }
         if repeat { self.tell_door(link).await }
+        if movers { self.tell_movers(link).await }
         self.change(link).await;
+    }
+
+    /// Who may move others now. The player hears of it if it is about them.
+    fn movers(&mut self, movers: Vec<Key>) {
+        let Some(den) = &mut self.den else { return };
+        if movers == den.movers { return }
+        let me = den.squad.me.id();
+        let (before, now, mine) = (den.movers.contains(&me), movers.contains(&me), den.is_mine());
+        den.movers = movers.clone();
+        lock(&self.state).movers = movers;
+        if before != now && !mine { (self.tell)(Event::Note(if now { "You can assign others to squads now.".into() } else { "You can no longer assign others to squads.".into() })) }
+        (self.tell)(Event::Group(self.board.snapshot()));
+    }
+
+    async fn tell_movers(&mut self, link: &mut Line) {
+        let Some(den) = &mut self.den else { return };
+        den.movers_due = None;
+        let of = den.movers.iter().map(|id| BASE64URL_NOPAD.encode(id)).collect();
+        let me = den.squad.me.id();
+        self.talk(link, Talk::Movers { of }).await;
+        self.line_up(link, me).await;
+    }
+
+    /// Tells the server who leads from now on, and who comes next: those who may put others into squads.
+    async fn line_up(&mut self, link: &mut Line, lead: Key) {
+        let Some(den) = self.den.as_ref().filter(|den| den.inside && den.is_mine() && self.hands_over.load(Ordering::Relaxed)) else { return };
+        let Some(open) = link else { return };
+        if open.write(kind::LEAD, &[&lead, den.movers.as_flattened()]).await.is_err() { self.lost(link) }
     }
 
     async fn tell_door(&mut self, link: &mut Line) {
@@ -1403,9 +1523,10 @@ impl Module {
                 self.ally_gone(from);
             }
             Talk::Alive => {}
-            Talk::Hello => if let Some(on_air) = &mut self.on_air {
-                on_air.pace.greet(soon(den.seats.len()));
-            },
+            Talk::Hello => {
+                if den.is_mine() && !den.movers.is_empty() { den.movers_due.get_or_insert(Instant::now() + Duration::from_secs(1)); }
+                if let Some(on_air) = &mut self.on_air { on_air.pace.greet(soon(den.seats.len())) }
+            }
             // What was said before the last change is about the code before it.
             Talk::Door { .. } | Talk::Tally(_) if !newest => {}
             Talk::Door { secrets, tried } => {
@@ -1424,12 +1545,26 @@ impl Module {
                 self.count((i16::from(tried) - i16::from(passed)).clamp(-100, 100) as i8);
                 (0..wrong.min(TRIES)).for_each(|_| (self.tell)(Event::Wrong));
             }
+            // Those who do not lead cannot do it, whatever their program says.
+            Talk::Movers { of } => if den.lead == Some(*from) {
+                let of = of.iter().take(squad::MOVERS).filter_map(|id| BASE64URL_NOPAD.decode(id.as_bytes()).ok()?.try_into().ok()).collect();
+                self.movers(of);
+            },
+            Talk::Move { to, squad } => if den.may_move(from) && to.contains(&squad::short(&den.squad.me.id())) {
+                let by = self.name(from).unwrap_or_else(|| "The leader".into());
+                (self.tell)(Event::Moved { squad, by });
+            },
             Talk::Ally { to, step } => {
                 let me = den.squad.me.id();
                 if to != me { return }
                 let known = self.on_air.is_some() && lock(&self.state).roster.members.contains_key(from);
                 let Some(mine) = self.me.as_ref().filter(|_| known) else {
-                    if matches!(step, Step::Ask { .. }) { self.talk(link, Talk::Ally { to: *from, step: Step::No }).await }
+                    if matches!(step, Step::No) { den.early.take_if(|(who, ..)| who == from); }
+                    if matches!(step, Step::Ask { .. }) {
+                        // They have only just come. The question waits for them.
+                        if self.on_air.is_some() && self.me.is_some() && den.early.is_none() { den.early = Some((*from, step, Instant::now())) }
+                        else { self.talk(link, Talk::Ally { to: *from, step: Step::No }).await }
+                    }
                     return;
                 };
                 let said = den.ally.hear(mine, &me, from, step);
@@ -1498,6 +1633,22 @@ impl Module {
                 let done = on_air.overtures.wish(id, wish, handle, time_ms(), Instant::now());
                 return self.overtured(link, id, done).await;
             }
+            Act::Ally(id) if self.plan.net == Net::Stations => {
+                if let Some(why) = self.no_friend(&id, false) { return self.sight(id, Sight::Over(why)) }
+                let Some(handle) = self.handle() else { return };
+                let Some(on_air) = self.on_air.as_mut().filter(|on_air| on_air.joined && link.is_some()) else { return self.sight(id, Sight::Over("Server not reached. Nothing was sent.")) };
+                let said = on_air.bond.ask(&mut on_air.overtures, &on_air.session.id(), id, handle, time_ms(), Instant::now());
+                return self.bonded(link, id, said).await;
+            }
+            Act::Answer(id, yes, number) if self.plan.net == Net::Stations => {
+                let handle = self.handle();
+                let (Some(on_air), Some(mine)) = (&mut self.on_air, &self.me) else { return };
+                let full = yes && number.is_none() && self.friends.len() >= MAX_FRIENDS;
+                let said = on_air.bond.answer(&mut on_air.overtures, mine, &id, yes && !full, number.as_deref(), handle);
+                self.bonded(link, id, said).await;
+                if full { self.sight(id, Sight::Over(NO_ROOM)) }
+                return;
+            }
             _ => {}
         }
         let Some(den) = &mut self.den else { return };
@@ -1512,18 +1663,41 @@ impl Module {
             Act::Ally(id) => {
                 let there = lock(&self.state).roster.members.get(&id).is_some_and(|member| member.friend.is_none() && !member.is_lost(Instant::now()));
                 if !there || self.on_air.is_none() || self.me.is_none() { return }
+                if let Some(why) = self.no_friend(&id, true) { return self.sight(id, Sight::Over(why)) }
+                let Some(den) = &mut self.den else { return };
                 let said = den.ally.ask(&den.squad.me.id(), id);
                 self.said(link, id, said).await;
             }
             Act::Remove(id) => self.take_out(link, &[id]).await,
+            Act::Sign(squad, kind) => if den.is_mine() || self.orders.borrow().squad == Some(squad) {
+                den.signs.set(squad, kind);
+                den.signed = true;
+                lock(&self.state).signs = den.signs;
+                (self.tell)(Event::Group(self.board.snapshot()));
+            },
+            Act::Move(ids, squad) => {
+                let me = den.squad.me.id();
+                let ids: Vec<String> = den.squad.members().iter().filter(|id| **id != me && ids.contains(id)).map(squad::short).collect();
+                if den.may_move(&me) {
+                    for to in ids.chunks(squad::BATCH) { self.talk(link, Talk::Move { to: to.to_vec(), squad }).await }
+                }
+            }
+            Act::Lead(id) => self.line_up(link, id).await,
+            Act::Allow(id, yes) => if den.is_mine() && id != den.squad.me.id() && den.squad.members().contains(&id) {
+                let mut movers: Vec<Key> = den.movers.iter().filter(|known| **known != id).copied().collect();
+                if yes && movers.len() < squad::MOVERS { movers.push(id) }
+                self.movers(movers);
+                self.tell_movers(link).await;
+            },
             Act::RemoveSilent => if self.on_air.is_some() {
                 let quiet = den.quiet(|id| lock(&self.state).roster.members.contains_key(id)).0;
                 self.take_out(link, &quiet).await;
             },
             Act::Answer(id, yes, number) => {
-                let Some(mine) = &self.me else { return };
-                let said = den.ally.answer(mine, &id, yes, number.as_deref());
-                self.said(link, id, said).await;
+                let why = if yes && den.ally.with() == Some(id) && den.ally.is_question() { self.no_friend(&id, true) } else { None };
+                let (Some(mine), Some(den)) = (&self.me, &mut self.den) else { return };
+                let (steps, sight) = den.ally.answer(mine, &id, yes && why.is_none(), number.as_deref());
+                self.said(link, id, (steps, why.map(Sight::Over).or(sight))).await;
             }
             Act::Press { .. } | Act::Handled { .. } | Act::Overture(..) => {} // see above
         }
@@ -1539,12 +1713,66 @@ impl Module {
         for step in steps {
             self.talk(link, Talk::Ally { to: with, step }).await;
         }
-        let Some(sight) = sight else { return };
+        if let Some(sight) = sight { self.sighted(with, sight) }
+    }
+
+    /// A stranger said this to us, about a squad or about being friends.
+    async fn slipped(&mut self, link: &mut Line, id: &Key, slip: overture::Slip, there: bool) {
+        let (ears, now) = (there && !self.board.is_muted(id), Instant::now());
+        let Some(on_air) = &mut self.on_air else { return };
+        if let Some(me) = &self.me {
+            let said = on_air.bond.hear(&mut on_air.overtures, me, &on_air.session.id(), id, slip.clone(), ears, now);
+            if !said.0.is_empty() || said.1.is_some() { return self.bonded(link, *id, said).await }
+        }
+        let done = on_air.overtures.hear(*id, slip, ears, now);
+        self.overtured(link, *id, done).await;
+    }
+
+    /// The same with a stranger.
+    async fn bonded(&mut self, link: &mut Line, with: Key, (slips, sight): bond::Said) {
+        for slip in slips {
+            if !self.slip(link, &with, &slip).await {
+                if self.on_air.as_mut().is_some_and(|on_air| on_air.bond.end(Some(&with)).is_some()) { self.sight(with, Sight::Over("They were not reached.")) }
+                return;
+            }
+        }
+        if let Some(sight) = sight { self.sighted(with, sight) }
+    }
+
+    async fn slip(&mut self, link: &mut Line, to: &Key, slip: &overture::Slip) -> bool {
+        let sealed = self.on_air.as_ref().and_then(|on_air| on_air.visit.as_ref()).and_then(|visit| visit.slip(to, slip));
+        match (sealed, link.as_mut()) { (Some(sealed), Some(open)) => open.write(kind::KEYS, &[&sealed]).await.is_ok(), _ => false }
+    }
+
+    /// The player's in-game handle, if the game says it.
+    fn handle(&self) -> Option<String> {
+        now_all(&self.game).0.handle.as_deref().and_then(overture::tidy)
+    }
+
+    /// Why nobody can become a friend now. Both handles have to be known, so that both see who it is. That of a
+    /// stranger only comes with the answer.
+    fn no_friend(&self, id: &Key, theirs: bool) -> Option<&'static str> {
+        if self.handle().is_none() { return Some("The game has not said your in-game name yet, so nobody was added.") }
+        if theirs && self.their_handle(id).is_none() { return Some("Their in-game name is not known yet, so nobody was added.") }
+        (self.friends.len() >= MAX_FRIENDS).then_some(NO_ROOM)
+    }
+
+    fn their_handle(&self, id: &Key) -> Option<String> {
+        match &self.on_air {
+            Some(on_air) if self.plan.net == Net::Stations => on_air.bond.handle(id),
+            _ => lock(&self.state).roster.members.get(id)?.beacon.handle.clone().filter(|handle| !handle.is_empty()),
+        }
+    }
+
+    fn sighted(&mut self, with: Key, sight: Sight) {
         if let (Sight::Done(id), Some(me)) = (&sight, &self.me) {
-            let name = friends::free_name(&self.friends, &self.callsign(&with), id);
+            // A stranger whose callsign is hidden is just a number here.
+            let own = lock(&self.state).roster.members.get(&with).map(|member| member.beacon.callsign.clone()).filter(|_| !self.board.hides());
+            let name = own.filter(|name| !name.is_empty()).or_else(|| self.their_handle(&with)).unwrap_or_else(|| "Friend".into());
+            let name = friends::free_name(&self.friends, &name, id);
             match friends::add(me, &mut self.friends, &name, *id) {
                 Ok(name) => (self.tell)(Event::Friend(Friend { name, id: *id, gives: None, lets: Rights::default() })),
-                Err(_) => return self.sight(with, Sight::Over("Your friends list is full.")),
+                Err(_) => return self.sight(with, Sight::Over(NO_ROOM)),
             }
             self.recognise();
         }
@@ -1581,9 +1809,13 @@ impl Module {
             (_, Some(room)) => state.roster.recognise(room.room(), &self.ear),
             _ => {}
         }
-        // Who is no friend any more is nobody on the IFF net, and in the squad comes back as a stranger.
-        let names: Vec<&String> = self.friends.iter().map(|friend| &friend.name).collect();
-        state.roster.members.retain(|_, member| member.friend.as_ref().is_none_or(|name| names.contains(&name)));
+        // Who is no friend any more is nobody on the IFF net. In the squad they stay, just not as a friend.
+        let (names, squad): (Vec<&String>, _) = (self.friends.iter().map(|friend| &friend.name).collect(), self.den.is_some());
+        state.roster.members.retain(|_, member| {
+            let known = member.friend.as_ref().is_none_or(|name| names.contains(&name));
+            if !known && squad { (member.friend, member.gift) = (None, None) }
+            known || squad
+        });
     }
 
     fn name(&self, id: &Key) -> Option<String> {
@@ -1598,7 +1830,11 @@ impl Module {
     }
 
     fn sight(&self, id: Key, sight: Sight) {
-        (self.tell)(Event::Ally { id, name: self.callsign(&id), sight });
+        (self.tell)(Event::Ally { id, name: self.callsign(&id), handle: self.their_handle(&id), sight });
+    }
+
+    fn no_bond(&mut self) {
+        if let Some(id) = self.on_air.as_mut().and_then(|on_air| on_air.bond.end(None)) { self.sight(id, Sight::Over("Your uplink to strangers has ended.")) }
     }
 
     fn no_overtures(&mut self) {
@@ -1614,9 +1850,7 @@ impl Module {
 
     async fn overtured(&mut self, link: &mut Line, id: Key, (slip, step): (Option<overture::Slip>, Option<overture::Step>)) {
         if let Some(slip) = slip {
-            let sealed = self.on_air.as_ref().and_then(|on_air| on_air.visit.as_ref()).and_then(|visit| visit.slip(&id, &slip));
-            let sent = match (sealed, link.as_mut()) { (Some(sealed), Some(open)) => open.write(kind::KEYS, &[&sealed]).await.is_ok(), _ => false };
-            if !sent {
+            if !self.slip(link, &id, &slip).await {
                 if let Some(on_air) = &mut self.on_air { on_air.overtures.left(&id); }
                 return self.overture(id, overture::Step::Over("They were not reached."));
             }
@@ -1625,6 +1859,7 @@ impl Module {
     }
 
     fn ally_gone(&mut self, id: &Key) {
+        if let Some(den) = &mut self.den { den.early.take_if(|(from, ..)| from == id); }
         if self.den.as_mut().and_then(|den| den.ally.end(Some(id))).is_some() {
             self.sight(*id, Sight::Over("They stopped transmitting."));
         }
@@ -1733,6 +1968,7 @@ fn mine(words: &Words) -> Beacon {
         condition: all.condition.or(friends.condition),
         intent: all.intent.or(friends.intent),
         shard: None, // nobody has to tell the player
+        squad: all.squad,
     }
 }
 

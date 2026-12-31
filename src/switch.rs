@@ -10,7 +10,7 @@ use crate::comms::Event;
 use crate::crypto::random;
 use crate::drawers::Set;
 use crate::hands::Rights;
-use crate::model::{Choice, Intent, Net};
+use crate::model::{Choice, Intent, Net, Team};
 use crate::share::{Entry, Orders, Plan};
 use data_encoding::BASE64URL_NOPAD;
 use serde::{Deserialize, Serialize};
@@ -25,6 +25,8 @@ pub const HOLD_OFF: Duration = Duration::from_secs(1);
 pub const TOO_LATE: Duration = Duration::from_secs(10);
 /// How long a net that the player has started waits for the game. The terms say so.
 pub const PATIENCE: Duration = Duration::from_secs(120);
+/// How long the player stays where somebody else has put them.
+pub const ASSIGNED: Duration = Duration::from_secs(3);
 /// The window says when its hold is over. If that ever gets lost, this ends it.
 const WINDOW_HOLD: Duration = Duration::from_secs(20);
 
@@ -199,6 +201,8 @@ struct Inner {
     changed: watch::Sender<u64>,
     tell: Box<dyn Fn(Said) + Send + Sync>,
     game: Box<dyn Fn() -> bool + Send + Sync>,
+    /// When somebody else put the player into a squad.
+    assigned: Mutex<Option<Instant>>,
 }
 
 #[derive(Clone)]
@@ -213,7 +217,7 @@ impl Switch {
     /// One of several, for each server one. `changed` counts the changes of all of them.
     pub fn beside(changed: watch::Sender<u64>, tell: impl Fn(Said) + Send + Sync + 'static, game: impl Fn() -> bool + Send + Sync + 'static) -> Switch {
         let orders = Net::ALL.map(|_| watch::channel(Orders::default()).0);
-        Switch(Arc::new(Inner { orders, state: Mutex::default(), changed, tell: Box::new(tell), game: Box::new(game) }))
+        Switch(Arc::new(Inner { orders, state: Mutex::default(), changed, tell: Box::new(tell), game: Box::new(game), assigned: Mutex::default() }))
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -269,9 +273,40 @@ impl Switch {
         for net in Net::ALL { self.order(net, |orders| orders.intent = intent) }
     }
 
+    /// The player's squad in the wing. It says nothing about what goes out, so it needs no agreement.
+    pub fn join(&self, squad: Option<Team>) -> bool {
+        let free = self.0.assigned.lock().unwrap_or_else(PoisonError::into_inner).is_none_or(|at| at.elapsed() >= ASSIGNED);
+        if free { self.put(squad) }
+        free
+    }
+
+    /// Somebody who may do that has put the player there. For a moment they cannot pick another one, so that nobody
+    /// is gone again before they have seen it.
+    pub fn assign(&self, squad: Option<Team>) {
+        *self.0.assigned.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+        self.put(squad);
+    }
+
+    /// Without a question, such as in a new wing.
+    pub fn put(&self, squad: Option<Team>) {
+        self.order(Net::Tacnet, |orders| orders.squad = squad);
+        self.touch();
+    }
+
+    pub fn squad(&self) -> Option<Team> {
+        self.0.orders[Net::Tacnet as usize].borrow().squad
+    }
+
     /// For programs: how each net is, what they may do, and which hold goes on.
     pub fn show(&self) -> serde_json::Value {
         show(&self.lock())
+    }
+
+    /// What the player gives on this net, and which friends have a choice of their own. None while it is off.
+    pub fn given(&self, net: Net) -> Option<(Choice, Vec<(String, Set)>)> {
+        let state = self.lock();
+        let (_, deal) = state.lines[net as usize].agreed.as_ref()?;
+        Some((deal.choice, deal.drawers.clone()))
     }
 
     // ---- the terms, and the modules that run with them
@@ -443,6 +478,13 @@ impl Switch {
         self.done(&mut state);
     }
 
+    /// The game was not back in time. What needs it has ended, and as long as friends are told that the player is
+    /// away, the connections stay. Otherwise nobody is left who could be told anything new.
+    pub fn game_over(&self) {
+        let friends = { let state = self.lock(); Net::ALL.into_iter().any(|net| !net.needs_game() && state.lines[net as usize].live) };
+        if !friends { self.halt(By::Itself) }
+    }
+
     fn stop(&self, state: &mut State, net: Net, by: By, how: &str) {
         let holds = state.hold.as_ref().is_some_and(|hold| hold.net == Some(net) && hold.what != What::Disconnect);
         let ordered = self.0.orders[net as usize].borrow().is_sending();
@@ -522,7 +564,7 @@ impl Switch {
             if now >= wait.until {
                 line.wait = None;
                 self.say(Said::Expired { net });
-            } else if runs && game {
+            } else if runs && (game || !net.needs_game()) {
                 let terms = wait.terms;
                 (line.wait, line.other) = (None, false);
                 self.order(net, |orders| orders.transmit(terms));
@@ -624,7 +666,7 @@ impl Switch {
         if granted != deal { return Err(NOT_GRANTED) }
         if what == What::Transmit {
             if line.live || line.paused || line.wait.is_some() { return Err(ALREADY) }
-            if !(self.0.game)() { return Err(NO_GAME) }
+            if net.needs_game() && !(self.0.game)() { return Err(NO_GAME) }
         }
         Ok(terms)
     }
@@ -989,6 +1031,29 @@ mod tests {
     }
 
     #[test]
+    fn friends_do_not_wait_for_the_game_and_keep_the_rest_connected() {
+        for with_friends in [true, false] {
+            let b = Bench::new();
+            b.game.store(false, Ordering::SeqCst);
+            b.switch.lock().tending = true; // the test does this itself
+            let nets: Vec<(Net, u64)> = [TAC, Net::Iff].into_iter().filter(|net| with_friends || *net == TAC).map(|net| (net, b.offer(net))).collect();
+            b.switch.window_holds(true);
+            for (net, terms) in &nets { b.switch.start(*net, *terms) }
+            b.switch.window_holds(false);
+            for (net, terms) in &nets {
+                assert!(b.switch.agree(*net, *terms, By::Window));
+                b.switch.hear(*net, *terms, &Event::Ready);
+            }
+            assert!(b.switch.tend(Instant::now()));
+            assert_eq!((b.air(Net::Iff), b.air(TAC)), (with_friends, false));
+            if with_friends { b.switch.lock().lines[Net::Iff as usize].live = true }
+            b.switch.hear(TAC, nets[0].1, &Event::GameOver);
+            b.switch.game_over();
+            assert_eq!(b.switch.0.orders[TAC as usize].borrow().is_off(nets[0].1), !with_friends);
+        }
+    }
+
+    #[test]
     fn one_hold_starts_all_nets_as_soon_as_the_game_is_there() {
         for late in [false, true] {
             let b = Bench::new();
@@ -1157,6 +1222,20 @@ mod tests {
         b.said();
         b.switch.cut(TAC, By::Window);
         assert!(!b.said().contains(&Said::CalledOff { net: TAC }), "that was on air, and the module says so");
+    }
+
+    #[test]
+    fn who_was_just_assigned_stays_for_a_moment() {
+        let bench = Bench::new();
+        assert!(bench.switch.join(Some(Team::Alpha)) && bench.switch.join(Some(Team::Bravo)));
+        bench.switch.assign(Some(Team::Echo));
+        assert!(!bench.switch.join(Some(Team::Alpha)) && !bench.switch.join(None) && bench.switch.squad() == Some(Team::Echo));
+        bench.switch.assign(Some(Team::Golf)); // who may assign can do it again
+        assert_eq!(bench.switch.squad(), Some(Team::Golf));
+        bench.switch.put(None); // and a new wing begins without a squad
+        assert_eq!(bench.switch.squad(), None);
+        std::thread::sleep(ASSIGNED);
+        assert!(bench.switch.join(Some(Team::Alpha)));
     }
 
     #[test]

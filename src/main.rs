@@ -2,6 +2,7 @@
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use tokio::sync::{mpsc, watch};
+use verseband::alias::{Named, Own};
 use verseband::backup::{self, Backup};
 use verseband::codes::{fingerprint_text, read_short, Code, Key, Server};
 use verseband::api::{self, Board, Place, World};
@@ -105,14 +106,14 @@ fn run(args: Vec<String>) -> Result<(), String> {
     match words[..] {
         [] => share_with_group(&o, &home, &file),
         ["id"] => show_id(&file),
-        ["id", "--reroll"] => reroll(&file),
+        ["id", "--reroll"] => alone(&home).and_then(|_only| reroll(&file)),
         ["friends"] => list_friends(&file),
-        ["friends", "add", name, code] => add_friend(&file, name, code),
-        ["friends", "remove", name] => remove_friend(&file, name),
+        ["friends", "add", name, code] => alone(&home).and_then(|_only| add_friend(&o, &home, &file, name, code)),
+        ["friends", "remove", name] => alone(&home).and_then(|_only| remove_friend(&file, name)),
         ["friends", "backup", to] => write_backup(&file, Path::new(to)),
-        ["friends", "restore", from] => restore(&file, Path::new(from)),
+        ["friends", "restore", from] => alone(&home).and_then(|_only| restore(&file, Path::new(from))),
         ["servers"] => list_servers(&file),
-        ["servers", "forget", address] => forget_server(&file, address),
+        ["servers", "forget", address] => alone(&home).and_then(|_only| forget_server(&file, address)),
         ["mirror"] | ["mirror", "--actions"] => mirror(&o, &home, &file),
         ["demo"] => demo(&o, &home, &file),
         ["key"] | ["passphrase"] => new_key(&home, &file),
@@ -182,6 +183,11 @@ fn demo(o: &Options, home: &Path, file: &Path) -> Result<(), String> {
 
 // ---- the permanent id, friends and servers
 
+/// The window keeps the settings in its memory and would write over what is changed here meanwhile.
+fn alone(home: &Path) -> Result<once::Only, String> {
+    once::hold(home).ok_or_else(|| "The window of Verseband is open. Do this there, or close it first.".into())
+}
+
 /// The profile. It is made and saved at the first use.
 fn profile(file: &Path) -> Result<Profile, String> {
     if let Some(profile) = vault::load(file)? {
@@ -235,9 +241,11 @@ fn list_friends(file: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn add_friend(file: &Path, name: &str, code: &str) -> Result<(), String> {
+fn add_friend(o: &Options, home: &Path, file: &Path, name: &str, code: &str) -> Result<(), String> {
     let mut profile = profile(file)?;
     let me = identity(&profile)?;
+    // Friends see each other's in-game name, so there has to be one.
+    if share::now_all(&find_game(o, home, &profile, false, false)?).0.handle.is_none() { return Err("The game has not said your in-game name yet. Without it, nobody can be added.".into()) }
     let name = befriend(&me, &mut profile.friends, name, code)?;
     vault::save(file, &profile)?;
     println!("{name} is added. {name} must also add your code: verseband-terminal id");
@@ -288,6 +296,7 @@ fn restore(file: &Path, from: &Path) -> Result<(), String> {
     if !yes("Go on?")? {
         return Err("Nothing was changed.".into());
     }
+    profile.reroll();
     (profile.secret, profile.friends) = (Some(backup.secret), backup.friends.clone());
     vault::save(file, &profile)?;
     println!("Restored.");
@@ -362,21 +371,54 @@ fn trust(file: &Path, profile: &mut Profile, server: &Server) -> Result<(), Stri
     if !yes("Trust this server from now on?")? {
         return Err("Nothing was shared.".into());
     }
+    // The window may have changed something while the question was open.
+    if let Some(now) = vault::load(file)? { *profile = now }
     profile.trust(server);
     vault::save(file, profile)
 }
 
+/// Keeps the player's name in the game, and ends the program if it is another one: they get a new id then. Nothing goes
+/// out under the new name before that. If the window is open as well, it does this, because it has the settings.
+fn own(home: &Path, profile: &Profile) -> Own {
+    let own = Own::default();
+    own.is(identity(profile).ok(), profile.own);
+    let (hear, home) = (own.clone(), home.to_path_buf());
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        let Some(named) = hear.named() else { continue };
+        let (file, only) = (home.join("profile"), once::hold(&home));
+        let mut done = Ok(());
+        if let (Some(_), Ok(Some(mut profile))) = (&only, vault::load::<Profile>(&file)) {
+            match named { Named::First(mark) => profile.own = Some(mark), Named::Other => profile.reroll() }
+            done = vault::save(&file, &profile);
+        }
+        if named == Named::Other {
+            println!("\nYou have another name in the game, so you have a new id, and your friends list is empty. Nothing was sent under the new name.");
+            if let Err(why) = done { println!("{why}") }
+            std::process::exit(1);
+        }
+    });
+    own
+}
+
 /// Listens to the game. The passphrase comes from the game's own settings if possible, else from the player.
-fn find_game(o: &Options) -> Result<watch::Receiver<Game>, String> {
+/// `without`: it does not have to run.
+fn find_game(o: &Options, home: &Path, profile: &Profile, helmet: bool, without: bool) -> Result<watch::Receiver<Game>, String> {
+    let own = own(home, profile);
     let typed = Typed::default();
+    let helmet = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(helmet));
     loop {
-        let game = attend(o.game_port, o.game.clone(), typed.clone());
+        let game = attend(o.game_port, o.game.clone(), typed.clone(), helmet.clone(), own.clone());
         match share::first_words(&game) {
             Ok(()) => return Ok(game),
             Err(why @ (Ending::NoPassphrase | Ending::WrongPassphrase)) => {
                 println!("{}", why.text());
                 let source = share::typed(o.game_port, o.game.as_deref(), ask_passphrase()?);
                 *typed.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(source);
+            }
+            Err(Ending::NotRunning | Ending::Closed) if without => {
+                println!("\nThe game does not run. Your friends see that, and nothing from it.");
+                return Ok(game);
             }
             Err(ending) => return Err(ending.text().into()),
         }
@@ -441,6 +483,7 @@ fn share_with_group(o: &Options, home: &Path, file: &Path) -> Result<(), String>
     let net = ask_net(&profile)?;
     println!("\n{}", if net == Net::Iff { "Paste the code of the server where your friends are." } else if net == Net::Stations { "Paste the code of a server." } else { "Type a squad's code such as K7M2Q-83TF, paste an invite, or paste a server code to start a new squad." });
     let typed = ask("Code: ")?;
+    let mut wing = None;
     let (server, entry) = match read_short(&typed).filter(|_| net == Net::Tacnet) {
         Some((squad, secret)) => {
             let known = profile.last.as_ref().and_then(|last| profile.server(last));
@@ -451,7 +494,7 @@ fn share_with_group(o: &Options, home: &Path, file: &Path) -> Result<(), String>
             (server, Entry::Code { squad, secret: Secret::Short(secret) })
         }
         None => match Code::read(&typed)? {
-            Code::Invite(server, squad, secret) => (server, Entry::Code { squad, secret: Secret::Long(secret) }),
+            Code::Invite(server, squad, secret, into) => { wing = into; (server, Entry::Code { squad, secret: Secret::Long(secret) }) }
             Code::Server(server) => (server, Entry::New),
             Code::Friend(_) => return Err("This is a friend code. Add it with: verseband-terminal friends add NAME CODE".into()),
         },
@@ -470,7 +513,7 @@ fn share_with_group(o: &Options, home: &Path, file: &Path) -> Result<(), String>
             if hash.is_some() || profile.mirror.on { door = Some((place, api::open_door(o.api_port)?, hash)) }
         }
     }
-    let game = find_game(o)?;
+    let game = find_game(o, home, &profile, share::gives_helmet(&profile), !net.needs_game())?;
     let first = share::now_words(&game, &plan, None);
     show_terms(&share::terms(&plan, door.as_ref().filter(|(_, _, hash)| hash.is_some()).map(|(_, (port, _), _)| *port), &first, &[], "Here it starts as soon as you agree.", "Press Ctrl+C or close this window. You are asked again next time."));
     if ask("Type SHARE to start. Anything else ends this: ")? != "SHARE" {
@@ -479,6 +522,7 @@ fn share_with_group(o: &Options, home: &Path, file: &Path) -> Result<(), String>
     const TERMS: u64 = 1; // there is only one agreement in a run of this program
     let mut orders = Orders::default();
     orders.transmit(TERMS);
+    orders.squad = wing;
     let (give, take) = watch::channel(orders);
     let over = give.clone();
     std::thread::spawn(move || {
@@ -490,6 +534,7 @@ fn share_with_group(o: &Options, home: &Path, file: &Path) -> Result<(), String>
     let tell = Box::new(move |event| {
         if let Some(line) = line(&event, net) { println!("{line}") }
         // Here, the player agreed to one transmission. For another one they start this again.
+        if let Event::Moved { squad, .. } = &event { over.send_modify(|orders| orders.squad = *squad) }
         if matches!(event, Event::NoGame | Event::GameOver) { over.send_modify(|orders| orders.disconnect(TERMS)) }
     });
     let (_acts, none) = mpsc::unbounded_channel();
@@ -529,6 +574,10 @@ fn line(event: &Event, net: Net) -> Option<String> {
         Event::Entered => "Somebody came in with the code.".into(),
         Event::Wrong => "Somebody tried a wrong code.".into(),
         Event::Note(note) => note.clone(),
+        Event::Moved { squad: Some(squad), by } => format!("{by} moved you to the squad {squad:?}."),
+        Event::Moved { by, .. } => format!("{by} took you out of your squad. You are still in the wing."),
+        Event::Away(true) => "The game has closed. Your friends see that you are not in it, and nothing else from it.".into(),
+        Event::Away(false) => "The game is back.".into(),
         Event::Paused => "The game's telemetry has stopped, so nothing is sent. If it is back within 2 minutes, this goes on by itself.".into(),
         Event::Resumed => "The game is back, and you are on air again.".into(),
         Event::NoGame | Event::GameOver => "The game's telemetry is not there, so the transmission is over.".into(),

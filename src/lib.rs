@@ -1,9 +1,11 @@
 //! Shares ship, place and condition with a squad or with friends. Only they can read it: the server between
 //! them passes on sealed messages. Unofficial prototype, not made or endorsed by Cloud Imperium.
+pub mod alias;
 pub mod ally;
 pub mod api;
 pub mod apps;
 pub mod backup;
+mod bond;
 pub mod codes;
 pub mod comms;
 pub mod control;
@@ -37,11 +39,13 @@ pub mod share;
 pub mod sighting;
 pub mod signed;
 pub mod squad;
+pub mod startup;
 pub mod stations;
 pub mod switch;
 pub mod update;
 pub mod vault;
 pub mod web;
+pub mod wing;
 pub mod wire;
 
 /// Whether this build has a permanent id and a friends list.

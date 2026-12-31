@@ -6,8 +6,8 @@ use crate::codes::{fingerprint_text, Address, Name, Server};
 use crate::knock::Secret;
 use crate::drawers::{self, Set, GROUPS, ITEMS};
 use crate::hands::{Right, Rights};
-use crate::model::{Beacon, Choice, Intent, Net, Words};
-use crate::sighting::{words, Ending, Game, Guard, Source};
+use crate::model::{Beacon, Choice, Intent, Net, Status, Team, Words};
+use crate::sighting::{away, words, Ending, Game, Guard, Source};
 use crate::vault::Profile;
 use crate::{game, names, FRIENDS, REMOTE_SERVERS};
 use std::path::Path;
@@ -50,6 +50,11 @@ pub struct Plan {
 /// Those friends for whom the player has made a choice of their own.
 pub fn drawers(profile: &Profile) -> Vec<(String, Set)> {
     profile.friends.iter().filter(|_| FRIENDS).filter_map(|friend| Some((friend.name.clone(), friend.gets()?))).collect()
+}
+
+/// Whether a friend gets to know about the helmet. Otherwise nobody looks for it in the game's log.
+pub fn gives_helmet(profile: &Profile) -> bool {
+    drawers(profile).iter().any(|(_, set)| set.has(drawers::HELMET))
 }
 
 impl Plan {
@@ -140,7 +145,11 @@ pub fn now_words(game: &watch::Receiver<Game>, plan: &Plan, intent: Option<Inten
     let say = |seen| words(seen, plan.net, &plan.callsign, plan.choice, intent);
     match &*game.borrow() {
         Game::Playing(seen, at) if at.elapsed() < GAME_SILENT => say(Some(seen)),
-        _ => say(None),
+        Game::Playing(..) => say(None),
+        _ if plan.net.needs_game() => say(None),
+        Game::Ended(Ending::NotRunning | Ending::Closed) => away(&plan.callsign, plan.choice, intent, Status::NotInGame),
+        // It may run all the same, such as with its telemetry off.
+        _ => away(&plan.callsign, plan.choice, intent, Status::NoSignal),
     }
 }
 
@@ -148,14 +157,16 @@ pub fn now_words(game: &watch::Receiver<Game>, plan: &Plan, intent: Option<Inten
 /// whom is `Given::new`.
 pub fn now_all(game: &watch::Receiver<Game>) -> (Beacon, Vec<Option<String>>) {
     let all = Choice { handle: true, ship: true, condition: true, place: true, ..Choice::default() };
-    let (beacon, frame) = match &*game.borrow() {
-        Game::Playing(seen, at) if at.elapsed() < GAME_SILENT => (words(Some(seen), Net::Iff, "", all, None).friends, Some(seen.frame())),
-        _ => (None, None),
+    let (beacon, frame, helmet) = match &*game.borrow() {
+        Game::Playing(seen, at) if at.elapsed() < GAME_SILENT => (words(Some(seen), Net::Iff, "", all, None).friends, Some(seen.frame()), seen.helmet()),
+        _ => (None, None, None),
     };
-    (beacon.unwrap_or_default(), drawers::read(frame.as_deref()))
+    let mut values = drawers::read(frame.as_deref());
+    values[drawers::HELMET] = helmet.map(str::to_string);
+    (beacon.unwrap_or_default(), values)
 }
 
-/// Whether the game runs and has said something. Without it, nobody transmits.
+/// Whether the game runs and has said something. Without it, only friends get to know anything, see `Net::needs_game`.
 pub fn has_game(game: &watch::Receiver<Game>) -> bool {
     matches!(&*game.borrow(), Game::Playing(..))
 }
@@ -221,6 +232,9 @@ const BRIDGE_MORE: &str = "        so that you are not shown twice";
 /// The one case in which something is sent without a new hold.
 const PAUSE: [&str; 3] = ["If the game's telemetry stops while you transmit, you are silent.", "If it is back within 2 minutes, the transmission goes on by", "itself, unless you cut it. After that it has ended."];
 
+/// Friends stay connected without the game.
+const AWAY: [&str; 3] = ["This also works without the game, and goes on when you close it.", "Then your friends get only your callsign, the status that you set,", "and that you are not in the game."];
+
 /// What a friend gets who has a choice of their own. A short list has the names, a long one says how many.
 fn drawer(name: &str, set: &Set) -> Vec<String> {
     let groups: Vec<String> = GROUPS.iter().filter_map(|(key, group)| {
@@ -240,6 +254,7 @@ fn drawer(name: &str, set: &Set) -> Vec<String> {
     }).collect();
     let mut lines = vec![format!("{:<8}to {name}, instead of what is above: {} of {} values.", "own", set.count(), ITEMS.len())];
     lines.extend(groups.into_iter().map(|line| format!("        {line}.")));
+    if set.has(drawers::HELMET) { lines.push("        With it whether your helmet is on. That comes from the game's log.".into()) }
     lines
 }
 
@@ -329,7 +344,8 @@ pub fn terms(plan: &Plan, api: Option<u16>, now: &Words, more: &[Term], send: &s
     let mut server = server;
     server.extend(lines(&["It also sees when something changes, and many messages in a short", "time look like a fight. A service in front of it, such as Cloudflare,", "sees your IP address and the times. If you use two nets", "there, it can tell that both are you."]));
     let connects = match (net, &plan.entry) {
-        (Net::Iff | Net::Stations, _) => lines(&["Connects to the server and stays connected until you disconnect.", "It shares data about you only while you transmit.", PAUSE[0], PAUSE[1], PAUSE[2]]),
+        (Net::Iff, _) => lines(&["Connects to the server and stays connected until you disconnect.", "It shares data about you only while you transmit.", AWAY[0], AWAY[1], AWAY[2]]),
+        (Net::Stations, _) => lines(&["Connects to the server and stays connected until you disconnect.", "It shares data about you only while you transmit.", PAUSE[0], PAUSE[1], PAUSE[2]]),
         (_, entry) => {
             let first = match entry {
                 Entry::New => "Connects to the server and starts a new squad.".to_string(),
@@ -337,11 +353,14 @@ pub fn terms(plan: &Plan, api: Option<u16>, now: &Words, more: &[Term], send: &s
                 Entry::Back(squad) => format!("Connects to the server and goes back to your squad {}.", String::from_utf8_lossy(squad)),
             };
             let mut all: Vec<String> = first.lines().map(str::to_string).collect();
-            all.extend(lines(&["You stay in it until you disconnect. The others see that somebody", "is there. Only while you transmit do they learn anything about you.", "The longest-serving member can remove others.", PAUSE[0], PAUSE[1], PAUSE[2]]));
+            all.extend(lines(&["You stay in it until you disconnect. The others see that somebody", "is there. Only while you transmit do they learn anything about you.", "The leader can remove others.", PAUSE[0], PAUSE[1], PAUSE[2]]));
             all
         }
     };
     let mut kept = lines(&["Nothing on a disk. The others forget you as soon as you stop. If only", "your signal is lost, they see your last message for 5 more minutes.", "They can still record their screens, and their apps can read what", "they see. AI apps usually send that to their provider."]);
+    if *net == Net::Iff {
+        kept.extend(lines(&["To notice another callsign, your friends keep a mark of yours. It does", "not say what the name is."]));
+    }
     if *net == Net::Tacnet {
         kept.extend(lines(&["The server keeps your place in the squad for 5 minutes if the", "connection is lost, in memory only. Then you are out."]));
     }
@@ -362,10 +381,15 @@ pub fn terms(plan: &Plan, api: Option<u16>, now: &Words, more: &[Term], send: &s
         vec![format!("{never}Your money, CrimeStat, contracts, cargo, hunger"), "or heart rate, or your telemetry passphrase. Your permanent id goes only".into(), "to a friend you add, after both of you have compared the number.".into()]
     };
     if plan.presses { often.push("If you press something for a friend, that goes out at once, as one message more. The server can tell that it was a press, but not which or for whom.".into()) }
+    let log = if plan.drawers.iter().any(|(_, set)| set.has(drawers::HELMET)) {
+        ["game's log, Game.log, it looks up which shard you are on and, for the", "friends who get it, whether your helmet is on. Nothing else."]
+    } else {
+        ["game's log, Game.log, it only looks up which shard you are on.", ""]
+    };
     let mut all = vec![
         (net.name(), lines(&net.meaning())),
         ("What it does", connects),
-        ("Reads here", lines(&["The game's telemetry. Its passphrase comes from the game's settings,", "or from you, and goes back to the game only. It is not saved. In the", "game's log, Game.log, it only looks up which shard you are on.", "The rest of it is for nobody but you, unless you gave it to a friend."])),
+        ("Reads here", lines(&["The game's telemetry. Its passphrase comes from the game's settings,", "or from you, and goes back to the game only. It is not saved. In the", log[0], log[1], "The rest of it is for nobody but you, unless you gave it to a friend."])),
         ("Sent through", vec![plan.server.address.clone()]),
         ("Who sees it", sees),
         ("The server", server),
@@ -403,6 +427,8 @@ pub struct Orders {
     gives: Option<(u64, Choice)>,
     /// The status that the player has set, for all modules whose terms have it.
     pub intent: Option<Intent>,
+    /// The squad of the wing that the player is in. Only the module of the Tacnet looks at it.
+    pub squad: Option<Team>,
 }
 
 impl Orders {

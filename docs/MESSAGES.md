@@ -51,12 +51,20 @@ A message always carries the newest state. Changes that came up while waiting go
 - Two strangers who form a squad write to each other in the place of a **key**: 40 bytes, sealed with the key that only the two of them have. They
   begin with 255, which no key does, then the kind (1 ask, 2 yes, 3 code, 4 over, 5 yes, but into my squad), a number of 6 bytes that is higher with every question, and 32 bytes
   for the in-game name or the squad code. The server and programs up to 0.7.0 take it for a key. The programs drop it as a broken one. See `src/overture.rs`.
+- To become friends they do the same, with the kinds 6 (ask, with the in-game name), 7 (yes, with the other one) and 8 to 16: the steps that two in a squad take, too,
+  in pieces of 32 bytes. Programs up to 0.9.0 drop these. See `src/bond.rs`.
 - The state is binary, not JSON. Texts are cut to: callsign 48 bytes, ship 64, location 128, destination 64, handle 32. All of it together, with the proof that two nets belong to one player, fits into the 576.
 - At the end of what the state says are two bytes for the status that the player has set: how they want to play, and what. 0 is nothing, else it is the place in the list `Call` or
   `Activity` in `src/model.rs`, from 1. A number that a program does not know counts as nothing. So no text can be sent with it. 0.7.0 ignores both.
 - After them come 8 bytes for the shard, or zeros if there is none: a value made from the shard's ID, the server's certificate and the sender's temporary id. A program on the
   same shard gets the same value, all others see only that it is another one. On IFF it is in the part for friends, and drawers have it too. It is remade when the player changes the shard,
   and that counts as something new. 0.7.0 ignores it. See `src/shard.rs`.
+- **In a wing,** the last 9 bytes of a state on the Tacnet are used. The very last one is the squad of the sender, 1 for Alpha to 10 for Juliett, or 0. The 8 before it are one table for the
+  whole wing: a number that goes up with every change, and then the icons of the ten squads with 5 bits each, by their place in the list `Kind` in `src/wing.rs`. Everybody sends the
+  newest table they know with their next state, so nobody sends one only for that. The state without them is never longer than 565 of the 576 bytes. 0.9.0 ignores all nine.
+- Who assigns people sends a message like the ones for the door. It names up to 24 of them by the first 12 bytes of their ids, so 99 people need five. Each one's program checks
+  that it is from the leader or from somebody whom the leader lets do it, and its next state says where they are. For that, the leader sends the list of these, up to 10 whole ids: at
+  every change, and a second after somebody begins to transmit. A list from anybody else is ignored. 0.9.0 drops both.
 - All strangers of a server are in one room. Its name is made from the server's certificate. Up to 0.7.0 it was made from the shard's ID.
 - The friend marks go out when a transmission starts, when somebody else starts one, when the link is back, and when the friends change. Never with every state, and at most every 3 s.
 - On IFF and All stations the server keeps the last state and marks of everybody, still sealed, and gives them to who comes later.
@@ -70,18 +78,20 @@ A message always carries the newest state. Changes that came up while waiting go
   alone gives health, downed or dead, and alerts.
   In a drawer, each part of them needs its own value in the choice: the seat, the lights, the decoys, the destination.
   If the texts are so long that there is no room, the condition is left out.
+- Without the game, a player stays on IFF. The friends' part of the state then has only the callsign, *not in game* or *no signal*, and the status that they have set. Drawers
+  have the same, and nobody may press anything. The size and the pace stay as they are.
 - On the Tacnet, ship, status and condition can be left out of the state. It keeps its size.
 - A drawer goes out only if some friend has a choice of their own. Then it is one every 2 s, to one friend at a time, whether they
   are there or not and whether anything is new or not. So the server learns that such friends exist, but not who or how many, and
   sees no fight in it. Who is heard takes turns, and every fourth one goes to somebody who is not. Whose choice has
   changed or who has just come is first.
 - Such a friend gets a wrong key in the friend marks, so they cannot open the friends' part of the state. Everything for them is in the drawer.
-- The drawer begins with 12 bytes: a 0, what the friend may press in the player's game (2 bits for each of seven actions: 0 no, 1 ask, 2 yes),
-  and the number and the outcome of their last press. Then it has the choice as 256 bits, and the values in the order of `drawers::ITEMS`: one byte for the length, or for a usual
+- The drawer begins with 12 bytes: a 0, what the friend may press in the player's game (2 bits for each of the first seven actions: 0 no, 1 ask, 2 yes, and a 3 in the eighth place if there are more),
+  and the number and the outcome of their last press. The other actions are in the last 8 bytes, where programs up to 0.9.0 do not look. Then it has the choice as 256 bits, and the values in the order of `drawers::ITEMS`: one byte for the length, or for a usual
   word, and the text. **New values and words only ever come at the end of their lists.**
 - A press looks like a drawer to the server and to everybody but that friend. It begins with a 1, then: the temporary id of the
   player whose game it is, the number of the drawer from which the friend knows that they may, how many ms ago that came, and
-  which one of the eight presses. It is refused if the number of the message is not new, if it is for another transmission, if both
+  the number of the press in the list, see `src/hands.rs`. It is refused if the number of the message is not new, if it is for another transmission, if both
   were on the way for more than 5 s together, or if the player does not allow it (any more).
 - A press does not wait for the 2 s of the drawers, so the server can tell that it was one, but not which or for whom. The answer
   is in the next drawer for that friend, at the usual pace.
@@ -95,6 +105,9 @@ A message always carries the newest state. Changes that came up while waiting go
   5 seconds after somebody has left, or when it is 3 minutes old. Many who leave cause one new key.
 - In a squad, the server says who leads and gives everybody a new note for the time after a restart: 112 bytes, and 32 for each
   member. Both go out whenever somebody comes, goes or is back, or the key changes.
+- Who leads tells the server who does from now on and who comes next: the ids of those who may assign others, up to 10. With no change of the leader, it is their own id. It goes out with
+  the list for the members. The server puts the members in that order, and by when they came, and the note has it, too. So the server knows who may assign, but not who is in which
+  squad of the wing. A server says whether it can do this in the byte after its version, and one that does not say so never gets it.
 - What members' programs tell each other (door, tries, adding friends, goodbye) has the size of a state.
 
 ## When a signal counts as lost

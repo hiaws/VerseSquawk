@@ -3,7 +3,8 @@
 //! Nothing is sent or received. What they do depends only on the time since the demo began.
 use crate::api::{lock, Board, Group, Seat};
 use crate::codes::Key;
-use crate::model::{Activity, Alert, Beacon, Call, Condition, Craft, Intent, Mode, Net, Role, Status, System};
+use crate::model::{Activity, Alert, Beacon, Call, Condition, Craft, Intent, Mode, Net, Role, Status, System, Team};
+use crate::wing::{Kind, Signs};
 use crate::roster::{Member, Roster};
 use crate::shard::Shard;
 use serde::Deserialize;
@@ -124,6 +125,10 @@ const INTENTS: [Option<(Option<Call>, Option<Activity>)>; 7] = [
     None, Some((Some(Call::CanHelp), Some(Activity::Medical))), Some((Some(Call::Solo), None)),
 ];
 
+/// From so many on, the squad is split up like this.
+const WING: u8 = 10;
+const SQUADS: [Option<Team>; 5] = [None, Some(Team::Alpha), Some(Team::Alpha), Some(Team::Bravo), Some(Team::Charlie)];
+
 /// For those who have no part of their own.
 fn name(who: usize) -> String {
     let round = who / NAMES.len();
@@ -155,7 +160,7 @@ impl Demo {
     pub fn new(cast: Cast, now: Instant) -> Demo {
         let cast = Cast { friends: cast.friends.min(MOST), squad: cast.squad.min(MOST), strangers: cast.strangers.min(MOST), ..cast };
         let (board, shard) = (Board::default(), Shard::random());
-        let seats = Net::ALL.map(|net| board.seat(Group { net, roster: Roster::default(), me: None, server: "https://demo.invalid".into(), connected: true, silent: 0, away: 0, session: None, lead: Some(id(Net::Tacnet, 0, 0)), shard: Some(shard.clone()), place: Some(HOME.into()) }));
+        let seats = Net::ALL.map(|net| board.seat(Group { signs: Default::default(), movers: Vec::new(), net, roster: Roster::default(), me: None, server: "https://demo.invalid".into(), connected: true, silent: 0, away: 0, session: None, lead: Some(id(Net::Tacnet, 0, 0)), shard: Some(shard.clone()), place: Some(HOME.into()) }));
         let demo = Demo { board, seats, began: now, cast, shard };
         demo.play(now);
         demo
@@ -169,6 +174,8 @@ impl Demo {
         for seat in &self.seats {
             let mut group = lock(&seat.group);
             let net = group.net;
+            // Many enough make a wing.
+            let split = net == Net::Tacnet && squad >= WING;
             let people = people.iter().filter(|part| part.0 == net).cloned();
             group.roster.members = people.map(|(_, who, life, mut beacon, friend, lost)| {
                 // One friend and every third stranger are on another shard.
@@ -176,11 +183,16 @@ impl Demo {
                 beacon.shard = Some(self.shard.mark(if elsewhere { &[0; 32] } else { &own }));
                 // A sign of life comes every 15 seconds, and at once if something changes.
                 let age = lost.unwrap_or(if matches!(who, 1..=4) { t % 2 } else { (t + u64::from(who) * 4) % 15 });
+                if split { beacon.squad = SQUADS[usize::from(who) % SQUADS.len()] }
                 let also = (net != Net::Stations && who == NOMAD && self.cast.strangers > 0).then(|| id(Net::Stations, NOMAD, 0));
                 (own, Member { beacon, friend, heard: now.checked_sub(Duration::from_secs(age)).unwrap_or(now), since: now, away: lost.is_some(), also, gift: None })
             }).collect();
-            let me = if net == Net::Stations { only("Demo Me", None) } else { landed("Me", "Drake Cutlass Black", HOME) };
+            let mut me = if net == Net::Stations { only("Demo Me", None) } else { landed("Me", "Drake Cutlass Black", HOME) };
+            if split { me.squad = SQUADS[1] }
             group.me = Some((id(net, 0, 0), me));
+            if split && group.signs == Signs::default() {
+                for (squad, kind) in [(Team::Alpha, Kind::LightFighters), (Team::Bravo, Kind::OnFoot), (Team::Charlie, Kind::Mining)] { group.signs.set(squad, Some(kind)) }
+            }
             let calm = variety == Variety::Calm;
             (group.silent, group.away) = if net == Net::Tacnet && squad > 0 { (if calm { 0 } else { 2 }, usize::from(squad > 4 && !calm && t % 150 >= 60 && t % 150 < 120)) } else { (0, 0) };
             group.connected = net != Net::Iff || calm || t % 200 < 185; // for a moment this one has no link
@@ -308,6 +320,9 @@ mod tests {
                     names.extend(contacts.iter().filter_map(|c| c["callsign"].as_str().map(str::to_string)));
                     if variety == Variety::Calm { assert!(contacts.iter().all(|c| c["lost"] == false && c.pointer("/condition/alert").is_none_or(Value::is_null))) }
                 }
+                let split = board.contacts_json(start);
+                assert_eq!(split["me"]["squad"].is_null(), squad < WING);
+                assert_eq!(split["contacts"].as_array().unwrap().iter().filter_map(|c| c["squad"].as_str()).collect::<BTreeSet<_>>().len(), if squad < WING { 0 } else { 3 });
                 if squad == 30 {
                     assert_eq!(statuses.contains("downed"), variety != Variety::Calm);
                     assert!(names.iter().all(|name| name.is_empty() || name.starts_with("Demo ")));
