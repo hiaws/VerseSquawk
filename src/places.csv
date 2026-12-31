@@ -1,323 +1,1024 @@
 # Where places are, in Gm (million km) from the star. For distances between players only. See src/places.rs.
-stanton,Hurston,12.85,0,0
-stanton,Crusader,-18.962,-2.665,0
-stanton,ArcCorp,18.588,-22.152,0
-stanton,microTech,22.462,37.186,0
-stanton,Lyria,18.704,-22.122,0
-stanton,Wala,18.38,-22,0
-stanton,Cellin,-18.988,-2.709,0
-stanton,Daymar,-18.931,-2.61,0
-stanton,Yela,-19.023,-2.614,0
-stanton,Aberdeen,12.906,0.041,0
-stanton,Arial,12.893,-0.031,0
-stanton,Ita,12.83,0.115,0
-stanton,Magda,12.793,-0.074,0
-stanton,Calliope,22.398,37.169,0
-stanton,Clio,22.477,37.091,0
-stanton,Euterpe,22.488,37.081,0
-stanton,Area18,18.587,-22.152,0
-stanton,Orison,-18.957,-2.666,0.005
-stanton,Lorville,12.85,-0.001,0.001
-stanton,Grim HEX,-19.023,-2.614,0
-stanton,New Babbage,22.462,37.185,0.001
-stanton,ARC-L1 Wide Forest Station,16.729,-19.942,0.002
-stanton,ARC-L2 Lively Pathway Station,20.451,-24.368,0
-stanton,ARC-L3 Modern Express Station,-25.046,14.463,-0.002
-stanton,ARC-L4 Faint Glen Station,28.476,5.019,0.001
-stanton,ARC-L5 Yellow Core Station,-9.896,-27.175,0.001
-stanton,Baijini Point,18.587,-22.152,0
-stanton,CRU-L1 Ambitious Dream Station,-17.069,-2.399,0
-stanton,CRU-L4 Shallow Fields Station,-7.174,-17.75,-0.002
-stanton,CRU-L5 Beautiful Glen Station,-11.785,15.091,-0.003
-stanton,Security Post Kareah,-18.988,-2.709,0
-stanton,Seraphim Station,-18.956,-2.666,0.006
-stanton,Covalex Shipping Hub Gundo,-18.931,-2.61,0
-stanton,HUR-L1 Green Glade Station,11.561,0,0
-stanton,HUR-L2 Faithful Dream Station,14.14,-0.002,-0.001
-stanton,HUR-L3 Thundering Express Station,-12.845,-0.002,0.001
-stanton,HUR-L4 Melodic Fields Station,6.428,11.125,0.001
-stanton,HUR-L5 High Course Station,6.426,-11.128,-0.001
-stanton,Everus Harbor,12.85,-0.001,0
-stanton,MIC-L1 Shallow Frontier Station,20.216,33.467,0
-stanton,MIC-L2 Long Forest Station,24.714,40.913,-0.011
-stanton,MIC-L3 Endless Odyssey Station,-22.452,-37.18,-0.011
-stanton,MIC-L4 Red Crossroads Station,-20.969,38.056,-0.012
-stanton,MIC-L5 Modern Icarus Station,43.449,-0.858,-0.008
-stanton,Nyx Gateway,-62.284,23.468,20.198
-stanton,Terra Gateway,51.118,-5.27,-4.34
-stanton,Pyro Gateway,3.31,-27.979,-2.676
-stanton,Port Tressler,22.462,37.185,0.001
-stanton,Stanton - Magnus Jump Point,-62.284,23.468,20.198
-stanton,Stanton - Terra Jump Point,51.118,-5.27,-4.34
-stanton,Stanton-Pyro Jump Point,3.31,-27.979,-2.676
-stanton,ARC L1,16.729,-19.937,0
-stanton,ARC L2,20.447,-24.367,0
-stanton,ARC L3,-25.043,14.459,0
-stanton,ARC L4,28.478,5.022,0
-stanton,ARC L5,-9.89,-27.174,0
-stanton,CRU L1,-17.066,-2.398,0
-stanton,CRU L2,-20.858,-2.931,0
-stanton,CRU L3,18.962,2.665,0
-stanton,CRU L4,-7.173,-17.754,0
-stanton,CRU L5,-11.789,15.089,0
-stanton,HUR L1,11.565,0,0
-stanton,HUR L2,14.136,0,0
-stanton,HUR L3,-12.85,0,0
-stanton,HUR L4,6.425,11.129,0
-stanton,HUR L5,6.425,-11.129,0
-stanton,MIC L1,20.216,33.467,0
-stanton,MIC L2,24.709,40.905,0
-stanton,MIC L3,-22.457,-37.188,0
-stanton,MIC L4,-20.972,38.046,0
-stanton,MIC L5,43.435,-0.851,0
-stanton,ARC L1-A,16.729,-19.942,0.002
-stanton,ARC L2-A,20.451,-24.368,0
-stanton,ARC L3-A,-25.046,14.463,-0.002
-stanton,ARC L4-A,28.476,5.019,0.001
-stanton,ARC L5-A,-9.896,-27.175,0.001
-stanton,Mining Base #0YX-O7Z,18.674,-21.976,0
-stanton,Mining Base #4R0-NVX,18.525,-21.929,0
-stanton,Mining Base #7YH-JX7,18.374,-22.187,0
-stanton,Mining Base #8PV-WNE,18.455,-22.362,0
-stanton,Mining Base #BRE-582,18.585,-22.065,0
-stanton,CRU L1-A,-17.069,-2.399,0
-stanton,CRU L2-A,-20.878,-2.925,0.004
-stanton,CRU L2-B,-20.851,-2.942,0
-stanton,CRU L2-C,-20.859,-2.922,-0.003
-stanton,CRU L3-A,18.96,2.663,0
-stanton,CRU L4-A,-7.174,-17.75,-0.002
-stanton,CRU L5-A,-11.785,15.091,-0.003
-stanton,Mining Base #51F-OGH,-19.031,-2.677,0
-stanton,Mining Base #IO3-H1F,-18.898,-2.703,0
-stanton,HUR L1-A,11.561,0,-0.001
-stanton,HUR L2-A,14.14,-0.002,-0.001
-stanton,HUR L3-A,-12.845,-0.002,0.001
-stanton,HUR L4-A,6.428,11.125,0.001
-stanton,HUR L5-A,6.426,-11.128,-0.001
-stanton,Mining Base #365-YNZ,12.735,0.053,0
-stanton,Mining Base #7LI-0OA,12.763,0.019,0
-stanton,Mining Base #LBP-UN5,12.935,-0.063,0
-stanton,Mining Base #WUO-ZRU,12.728,0.002,0
-stanton,MIC L1-A,20.216,33.467,0
-stanton,MIC L2-A,24.714,40.913,-0.011
-stanton,MIC L2-B,24.722,40.876,0.011
-stanton,MIC L2-C,24.711,40.894,0.008
-stanton,MIC L3-A,-22.452,-37.18,-0.011
-stanton,MIC L4-A,-20.969,38.056,-0.012
-stanton,MIC L5-A,43.449,-0.858,-0.008
-stanton,Wikelo Emporium Dasi Station,14.333,2.001,0
-stanton,Wikelo Emporium Kinga Station,23.761,39.225,0
-stanton,Wikelo Emporium Selo Station,-20.157,-1.263,0
-stanton,Mining Base #5U5-TLC,22.525,37.249,0
-stanton,Mining Base #Q9Q-090,22.503,37.217,0
-stanton,Mining Base #RCD-OB3,22.439,37.23,0
-stanton,Mining Base #SAG-2UN,22.45,37.271,0
-stanton,Stanton-Pyro Jump Point Wreck Site,3.311,-27.979,-2.676
-pyro,Pyro I,-7.921,-2.387,0
-pyro,Monox,6.057,-8.725,0
-pyro,Bloom,-16.104,7.588,0
-pyro,Pyro V,-3.912,-42.759,0
-pyro,Pyro IV,-3.704,-43.072,0
-pyro,Terminus,-48.118,48.503,0
-pyro,Adir,-3.816,-42.729,0
-pyro,Fairo,-3.946,-42.88,0
-pyro,Fuego,-3.78,-42.827,0
-pyro,Ignis,-3.965,-42.775,0
-pyro,Vatra,-3.89,-42.688,0
-pyro,Vuur,-4.05,-42.649,0
-pyro,Orbituary,-16.105,7.588,0
-pyro,Checkmate,10.551,-0.959,0.003
-pyro,Starlight Service Station,-14.605,6.565,0.001
-pyro,Patch City,14.527,-10.273,0.003
-pyro,Gaslight,-4.296,-47.015,0.018
-pyro,Rod's Fuel 'N Supplies,41.418,-11.259,-0.01
-pyro,Rat's Nest,-42.308,-7.276,0.019
-pyro,Endgame,52.141,-44.114,0.003
-pyro,Dudley & Daughters,-62.062,-28.603,-0.011
-pyro,Megumi Refueling,29.109,61.78,0.013
-pyro,Nyx Gateway,-35.276,-36.052,0
-pyro,Stanton Gateway,34.179,40.592,0
-pyro,Ruin Station,-48.118,48.503,0
-pyro,Pyro - Nyx Jump Point,-35.276,-36.052,0
-pyro,Pyro-Stanton Jump Point,34.179,40.592,0
-pyro,PYR1 L1,-7.09,-2.272,0
-pyro,PYR1 L2,-8.713,-2.626,0
-pyro,PYR1 L3,8.275,2.23,0
-pyro,PYR1 L4,-1.893,-8.053,0
-pyro,PYR1 L5,-6.028,5.666,0
-pyro,PYR2 L1,5.588,-7.755,0
-pyro,PYR2 L2,6.663,-9.597,0
-pyro,PYR2 L3,-2.708,10.27,0
-pyro,PYR2 L4,10.577,-0.968,0
-pyro,PYR2 L5,-6.127,-8.676,0
-pyro,PYR3 L1,-14.611,6.575,0
-pyro,PYR3 L2,-17.714,8.347,0
-pyro,PYR3 L3,14.542,-10.269,0
-pyro,PYR3 L4,-14.624,-10.152,0
-pyro,PYR3 L5,12.638,12.537,0
-pyro,PYR5 L1,-3.522,-38.483,0
-pyro,PYR5 L2,-4.305,-47.034,0
-pyro,PYR5 L3,18.302,38.841,0
-pyro,PYR5 L4,41.429,-11.279,0
-pyro,PYR5 L5,-42.315,-7.286,0
-pyro,PYR6 L1,-47.417,46.159,0
-pyro,PYR6 L2,-49.918,50.32,0
-pyro,PYR6 L3,52.161,-44.126,0
-pyro,PYR6 L4,-62.036,-28.626,0
-pyro,PYR6 L5,29.122,61.805,0
-pyro,PYAM-SUPVISR-3-4,-14.607,-10.15,0.013
-pyro,PYAM-SUPVISR-3-5,12.613,12.539,0.01
-pyro,Cluster BGR-560,-13.585,12.866,-0.7
-pyro,Cluster CAJ-445,-21.873,3.676,-0.398
-pyro,Cluster DLO-486,-58.278,27.146,0.92
-pyro,Cluster EMM-567,-46.83,50.782,-0.371
-pyro,Cluster HJS-232,-52.302,51.448,-0.468
-pyro,Cluster JWY-925,-38.686,-2.152,-0.727
-pyro,Cluster LHB-976,-29.544,55.454,0.557
-pyro,Cluster MNK-833,-41.386,35.306,0.608
-pyro,Cluster NBD-102,16.482,-12.482,-0.078
-pyro,PYAM-EXHANG-0-1,-2.125,-1.196,0.802
-pyro,RAB-ALPHA,7.043,2.993,0
-pyro,RAB-BRAVO,0.55,16.772,0
-pyro,RAB-CHARLIE,-16.207,0.721,0
-pyro,RAB-COOK,-48.6,56.851,0
-pyro,RAB-FOXTROT,3.253,-28.504,0
-pyro,RAB-GULF,-25.094,11.122,0
-pyro,RAB-IGNITION,11.942,13.213,0
-pyro,RAB-ION,-52.762,45.054,0
-pyro,RAB-KILO,14.908,-9.618,0
-pyro,RAB-LYNX,-43.705,50.805,0
-pyro,RAB-MAT,-24.5,37.608,0
-pyro,RAB-NOVEMBER,-5.478,-8.764,0
-pyro,RAB-ROTH,-10.3,-25.847,0
-pyro,RAB-TUNG,8.38,3.88,0
-pyro,RAB-ULTRA,-35.625,25.331,0
-pyro,RAB-WHISKEY,-18.333,6.881,0
-pyro,RAB-XENO,-21.309,-29.573,0
-pyro,RAB-YORK,-13.733,-2.092,0
-pyro,RMB-ALME,-4.06,-42.825,-0.016
-pyro,RMB-ARID,-3.559,-43.136,-0.016
-pyro,RMB-AXIL,-17.247,7.999,-0.015
-pyro,RMB-BALE,-6.886,5.418,-0.016
-pyro,RMB-BALM,-6.408,-3.839,-0.016
-pyro,RMB-BASK,-17.887,9.357,-0.016
-pyro,RMB-BORS,-2.019,-46.147,-0.015
-pyro,RMB-BUCK,-16.989,9.152,-0.016
-pyro,RMB-CEDI,-5.975,4.763,-0.016
-pyro,RMB-CHAM,-45.525,52.884,-0.016
-pyro,RMB-CRUE,-46.035,49.496,-0.016
-pyro,RMB-DARI,-13.521,12.916,-0.015
-pyro,RMB-DIRK,-58.214,27.419,-0.016
-pyro,RMB-DORY,-2.611,-41.337,-0.016
-pyro,RMB-DREG,-2.459,-7.273,-0.016
-pyro,RMB-ELMS,5.839,-10.782,-0.016
-pyro,RMB-EVEN,6.87,-10.689,-0.015
-pyro,RMB-FLAG,-2.061,-47.165,-0.016
-pyro,RMB-GADE,-13.633,12.938,-0.016
-pyro,RMB-GRAY,-13.6,12.718,-0.016
-pyro,RMB-GREX,4.355,-8.019,-0.016
-pyro,RMB-HADE,-3.603,-42.92,-0.015
-pyro,RMB-HARK,-45.775,47.216,-0.015
-pyro,RMB-HELM,-18.394,8.596,-0.016
-pyro,RMB-HORN,-21.902,3.149,-0.016
-pyro,RMB-HOWE,-6.852,-8.396,-0.016
-pyro,RMB-IKAN,-1.949,-9.177,-0.016
-pyro,RMB-JADE,-52.374,55.51,-0.016
-pyro,RMB-JONG,-13.805,6.169,-0.016
-pyro,RMB-JUTE,-3.163,-38.881,-0.016
-pyro,RMB-KAIN,-9.555,-2.777,-0.016
-pyro,RMB-KELT,-54.811,51.473,-0.016
-pyro,RMB-KIFF,-21.755,3.965,-0.016
-pyro,RMB-KNAP,-14.474,5.553,-0.016
-pyro,RMB-KYUS,-1.985,-40.986,-0.016
-pyro,RMB-LANX,-3.769,-43.305,-0.016
-pyro,RMB-LAZO,7.44,-10.249,-0.016
-pyro,RMB-LEST,-13.714,7.625,-0.016
-pyro,RMB-LIRE,-6.048,-7.933,-0.016
-pyro,RMB-LOWN,-45.254,51.203,-0.016
-pyro,RMB-LUNE,-13.535,12.791,-0.016
-pyro,RMB-LYES,-4.108,-42.775,-0.015
-pyro,RMB-MAGE,-13.64,12.814,-0.016
-pyro,RMB-MARA,-47.978,51.292,-0.016
-pyro,RMB-MEFF,-47.941,43.358,-0.016
-pyro,RMB-MOSK,-53.372,47.535,-0.016
-pyro,RMB-MUGG,-21.981,4.015,-0.016
-pyro,RMB-MURK,-4.636,-47.5,-0.016
-pyro,RMB-MYAL,-8.084,-4.105,-0.016
-pyro,RMB-NAIN,7.883,-8.919,-0.016
-pyro,RMB-NARY,-3.746,-37.998,-0.016
-pyro,RMB-NENE,-50.303,55.631,-0.016
-pyro,RMB-NIGH,5.792,-6.348,-0.015
-pyro,RMB-NONG,-3.87,-43.006,-0.016
-pyro,RMB-OAKS,-3.659,-42.805,-0.016
-pyro,RMB-OLLA,-4.037,-47.679,-0.016
-pyro,RMB-ONER,-8.81,-1.506,-0.016
-pyro,RMB-OXID,-15.352,5.766,-0.016
-pyro,RMB-PALL,-17.908,7.512,-0.016
-pyro,RMB-PEKE,-22.113,3.616,-0.016
-pyro,RMB-PIZE,-49.758,47.753,-0.016
-pyro,RMB-PLEX,-58.427,27.358,-0.016
-pyro,RMB-PURI,-6.211,-2.069,-0.016
-pyro,RMB-QINS,-51.348,49.212,-0.016
-pyro,RMB-RAIK,-54.546,48.921,-0.016
-pyro,RMB-RAWN,-48.933,53.389,-0.016
-pyro,RMB-RIGG,-5.841,6.525,-0.016
-pyro,RMB-RINE,-4.05,-42.74,-0.016
-pyro,RMB-RODE,-1.906,-41.874,-0.016
-pyro,RMB-SAIC,-58.158,26.968,-0.015
-pyro,RMB-SEER,-46.809,53.17,-0.015
-pyro,RMB-SHEW,6.596,-6.997,-0.016
-pyro,RMB-SIJO,-3.564,-43.329,-0.016
-pyro,RMB-SOWL,-49.431,45.05,-0.016
-pyro,RMB-SPAW,-4.046,-46.347,-0.016
-pyro,RMB-SURD,-7.415,-0.624,-0.015
-pyro,RMB-TACK,-14.427,7.825,-0.015
-pyro,RMB-TIAN,-6.003,-9.628,-0.015
-pyro,RMB-TIGS,-58.473,27.036,-0.016
-pyro,RMB-TYRO,-3.184,-38.179,-0.016
-pyro,RMB-UMUS,-46.4,44.739,-0.016
-pyro,RMB-VERD,-2.657,-46.828,-0.016
-pyro,RMB-VOES,-0.86,-8.172,-0.016
-pyro,RMB-WARB,-13.578,12.992,-0.016
-pyro,RMB-YEAD,-21.672,3.612,-0.015
-pyro,RMB-ZARF,5.031,-6.916,-0.016
-pyro,Cluster FSN-704,-3.664,-43.199,0.818
-pyro,Cluster GRP-839,-3.74,-42.954,-0.526
-pyro,Cluster KKE-717,-2.308,-46.782,-0.579
-pyro,Cluster RSC-340,-2.288,-41.412,0.377
-pyro,Cluster WDH-387,-3.536,-39.205,0.05
-pyro,Cluster YKA-011,-4.071,-42.776,-0.716
-pyro,RAB-DELTA,-3.993,-42.594,0
-pyro,RAB-ECHO,-3.762,-43.101,0
-pyro,RAB-HELIO,0.714,-42.29,0
-pyro,RAB-JAK,4.626,-51.469,0
-pyro,RAB-LAMDA,-3.697,-43.019,0
-pyro,RAB-OVER,-3.631,-43.054,0
-pyro,RAB-POINT,-3.969,-38.678,0
-pyro,RAB-QUAGMIRE,-9.868,-55.09,0
-pyro,RAB-SIERRA,-4.989,-46.968,0
-pyro,RAB-VICTORY,-0.897,-46.432,0
-pyro,RAB-ZETA,-7.686,-45.997,0
-nyx,Nyx I,6.469,-3.794,0
-nyx,Levski,-9.642,-11.491,0
-nyx,People's Service Station Alpha,-45.804,-14.351,0
-nyx,People's Service Station Delta,6.448,-3.814,0
-nyx,People's Service Station Lambda,43.328,20.657,0
-nyx,People's Service Station Theta,40.473,-25.806,0
-nyx,QV Breaker Station BRK-127,47.27,-8.335,0
-nyx,QV Breaker Station BRK-204,-45.105,16.417,0
-nyx,QV Breaker Station BRK-235,-36.77,30.854,0
-nyx,QV Breaker Station BRK-267,-40.706,-25.436,0
-nyx,QV Breaker Station BRK-304,-45.282,15.909,0
-nyx,QV Breaker Station BRK-320,-27.531,39.319,0
-nyx,QV Breaker Station BRK-425,27.531,-39.318,0
-nyx,QV Breaker Station BRK-521,-47.999,0,0
-nyx,QV Breaker Station BRK-546,16.417,45.105,0
-nyx,QV Breaker Station BRK-608,-8.335,47.271,0
-nyx,Pyro Gateway,-12,20.785,0
-nyx,Stanton Gateway,-13.5,-23.383,0
-nyx,Nyx - Pyro Jump Point,-12,20.785,0
-nyx,Nyx - Stanton Jump Point,-13.5,-23.383,0
-nyx,Transit Point Glaciem Alpha,-13.592,6.338,0
-nyx,Transit Point Glaciem Bravo,9.64,-11.489,0
-nyx,Transit Point Glaciem Charlie,9.64,11.489,0
+stanton,Hurston,12.850457,0,0
+stanton,Crusader,-18.962176,-2.66496,0
+stanton,ArcCorp,18.587665,-22.151917,0
+stanton,microTech,22.462085,37.185745,0
+stanton,Lyria,18.703607,-22.12165,0
+stanton,Wala,18.379649,-22.000467,0
+stanton,Cellin,-18.987611,-2.70901,0
+stanton,Daymar,-18.93054,-2.610159,0
+stanton,Yela,-19.022917,-2.613996,0
+stanton,Aberdeen,12.905758,0.040956,0
+stanton,Arial,12.892673,-0.031476,0
+stanton,Ita,12.830195,0.114914,0
+stanton,Magda,12.792686,-0.074465,0
+stanton,Calliope,22.398369,37.168841,0
+stanton,Clio,22.476728,37.09102,0
+stanton,Euterpe,22.48811,37.081124,0
+stanton,Area18,18.586917,-22.152034,-0.000262
+stanton,Orison,-18.95688,-2.665823,0.005282
+stanton,Lorville,12.850128,-0.000752,0.000572
+stanton,Grim HEX,-19.023485,-2.613613,-0.000002
+stanton,New Babbage,22.461565,37.185326,0.000744
+stanton,ARC-L1 Wide Forest Station,16.72922,-19.942048,0.00224
+stanton,ARC-L2 Lively Pathway Station,20.451006,-24.368054,-0.000294
+stanton,ARC-L3 Modern Express Station,-25.045525,14.463255,-0.001893
+stanton,ARC-L4 Faint Glen Station,28.47614,5.018904,0.00096
+stanton,ARC-L5 Yellow Core Station,-9.895752,-27.175157,0.000882
+stanton,Baijini Point,18.586893,-22.152238,-0.00036
+stanton,CRU-L1 Ambitious Dream Station,-17.068754,-2.399482,-0.00002
+stanton,CRU-L4 Shallow Fields Station,-7.173768,-17.750056,-0.002175
+stanton,CRU-L5 Beautiful Glen Station,-11.785012,15.091236,-0.002796
+stanton,Security Post Kareah,-18.987599,-2.70943,0.0002
+stanton,Seraphim Station,-18.9563,-2.666344,0.005566
+stanton,Covalex Shipping Hub Gundo,-18.930781,-2.609721,-0.0003
+stanton,HUR-L1 Green Glade Station,11.561413,-0.000263,-0.000485
+stanton,HUR-L2 Faithful Dream Station,14.139636,-0.001967,-0.000528
+stanton,HUR-L3 Thundering Express Station,-12.844744,-0.001554,0.001335
+stanton,HUR-L4 Melodic Fields Station,6.427628,11.124767,0.000666
+stanton,HUR-L5 High Course Station,6.425723,-11.128362,-0.000842
+stanton,Everus Harbor,12.849949,-0.000903,0.000496
+stanton,MIC-L1 Shallow Frontier Station,20.215827,33.46707,-0.000001
+stanton,MIC-L2 Long Forest Station,24.713775,40.912934,-0.010635
+stanton,MIC-L3 Endless Odyssey Station,-22.452218,-37.179923,-0.01059
+stanton,MIC-L4 Red Crossroads Station,-20.968721,38.056058,-0.011799
+stanton,MIC-L5 Modern Icarus Station,43.44856,-0.857708,-0.007824
+stanton,Nyx Gateway,-62.284231,23.4676,20.198395
+stanton,Terra Gateway,51.118174,-5.269993,-4.339548
+stanton,Pyro Gateway,3.310459,-27.979389,-2.676295
+stanton,Port Tressler,22.461524,37.185199,0.000809
+stanton,Stanton - Magnus Jump Point,-62.284283,23.467603,20.198397
+stanton,Stanton - Terra Jump Point,51.118222,-5.269981,-4.339552
+stanton,Stanton-Pyro Jump Point,3.310492,-27.979408,-2.676286
+stanton,ARC L1,16.729135,-19.937007,0.000008
+stanton,ARC L2,20.446719,-24.367451,0.000008
+stanton,ARC L3,-25.043447,14.458842,0.000008
+stanton,ARC L4,28.478355,5.021502,0.000008
+stanton,ARC L5,-9.890423,-27.173732,0.000008
+stanton,CRU L1,-17.065957,-2.398464,0
+stanton,CRU L2,-20.858376,-2.931474,0
+stanton,CRU L3,18.962165,2.664965,0
+stanton,CRU L4,-7.173169,-17.754204,0
+stanton,CRU L5,-11.789009,15.089246,0
+stanton,HUR L1,11.565411,0,0
+stanton,HUR L2,14.135503,0,0
+stanton,HUR L3,-12.850458,-0.000001,0
+stanton,HUR L4,6.425228,11.128824,0
+stanton,HUR L5,6.425228,-11.128824,0
+stanton,MIC L1,20.215824,33.467065,0
+stanton,MIC L2,24.708827,40.905202,0
+stanton,MIC L3,-22.45717,-37.187612,0
+stanton,MIC L4,-20.971933,38.045504,0
+stanton,MIC L5,43.435204,-0.851407,0
+stanton,Barton Flats Aid Shelter,12.905812,0.041173,-0.00016
+stanton,Boondoggle,12.905892,0.040764,-0.000144
+stanton,HDMS-Anderson,12.905731,0.041136,0.000207
+stanton,HDMS-Norgaard,12.905616,0.041151,0.000132
+stanton,Klescher Rehabilitation Facility,12.905803,0.041177,-0.000157
+stanton,Onyx Facility S1B1,12.905992,0.040824,0.000059
+stanton,Onyx Facility S1B10,12.905804,0.040856,0.000252
+stanton,Onyx Facility S1B2,12.905971,0.04108,0.00012
+stanton,Onyx Facility S1B3,12.905639,0.041202,-0.000026
+stanton,Onyx Facility S1B4,12.905522,0.040848,-0.000092
+stanton,Onyx Facility S1B5,12.905761,0.040704,0.000112
+stanton,Onyx Facility S1B6,12.905522,0.04109,0.000045
+stanton,Onyx Facility S1B7,12.905555,0.04077,0.000015
+stanton,Onyx Facility S1B8,12.905687,0.041092,-0.000228
+stanton,Onyx Facility S1B9,12.905815,0.040696,-0.000069
+stanton,Ruptura OLP,12.905614,0.041031,0.000237
+stanton,Ruptura PAF-I,12.905623,0.041026,0.000229
+stanton,Ruptura PAF-II,12.905616,0.041025,0.000226
+stanton,Ruptura PAF-III,12.905619,0.041031,0.000225
+stanton,The Grove,12.905571,0.041125,-0.000108
+stanton,Vivere OLP,12.905957,0.041054,-0.000182
+stanton,Vivere PAF-I,12.905952,0.041051,-0.00017
+stanton,Vivere PAF-II,12.905948,0.041045,-0.000177
+stanton,Vivere PAF-III,12.905945,0.041053,-0.000176
+stanton,Area04,18.58735,-22.152518,0.000424
+stanton,Area06,18.586919,-22.152028,0.000267
+stanton,Area11,18.588173,-22.151519,0.000473
+stanton,Area17,18.587354,-22.152519,-0.000426
+stanton,Area20,18.588172,-22.151516,-0.000471
+stanton,Coven,12.892808,-0.031191,-0.00014
+stanton,HDMS-Bezdek,12.8927,-0.031711,0.000252
+stanton,HDMS-Lathan,12.893013,-0.031442,0.000056
+stanton,Onyx Facility S1A1,12.892804,-0.031719,-0.000207
+stanton,Onyx Facility S1A10,12.892902,-0.031733,-0.000027
+stanton,Onyx Facility S1A2,12.892805,-0.031165,0.00007
+stanton,Onyx Facility S1A3,12.892432,-0.031314,0.000187
+stanton,Onyx Facility S1A4,12.892429,-0.031697,0.000104
+stanton,Onyx Facility S1A5,12.892975,-0.031475,0.000169
+stanton,Onyx Facility S1A6,12.892371,-0.031569,-0.000138
+stanton,Onyx Facility S1A7,12.892378,-0.031298,-0.000006
+stanton,Onyx Facility S1A8,12.892685,-0.031132,0.00003
+stanton,Onyx Facility S1A9,12.892898,-0.031338,0.000222
+stanton,Smokestack,12.892361,-0.031624,-0.000011
+stanton,The Dregs,12.892817,-0.031709,0.00021
+stanton,Blighter's Run,22.398576,37.168789,0.000111
+stanton,Hard Knocks,22.39815,37.168788,0.000085
+stanton,Hasbin Hall,22.398551,37.168691,-0.000047
+stanton,MT SecurityCenter 6EE-GVH-9,22.398216,37.169024,-0.000022
+stanton,MT SecurityCenter CTB-B3U-1,22.398227,37.169032,-0.000029
+stanton,MT SecurityCenter DXC-25G-L,22.398244,37.169043,-0.000033
+stanton,MT SecurityCenter FQ5-URX-8,22.398263,37.169041,-0.000081
+stanton,MT SecurityCenter H36-YBG-R,22.398301,37.169047,-0.000101
+stanton,MT SecurityCenter JWB-D9L-4,22.398324,37.169056,-0.000096
+stanton,MT SecurityCenter KWS-GPZ-5,22.398341,37.169046,-0.000121
+stanton,MT SecurityCenter PLM-9YW-Q,22.398331,37.169036,-0.000135
+stanton,MT SecurityCenter VD9-87R-P,22.398369,37.169061,-0.000094
+stanton,Onyx Facility S4A1,22.39839,37.168605,-0.000039
+stanton,Onyx Facility S4A10,22.398428,37.168724,0.000202
+stanton,Onyx Facility S4A2,22.398199,37.16872,-0.00012
+stanton,Onyx Facility S4A3,22.398216,37.169025,0.00002
+stanton,Onyx Facility S4A4,22.398536,37.16895,0.000134
+stanton,Onyx Facility S4A5,22.398423,37.169038,-0.000126
+stanton,Onyx Facility S4A6,22.398545,37.168998,0.000046
+stanton,Onyx Facility S4A7,22.398493,37.168863,-0.000204
+stanton,Onyx Facility S4A8,22.3982,37.168935,0.000142
+stanton,Onyx Facility S4A9,22.398299,37.169056,0.000079
+stanton,Rayari Anvik Research Outpost,22.398185,37.168713,0.000085
+stanton,Rayari Kaltag Research Outpost,22.398575,37.168847,-0.000124
+stanton,Regiment Downs,22.398309,37.169067,-0.000053
+stanton,Shubin Mining Facility SMCa-6,22.398419,37.169074,0.000025
+stanton,Shubin Mining Facility SMCa-8,22.398529,37.16901,-0.000058
+stanton,Shubin Processing Facility SPMC-10,22.398146,37.168767,-0.000049
+stanton,Shubin Processing Facility SPMC-11,22.398442,37.168653,0.000131
+stanton,Shubin Processing Facility SPMC-14,22.398598,37.16882,0.000071
+stanton,Shubin Processing Facility SPMC-3,22.398609,37.168829,0.000009
+stanton,Shubin Processing Facility SPMC-5,22.398139,37.168907,0.000019
+stanton,Ashburn Channel Aid Shelter,-18.987608,-2.709268,-0.000037
+stanton,Consumption,-18.987547,-2.709247,0.000085
+stanton,Fetch,-18.987369,-2.709057,-0.000085
+stanton,Flanagan's Ravine Aid Shelter,-18.987805,-2.708858,0.000085
+stanton,Gallete Family Farms,-18.987701,-2.708903,0.00022
+stanton,Hickes Research Outpost,-18.987608,-2.708997,-0.00026
+stanton,Julep Ravine Aid Shelter,-18.987723,-2.709066,-0.000229
+stanton,Mogote Aid Shelter,-18.98781,-2.708959,0.000161
+stanton,NT-999-XV,-18.987464,-2.708874,0.000167
+stanton,Onyx Facility S2A1,-18.987633,-2.70875,0.000007
+stanton,Onyx Facility S2A10,-18.987498,-2.70921,-0.000123
+stanton,Onyx Facility S2A2,-18.987437,-2.709193,0.000067
+stanton,Onyx Facility S2A3,-18.987591,-2.70909,0.000247
+stanton,Onyx Facility S2A4,-18.987406,-2.709164,-0.000046
+stanton,Onyx Facility S2A5,-18.987631,-2.708752,-0.000037
+stanton,Onyx Facility S2A6,-18.987852,-2.708927,-0.000056
+stanton,Onyx Facility S2A7,-18.98767,-2.709241,-0.000105
+stanton,Onyx Facility S2A8,-18.987638,-2.709143,0.000222
+stanton,Onyx Facility S2A9,-18.987749,-2.709175,-0.000146
+stanton,PRIVATE PROPERTY,-18.987513,-2.709183,0.000167
+stanton,Security Post Awala,-18.987369,-2.708977,0.000092
+stanton,Security Post Birbari,-18.987764,-2.709205,0.000081
+stanton,Security Post Chilad,-18.987835,-2.709125,0.000067
+stanton,Security Post Criska,-18.987359,-2.708947,0.000014
+stanton,Security Post Dipur,-18.987414,-2.708952,-0.00016
+stanton,Security Post Gandan,-18.987567,-2.709189,0.000184
+stanton,Security Post Kota,-18.987544,-2.709105,0.000233
+stanton,Security Post Lespin,-18.987825,-2.709159,0.000004
+stanton,Security Post Pakote,-18.987517,-2.709081,0.000232
+stanton,Security Post Saktigar,-18.987484,-2.709082,0.000216
+stanton,Security Post Sharga,-18.987508,-2.709065,0.000234
+stanton,Stone's Throw,-18.987799,-2.709081,-0.000166
+stanton,Terra Mills HydroFarm,-18.987511,-2.708982,0.000239
+stanton,The Hollows,-18.987608,-2.708808,0.000166
+stanton,Tram & Myers Mining,-18.987852,-2.709007,-0.000099
+stanton,Kant's Peak,22.476664,37.09124,0.000248
+stanton,Onyx Facility S4B1,22.477011,37.090963,0.000176
+stanton,Onyx Facility S4B10,22.47687,37.091274,-0.000171
+stanton,Onyx Facility S4B2,22.476965,37.091219,-0.000136
+stanton,Onyx Facility S4B3,22.476683,37.091191,-0.000287
+stanton,Onyx Facility S4B4,22.476751,37.090708,-0.000126
+stanton,Onyx Facility S4B5,22.476406,37.091027,0.000101
+stanton,Onyx Facility S4B6,22.476509,37.090776,0.000079
+stanton,Onyx Facility S4B7,22.476505,37.090832,0.000169
+stanton,Onyx Facility S4B8,22.476737,37.09071,0.000133
+stanton,Onyx Facility S4B9,22.476941,37.09087,-0.000214
+stanton,Rayari Cantwell Research Outpost,22.476511,37.091235,0.000143
+stanton,Rayari McGrath Research Outpost,22.476402,37.090934,-0.000019
+stanton,Tremonte,22.476899,37.09075,0.000108
+stanton,ArcCorp Mining Area 141,-18.930558,-2.609978,-0.000233
+stanton,Attritus OLP,-18.930603,-2.610026,0.00027
+stanton,Attritus PAF-I,-18.930605,-2.610029,0.000257
+stanton,Attritus PAF-II,-18.930598,-2.610028,0.000258
+stanton,Attritus PAF-III,-18.9306,-2.610036,0.000261
+stanton,Bountiful Harvest Hydroponics,-18.930482,-2.610251,-0.000274
+stanton,Dunlow Ridge Aid Shelter,-18.930591,-2.609878,0.000075
+stanton,Eager Flats Aid Shelter,-18.930339,-2.610264,0.00019
+stanton,Hospice,-18.930549,-2.610087,-0.000287
+stanton,Jumptown,-18.930459,-2.609916,-0.000148
+stanton,Kudre Ore,-18.930393,-2.610336,-0.000185
+stanton,Lamina OLP,-18.93062,-2.610431,-0.000118
+stanton,Lamina PAF-I,-18.930611,-2.610421,-0.000116
+stanton,Lamina PAF-II,-18.930619,-2.610422,-0.000107
+stanton,Lamina PAF-III,-18.930621,-2.610418,-0.000116
+stanton,Minlo Spire,-18.930508,-2.610362,0.000211
+stanton,NT-999-XVI,-18.930289,-2.610005,-0.000024
+stanton,Nuen Waste Management,-18.930558,-2.609865,0.000025
+stanton,Onyx Facility S2B1,-18.930298,-2.610327,-0.000013
+stanton,Onyx Facility S2B10,-18.930618,-2.610313,0.000239
+stanton,Onyx Facility S2B2,-18.930686,-2.610411,0.000044
+stanton,Onyx Facility S2B3,-18.930287,-2.610104,-0.000142
+stanton,Onyx Facility S2B4,-18.930267,-2.610164,0.000114
+stanton,Onyx Facility S2B5,-18.930417,-2.610119,0.000265
+stanton,Onyx Facility S2B6,-18.930663,-2.61013,0.000267
+stanton,Onyx Facility S2B7,-18.930659,-2.609917,0.000119
+stanton,Onyx Facility S2B8,-18.930741,-2.609946,-0.000039
+stanton,Onyx Facility S2B9,-18.93077,-2.610275,-0.000142
+stanton,Security Post Dawu,-18.930401,-2.610419,0.000018
+stanton,Security Post Erden,-18.930425,-2.610429,0.000032
+stanton,Security Post Menian,-18.93042,-2.610422,-0.000063
+stanton,Security Post Moluto,-18.930351,-2.610125,-0.000224
+stanton,Security Post Prashad,-18.930763,-2.610093,0.000181
+stanton,Security Post Reawick,-18.930434,-2.610421,-0.000088
+stanton,Security Post Tavan,-18.930385,-2.610397,-0.000082
+stanton,Security Post Thaquray,-18.930547,-2.610248,0.000281
+stanton,Security Post Ulaga,-18.930389,-2.610403,-0.00007
+stanton,Security Post Yafa,-18.930389,-2.610409,-0.000048
+stanton,Shubin Mining Facility SCD-1,-18.930414,-2.610308,0.000221
+stanton,TPF,-18.930502,-2.609955,-0.00021
+stanton,Tamdon Plains Aid Shelter,-18.930678,-2.610183,-0.00026
+stanton,The Garden,-18.930716,-2.610012,0.000186
+stanton,Wailing Rock,-18.930248,-2.610144,0.000044
+stanton,Wolf Point Aid Shelter,-18.930544,-2.60988,0.000096
+stanton,Adair's Retreat,22.487944,37.081258,-0.000004
+stanton,Bud's Growery,22.48816,37.080951,0.000115
+stanton,Onyx Facility S4C1,22.48827,37.081215,0.000106
+stanton,Onyx Facility S4C10,22.488119,37.080913,-0.000034
+stanton,Onyx Facility S4C2,22.488283,37.081008,0.000045
+stanton,Onyx Facility S4C3,22.487928,37.081105,0.000111
+stanton,Onyx Facility S4C4,22.488005,37.081296,-0.000069
+stanton,Onyx Facility S4C5,22.488095,37.080946,-0.000117
+stanton,Onyx Facility S4C6,22.488297,37.081224,0.000017
+stanton,Onyx Facility S4C7,22.488135,37.081272,-0.00015
+stanton,Onyx Facility S4C8,22.487982,37.081246,-0.000119
+stanton,Onyx Facility S4C9,22.488053,37.081147,0.000204
+stanton,Shanks,22.488322,37.081119,0.000018
+stanton,Broken Patch,12.849717,-0.000402,-0.000544
+stanton,Covalex Distribution Centre S1DC06,12.8512,0.000015,0.000671
+stanton,Cutter's Rig,12.850002,-0.0002,0.000868
+stanton,Dupree Industrial Manufacturing Facility,12.850697,-0.00097,0.000069
+stanton,Finn's Folly,12.850261,-0.000198,0.000962
+stanton,Greycat Stanton I Production Complex-B,12.85005,-0.000656,0.000636
+stanton,HDMS-Edmond,12.850173,-0.000731,0.000621
+stanton,HDMS-Hadley,12.851083,-0.000584,-0.000518
+stanton,HDMS-Oparei,12.849901,-0.000073,-0.000828
+stanton,HDMS-Pinewood,12.851443,0.00009,0.00015
+stanton,HDMS-Stanhope,12.849808,0.000198,0.000735
+stanton,HDMS-Thedus,12.8509,0.000892,0.000102
+stanton,HDPC-Cassillo,12.849667,0.000615,-0.000002
+stanton,HDPC-Farnesway,12.850586,0.000064,0.00099
+stanton,HDRSO-Baier,12.850023,0.000302,0.000851
+stanton,HDRSO-Bardie,12.850037,0.00044,0.000795
+stanton,HDRSO-Bersch,12.850021,0.00042,0.000796
+stanton,HDRSO-Bowes,12.850021,0.000431,0.00079
+stanton,HDRSO-Brel,12.850037,0.000406,0.000814
+stanton,HDRSO-Cronshaw,12.850035,0.000383,0.000825
+stanton,HDRSO-Foster,12.85005,0.000373,0.000836
+stanton,HDRSO-Franz,12.850004,0.000372,0.000812
+stanton,HDRSO-Giblin,12.849908,0.000246,0.000802
+stanton,HDRSO-Hosley,12.849471,-0.000173,-0.000001
+stanton,HDRSO-Malloy,12.849475,-0.000189,0.00004
+stanton,HDRSO-Marling,12.849593,-0.000475,-0.000171
+stanton,HDRSO-McKuen,12.849623,-0.000515,-0.000198
+stanton,HDRSO-Newman,12.849649,-0.000562,-0.000178
+stanton,HDRSO-Olliff,12.849671,-0.000584,-0.000204
+stanton,HDRSO-Pearce,12.849672,-0.00059,-0.000189
+stanton,HDRSO-Sheppard,12.849671,-0.0006,-0.000151
+stanton,HDRSO-Sims,12.849706,-0.000631,-0.000194
+stanton,HDRSO-Stott,12.84978,-0.000709,-0.000199
+stanton,HDRSO-Tillman,12.849728,-0.000687,0.00001
+stanton,HDRSO-Walker,12.849847,-0.000794,-0.000016
+stanton,HDRSO-Wyatt,12.84989,-0.000815,-0.000128
+stanton,HDSF-Adlai,12.85022,-0.000811,0.000538
+stanton,HDSF-Barnabas,12.849561,0.000366,-0.000252
+stanton,HDSF-Breckinridge,12.849899,0.000681,-0.000478
+stanton,HDSF-Colfax,12.851359,0.000384,-0.000204
+stanton,HDSF-Damaris,12.849559,0.00042,-0.000142
+stanton,HDSF-Elbridge,12.850906,0.000839,0.000311
+stanton,HDSF-Hendricks,12.850521,-0.000969,-0.000243
+stanton,HDSF-Hiram,12.849515,-0.000317,0.000123
+stanton,HDSF-Hobart,12.849965,0.000768,0.000411
+stanton,HDSF-Ishmael,12.85019,-0.000159,0.000952
+stanton,HDSF-Millerand,12.84961,0.000517,0.000128
+stanton,HDSF-Rufus,12.850392,0.000011,-0.000998
+stanton,HDSF-Sherman,12.851357,-0.000406,0.000168
+stanton,HDSF-Tamar,12.850578,-0.000811,-0.000574
+stanton,HDSF-Tompkins,12.850832,0.000725,0.00058
+stanton,HDSF-Zacharias,12.850707,0.000398,-0.000885
+stanton,Lowdown,12.850364,0.000891,-0.000449
+stanton,Ludlow,12.849578,-0.000468,0.000111
+stanton,Maker's Point,12.850303,0.000128,0.00098
+stanton,Picker's Field,12.849777,0.000262,-0.000686
+stanton,Rappel,12.85081,-0.000662,0.000664
+stanton,Rico's Remains,12.850338,-0.000024,0.000994
+stanton,Sakura Sun Magnolia Workcenter,12.850228,-0.000865,-0.000447
+stanton,Trilo,12.850878,-0.000902,0.000115
+stanton,Weeping Cove,12.850002,-0.000203,0.000867
+stanton,Zephyr,12.850565,-0.000134,0.000987
+stanton,HDMS-Ryder,12.830019,0.11465,0.000074
+stanton,HDMS-Woodruff,12.83031,0.115133,0.00021
+stanton,Onyx Facility S1D1,12.830281,0.114727,0.000252
+stanton,Onyx Facility S1D10,12.830023,0.114832,0.000263
+stanton,Onyx Facility S1D2,12.830482,0.114776,0.000067
+stanton,Onyx Facility S1D3,12.830475,0.115027,-0.000119
+stanton,Onyx Facility S1D4,12.829887,0.114994,0.000069
+stanton,Onyx Facility S1D5,12.830039,0.114662,-0.000136
+stanton,Onyx Facility S1D6,12.830051,0.114683,0.00018
+stanton,Onyx Facility S1D7,12.830198,0.115239,-0.000004
+stanton,Onyx Facility S1D8,12.83014,0.115014,0.000304
+stanton,Onyx Facility S1D9,12.830164,0.114637,0.000169
+stanton,The Shades,12.830362,0.115145,-0.000155
+stanton,Thimblerig,12.829979,0.114766,-0.000194
+stanton,ArcCorp Security Post 011,18.703399,-22.121568,0
+stanton,ArcCorp Security Post 024,18.703408,-22.121642,0.000101
+stanton,ArcCorp Security Post 029,18.703425,-22.121623,0.000127
+stanton,ArcCorp Security Post 033,18.703438,-22.12162,0.000144
+stanton,ArcCorp Security Post 038,18.703434,-22.121626,0.000141
+stanton,ArcCorp Security Post 042,18.703432,-22.121676,0.000138
+stanton,ArcCorp Security Post 045,18.703426,-22.121681,0.000129
+stanton,ArcCorp Security Post 052,18.703445,-22.121718,0.000139
+stanton,ArcCorp Security Post 059,18.703586,-22.121508,0.000172
+stanton,ArcCorp Security Post 060,18.70359,-22.121507,0.000172
+stanton,Balto's Blind,18.703526,-22.121859,0.000001
+stanton,Buckets,18.703413,-22.121718,-0.000089
+stanton,Burnout,18.703394,-22.121649,0.000068
+stanton,Downlow,18.703823,-22.121701,-0.000029
+stanton,Elsewhere,18.703815,-22.121717,-0.00005
+stanton,Humboldt Mines,18.703612,-22.121844,-0.000113
+stanton,Last Day,18.703512,-22.121556,-0.00018
+stanton,Launch Pad,18.703393,-22.121715,0.000017
+stanton,Loveridge Mineral Reserve,18.703789,-22.121522,0.000025
+stanton,Onyx Facility S3A1,18.70351,-22.121471,-0.000093
+stanton,Onyx Facility S3A10,18.703674,-22.121704,0.000207
+stanton,Onyx Facility S3A2,18.703658,-22.121442,0.000066
+stanton,Onyx Facility S3A3,18.703464,-22.121805,-0.000075
+stanton,Onyx Facility S3A4,18.703755,-22.121639,-0.000168
+stanton,Onyx Facility S3A5,18.703674,-22.121857,0.000055
+stanton,Onyx Facility S3A6,18.703442,-22.121786,0.000066
+stanton,Onyx Facility S3A7,18.70346,-22.12153,0.00012
+stanton,Onyx Facility S3A8,18.703768,-22.121503,-0.000052
+stanton,Onyx Facility S3A9,18.703815,-22.121646,0.000084
+stanton,Operations Depot Lyria-5,18.703459,-22.121668,0.000167
+stanton,Rock Bottom,18.703689,-22.12151,0.000155
+stanton,Shubin Mining Facility SAL-2,18.703758,-22.121704,0.000157
+stanton,Shubin Mining Facility SAL-5,18.703705,-22.121572,0.000186
+stanton,Shubin Processing Facility SPAL-12,18.703434,-22.121525,0.000067
+stanton,Shubin Processing Facility SPAL-16,18.703567,-22.121716,0.00021
+stanton,Shubin Processing Facility SPAL-21,18.703588,-22.121637,0.000223
+stanton,Shubin Processing Facility SPAL-3,18.703399,-22.121639,-0.000081
+stanton,Shubin Processing Facility SPAL-7,18.703645,-22.121776,0.000181
+stanton,Shubin Processing Facility SPAL-9,18.703754,-22.121819,0.000008
+stanton,Teddy's Playhouse,18.703703,-22.121489,-0.000123
+stanton,The Orphanage,18.703515,-22.121558,0.000182
+stanton,The Pit,18.703666,-22.121582,0.000205
+stanton,Wheeler's,18.703554,-22.12186,-0.000057
+stanton,World's End,18.70369,-22.121806,0.000139
+stanton,Gonzo,12.793001,-0.074551,-0.000097
+stanton,HDMS-Hahn,12.792539,-0.074757,0.000095
+stanton,HDMS-Perlman,12.792546,-0.074177,-0.000117
+stanton,Nevermind,12.792472,-0.074645,0.000195
+stanton,Onyx Facility S1C1,12.792875,-0.074476,0.000283
+stanton,Onyx Facility S1C10,12.792788,-0.074739,0.000175
+stanton,Onyx Facility S1C2,12.792887,-0.07419,-0.000022
+stanton,Onyx Facility S1C3,12.792413,-0.074329,0.000152
+stanton,Onyx Facility S1C4,12.79249,-0.074717,-0.000119
+stanton,Onyx Facility S1C5,12.792721,-0.074711,-0.000233
+stanton,Onyx Facility S1C6,12.792543,-0.074772,-0.00003
+stanton,Onyx Facility S1C7,12.792678,-0.074621,0.000303
+stanton,Onyx Facility S1C8,12.792654,-0.074249,-0.000262
+stanton,Onyx Facility S1C9,12.792977,-0.074642,0.000012
+stanton,Ako's Return,18.379877,-22.000388,0.000147
+stanton,ArcCorp Mining Area 045,18.379367,-22.000453,0.000011
+stanton,ArcCorp Mining Area 048,18.379471,-22.000369,-0.000196
+stanton,ArcCorp Mining Area 056,18.379766,-22.000517,0.000253
+stanton,ArcCorp Mining Area 061,18.379628,-22.000714,-0.000133
+stanton,ArcCorp Processing Center 115,18.379372,-22.000417,0.000028
+stanton,ArcCorp Processing Center 123,18.37978,-22.000714,0.000043
+stanton,ArcCorp Security Post 066,18.379377,-22.000546,0.000001
+stanton,ArcCorp Security Post 074,18.379412,-22.000619,0.000027
+stanton,ArcCorp Security Post 078,18.379826,-22.000248,-0.000027
+stanton,ArcCorp Security Post 087,18.379856,-22.000273,-0.000017
+stanton,ArcCorp Security Post 089,18.379726,-22.000198,0.000047
+stanton,ArcCorp Security Post 092,18.379754,-22.000204,0.000007
+stanton,ArcCorp Security Post 094,18.379718,-22.000192,0.000014
+stanton,ArcCorp Security Post 101,18.379837,-22.000259,-0.000038
+stanton,ArcCorp Security Post 108,18.379715,-22.000218,0.000118
+stanton,ArcCorp Security Post 111,18.379832,-22.000271,-0.00009
+stanton,Good Times Temple,18.379536,-22.000287,0.000187
+stanton,Lost and Found,18.379712,-22.000352,0.000252
+stanton,Onyx Facility S3B1,18.379906,-22.000383,-0.000086
+stanton,Onyx Facility S3B10,18.379898,-22.000575,0.000082
+stanton,Onyx Facility S3B2,18.379913,-22.000436,0.000098
+stanton,Onyx Facility S3B3,18.379441,-22.000642,-0.000075
+stanton,Onyx Facility S3B4,18.379673,-22.000198,-0.000086
+stanton,Onyx Facility S3B5,18.379427,-22.000584,0.000129
+stanton,Onyx Facility S3B6,18.379568,-22.000201,0.000055
+stanton,Onyx Facility S3B7,18.379468,-22.000249,0.000004
+stanton,Onyx Facility S3B8,18.379847,-22.000296,0.000108
+stanton,Onyx Facility S3B9,18.379752,-22.000727,-0.000046
+stanton,Paradise Cove,18.379729,-22.000685,0.000162
+stanton,Scuttle,18.379659,-22.000748,-0.000027
+stanton,Shady Glen Farms,18.379629,-22.000198,0.000088
+stanton,Washout,18.379449,-22.000288,0.00009
+stanton,Wiley Flats,18.379418,-22.000532,-0.00015
+stanton,Afterlife,-19.023171,-2.61415,0.000099
+stanton,ArcCorp Mining Area 157,-19.022911,-2.613774,0.00022
+stanton,Aston Ridge Aid Shelter,-19.022709,-2.613972,-0.000233
+stanton,Benson Mining Outpost,-19.022868,-2.614272,-0.00014
+stanton,Connor's,-19.023057,-2.61425,0.000118
+stanton,Deakins Research Outpost,-19.022685,-2.614206,0.000013
+stanton,Half Stack,-19.022675,-2.614006,-0.000199
+stanton,Kosso Basin Aid Shelter,-19.022948,-2.614114,0.000288
+stanton,Mainline,-19.022985,-2.613694,-0.000046
+stanton,NT-999-XX,-19.023122,-2.61407,0.000224
+stanton,NT-999-XXII,-19.022862,-2.61394,-0.000303
+stanton,Nakamura Valley Aid Shelter,-19.023193,-2.613872,0.000082
+stanton,Onyx Facility S2C1,-19.022615,-2.614072,-0.000038
+stanton,Onyx Facility S2C10,-19.022716,-2.614196,0.000135
+stanton,Onyx Facility S2C2,-19.022827,-2.613837,-0.000254
+stanton,Onyx Facility S2C3,-19.022616,-2.614054,-0.000065
+stanton,Onyx Facility S2C4,-19.022656,-2.613821,0.000001
+stanton,Onyx Facility S2C5,-19.022624,-2.613941,0.000096
+stanton,Onyx Facility S2C6,-19.022796,-2.614275,0.000075
+stanton,Onyx Facility S2C7,-19.022857,-2.614171,0.000252
+stanton,Onyx Facility S2C8,-19.02315,-2.614202,0.000033
+stanton,Onyx Facility S2C9,-19.022956,-2.61429,-0.000102
+stanton,Rolo's Crater,-19.023041,-2.614187,-0.000215
+stanton,Security Post Hasik,-19.022708,-2.613901,0.000213
+stanton,Security Post Iteke,-19.022723,-2.613889,0.000221
+stanton,Security Post Klipra,-19.022734,-2.613875,0.000224
+stanton,Security Post Moka,-19.022729,-2.613859,0.00021
+stanton,Security Post Opal,-19.022676,-2.6139,-0.000175
+stanton,Security Post Peska,-19.022777,-2.613828,0.000225
+stanton,Security Post Triolet,-19.022795,-2.613845,0.000246
+stanton,Security Post Walvis,-19.022814,-2.613833,0.000247
+stanton,Security Post Wan,-19.023125,-2.613943,-0.000227
+stanton,Talarine Divide Aid Shelter,-19.022938,-2.613685,0.000031
+stanton,Utopia,-19.022917,-2.613998,-0.000313
+stanton,Astor's Clearing,22.462895,37.185167,-0.000101
+stanton,Calhoun Pass Emergency Shelter,22.461147,37.186093,0.000032
+stanton,Clear View Emergency Shelter,22.462695,37.186433,0.000393
+stanton,Covalex Distribution Centre S4DC05,22.462418,37.184847,-0.00029
+stanton,Cry-Astro Processing Plant 19-02,22.461501,37.185746,0.000812
+stanton,Cry-Astro Processing Plant 34-12,22.462402,37.186627,-0.000351
+stanton,Drifters,22.462417,37.185051,-0.00064
+stanton,Dunboro,22.462821,37.185067,0.000011
+stanton,Frostbite,22.461546,37.184983,-0.000361
+stanton,Ghost Hollow,22.462212,37.184763,0.000149
+stanton,Greycat Stanton IV Production Complex-A,22.462509,37.185886,-0.000895
+stanton,Harper's Point,22.462773,37.185028,0.000128
+stanton,Hela's Regret,22.462752,37.186306,-0.00049
+stanton,Kelo Bottom,22.461189,37.185314,-0.000116
+stanton,MT DataCenter 2UB-RB9-5,22.461178,37.185605,-0.000398
+stanton,MT DataCenter 4HJ-LVE-A,22.462186,37.184783,-0.000256
+stanton,MT DataCenter 5WQ-R2V-C,22.461125,37.185705,-0.000279
+stanton,MT DataCenter 8FK-Q2X-K,22.462063,37.185742,-0.001001
+stanton,MT DataCenter D79-ECG-R,22.461884,37.185436,-0.00093
+stanton,MT DataCenter E2Q-NSG-Y,22.461168,37.185558,-0.000354
+stanton,MT DataCenter KH3-AAE-L,22.462554,37.184943,-0.000375
+stanton,MT DataCenter L8P-JUC-8 (Offline),22.462172,37.185526,-0.000972
+stanton,MT DataCenter QVX-J88-J,22.462333,37.184852,-0.00038
+stanton,MT DataCenter TMG-XEV-2,22.462246,37.185683,0.000986
+stanton,MT OpCenter TLI-4,22.462017,37.185681,-0.000996
+stanton,MT SecurityCenter 4HJ-LVE-A,22.462063,37.185377,-0.000931
+stanton,MT SecurityCenter 9PL-Q42-K,22.462124,37.185415,-0.000943
+stanton,MT SecurityCenter 9WB-HV7-P,22.462262,37.185444,-0.000938
+stanton,MT SecurityCenter BH5-KEH-6,22.462338,37.185455,-0.000924
+stanton,MT SecurityCenter D66-CRW-F,22.46209,37.185089,-0.000755
+stanton,MT SecurityCenter DRC-F2S-6,22.46216,37.184994,-0.000656
+stanton,MT SecurityCenter E6C-BRT-M,22.462022,37.184849,-0.000444
+stanton,MT SecurityCenter GSW-NM3-E,22.46179,37.184793,-0.000091
+stanton,MT SecurityCenter OEE-5RG-5,22.461911,37.184833,-0.000374
+stanton,MT SecurityCenter SLP-VC3-W,22.461927,37.1848,-0.000288
+stanton,MT SecurityCenter UDB-Z4W-2,22.461979,37.184772,-0.000211
+stanton,MT SecurityCenter XGT-33W-7,22.462076,37.184851,0.00045
+stanton,Nuiqsut Emergency Shelter,22.461335,37.185953,-0.000627
+stanton,Outpost 54,22.461972,37.18573,-0.000994
+stanton,Point Wain Emergency Shelter,22.462713,37.18623,0.000612
+stanton,Raven's Roost,22.461729,37.185821,0.000933
+stanton,Rayari Deltana Research Outpost,22.462779,37.186393,0.000317
+stanton,Sakura Sun Goldenrod Workcenter,22.462259,37.186669,-0.000343
+stanton,Shubin Mining Facility SM0-10,22.462,37.186696,0.000299
+stanton,Shubin Mining Facility SM0-13,22.462258,37.186726,0.000098
+stanton,Shubin Mining Facility SM0-18,22.461165,37.186135,0.000044
+stanton,Shubin Mining Facility SM0-22,22.462061,37.186568,0.000568
+stanton,The Barrens,22.461853,37.186718,-0.000002
+stanton,The Necropolis,22.462022,37.185907,0.000986
+stanton,microTech Logistics Depot S4LD01,22.461201,37.185277,-0.000019
+stanton,microTech Logistics Depot S4LD13,22.461241,37.185924,0.000506
+stanton,Comm Array ST1-92,12.905322,0.04091,0.000024
+stanton,Comm Array ST3-90,18.588423,-22.152553,0.000024
+stanton,Comm Array ST1-13,12.892595,-0.030971,0.000024
+stanton,Comm Array ST4-31,22.398628,37.169315,0.000024
+stanton,Comm Array ST2-28,-18.987369,-2.708662,0.000024
+stanton,Comm Array ST4-59,22.476479,37.09153,0.000024
+stanton,Comm Array ST2-55,-18.963564,-2.656158,0.000024
+stanton,Comm Array ST2-47,-18.930975,-2.610306,0.000024
+stanton,Comm Array ST4-64,22.488542,37.081332,0.000024
+stanton,Comm Array ST1-61,12.851376,-0.000771,0.000024
+stanton,Comm Array ST1-02,12.830317,0.114438,0.000024
+stanton,Comm Array ST3-18,18.703224,-22.121617,0.000024
+stanton,Comm Array ST1-48,12.792982,-0.074052,0.000024
+stanton,Comm Array ST3-35,18.380015,-22.000724,0.000024
+stanton,Comm Array ST2-76,-19.022766,-2.614451,0.000024
+stanton,Comm Array ST4-22,22.46348,37.187713,0.000024
+stanton,The Sky Scraper,18.586918,-22.152072,-0.000245
+stanton,The Icebreaker,22.488068,37.081322,0.000067
+stanton,Miner's Lament,-19.023406,-2.613477,0.000004
+stanton,Mining Claim #0K8-HE1,16.729213,-19.942075,0.002216
+stanton,Mining Claim #10E-4EX,16.729223,-19.941995,0.002258
+stanton,Mining Claim #6G3-YNQ,16.729244,-19.942049,0.002277
+stanton,Mining Claim #95S-AN6,16.729203,-19.942016,0.002199
+stanton,Mining Claim #9WB-MTS,16.729283,-19.942065,0.002197
+stanton,Mining Claim #H20-5FY,16.729292,-19.942043,0.00225
+stanton,Mining Claim #LH7-KP4,16.729257,-19.942023,0.002167
+stanton,Mining Claim #X1A-79O,16.729216,-19.942022,0.002317
+stanton,Mining Claim #05D-PZR,20.450971,-24.368067,-0.000325
+stanton,Mining Claim #19F-MUY,20.450939,-24.368059,-0.000285
+stanton,Mining Claim #29N-704,20.451059,-24.368092,-0.000252
+stanton,Mining Claim #2FC-DQ3,20.450945,-24.368015,-0.000316
+stanton,Mining Claim #489-YQ1,20.450999,-24.368012,-0.000292
+stanton,Mining Claim #9OE-85E,20.451039,-24.368045,-0.000299
+stanton,Mining Claim #FJ2-26X,20.450998,-24.368122,-0.000301
+stanton,Mining Claim #Z4O-0M1,20.450974,-24.367966,-0.000311
+stanton,Mining Claim #4V3-M95,-25.045536,14.463268,-0.001841
+stanton,Mining Claim #581-679,-25.045503,14.463251,-0.001932
+stanton,Mining Claim #6H0-FUN,-25.045456,14.463136,-0.001859
+stanton,Mining Claim #761-0K4,-25.045547,14.463229,-0.001918
+stanton,Mining Claim #LD7-2A3,-25.045508,14.463186,-0.001879
+stanton,Mining Claim #Q97-6C7,-25.045492,14.463278,-0.001883
+stanton,Mining Claim #SR3-8DH,-25.045462,14.463235,-0.001903
+stanton,Mining Claim #T8B-OA8,-25.045535,14.463303,-0.0019
+stanton,Mining Claim #44L-158,28.476106,5.018928,0.00098
+stanton,Mining Claim #8Y9-8K5,28.47614,5.018966,0.000962
+stanton,Mining Claim #91Y-6R6,28.47615,5.018882,0.000995
+stanton,Mining Claim #A69-9BQ,28.476175,5.018929,0.000982
+stanton,Mining Claim #D00-PR7,28.476185,5.018874,0.000959
+stanton,Mining Claim #EOB-B9F,28.476093,5.018864,0.000959
+stanton,Mining Claim #FUR-603,28.476145,5.018878,0.000925
+stanton,Mining Claim #KY3-74D,28.476132,5.01893,0.000906
+stanton,Mining Claim #09W-2GR,-9.895674,-27.17516,0.000911
+stanton,Mining Claim #1TM-U9Z,-9.895678,-27.175129,0.000861
+stanton,Mining Claim #287-UMO,-9.895721,-27.175175,0.000945
+stanton,Mining Claim #9GW-F38,-9.895736,-27.17521,0.000907
+stanton,Mining Claim #H9G-ZHJ,-9.895711,-27.17516,0.000834
+stanton,Mining Claim #L9N-MH5,-9.895721,-27.175131,0.000918
+stanton,Mining Claim #MY9-2O0,-9.895783,-27.175186,0.000878
+stanton,Mining Claim #QR4-25Q,-9.895763,-27.175148,0.000847
+stanton,Mining Claim #1WF-8Q2,18.960261,2.663317,0.000256
+stanton,Mining Claim #233-0BG,18.960242,2.663342,0.000331
+stanton,Mining Claim #2AO-YXA,18.960183,2.663331,0.000274
+stanton,Mining Claim #5QZ-EVL,18.96021,2.663253,0.000247
+stanton,Mining Claim #6VQ-R0L,18.960215,2.663332,0.000189
+stanton,Mining Claim #7BH-6IB,18.9603,2.66324,0.000257
+stanton,Mining Claim #B93-ECE,18.960249,2.663263,0.000316
+stanton,Mining Claim #SNS-133,18.960272,2.663273,0.000188
+stanton,Mining Claim #36Y-F4E,-7.173812,-17.750037,-0.002233
+stanton,Mining Claim #3S4-69I,-7.173808,-17.750087,-0.002177
+stanton,Mining Claim #4QI-L3K,-7.1738,-17.75002,-0.002171
+stanton,Mining Claim #BU8-982,-7.173757,-17.750136,-0.002202
+stanton,Mining Claim #IF4-44E,-7.173763,-17.750073,-0.002135
+stanton,Mining Claim #MJF-18Z,-7.173716,-17.750106,-0.002173
+stanton,Mining Claim #PWG-V76,-7.173708,-17.750051,-0.002198
+stanton,Mining Claim #YNV-4N2,-7.173742,-17.750012,-0.002225
+stanton,Mining Claim #35F-7IY,-11.784989,15.091229,-0.002827
+stanton,Mining Claim #714-SK2,-11.785106,15.091136,-0.002779
+stanton,Mining Claim #A83-1XB,-11.785056,15.091272,-0.002836
+stanton,Mining Claim #J2P-9P8,-11.785068,15.091282,-0.002757
+stanton,Mining Claim #J5B-CJZ,-11.785048,15.091182,-0.002793
+stanton,Mining Claim #UU1-PPU,-11.785055,15.091173,-0.00271
+stanton,Mining Claim #W70-48O,-11.784993,15.091307,-0.002799
+stanton,Mining Claim #Z8V-6O0,-11.785003,15.091231,-0.002746
+stanton,Mining Claim #252-RDC,11.561443,-0.000332,-0.000565
+stanton,Mining Claim #564-AT7,11.561456,-0.000183,-0.000524
+stanton,Mining Claim #5GU-TMT,11.561473,-0.000405,-0.000595
+stanton,Mining Claim #89K-011,11.561456,-0.00027,-0.000445
+stanton,Mining Claim #LW2-QQA,11.561412,-0.000265,-0.000519
+stanton,Mining Claim #PCV-664,11.561366,-0.000253,-0.000438
+stanton,Mining Claim #SA0-62G,11.561521,-0.000205,-0.000482
+stanton,Mining Claim #W80-8T2,11.561526,-0.0003,-0.000563
+stanton,Mining Claim #117-6KR,14.139605,-0.001897,-0.000527
+stanton,Mining Claim #117-P8P,14.13966,-0.001938,-0.000492
+stanton,Mining Claim #17D-NF2,14.139709,-0.001863,-0.000375
+stanton,Mining Claim #1P2-O6W,14.139635,-0.001919,-0.000648
+stanton,Mining Claim #26X-9QI,14.139693,-0.001851,-0.000528
+stanton,Mining Claim #407-4F2,14.139631,-0.002062,-0.00045
+stanton,Mining Claim #46K-104,14.139712,-0.001996,-0.000453
+stanton,Mining Claim #L7X-O1Z,14.13962,-0.001984,-0.000422
+stanton,Mining Claim #286-T23,-12.844766,-0.001574,0.001412
+stanton,Mining Claim #3EH-MR5,-12.844798,-0.001579,0.001339
+stanton,Mining Claim #7Y5-2BL,-12.84487,-0.00159,0.00137
+stanton,Mining Claim #H29-61U,-12.844699,-0.001416,0.00131
+stanton,Mining Claim #M9Q-1JW,-12.84469,-0.001526,0.001407
+stanton,Mining Claim #MHP-7R3,-12.844771,-0.001503,0.001314
+stanton,Mining Claim #T9P-B90,-12.844737,-0.001457,0.001383
+stanton,Mining Claim #X79-361,-12.844752,-0.001644,0.001336
+stanton,Mining Claim #5P7-CB5,6.427639,11.124734,0.000651
+stanton,Mining Claim #5TP-9LV,6.427546,11.124821,0.000739
+stanton,Mining Claim #IG2-PUS,6.427487,11.124678,0.00069
+stanton,Mining Claim #K16-4PN,6.42751,11.12476,0.000705
+stanton,Mining Claim #OXK-LWP,6.427563,11.124685,0.000661
+stanton,Mining Claim #P0C-84M,6.427583,11.1248,0.000665
+stanton,Mining Claim #U7S-YF2,6.427721,11.124707,0.000601
+stanton,Mining Claim #031-L6W,6.425625,-11.128351,-0.000783
+stanton,Mining Claim #2ZK-92P,6.42585,-11.1283,-0.000838
+stanton,Mining Claim #62W-6FF,6.425749,-11.128379,-0.000768
+stanton,Mining Claim #69H-T0M,6.425614,-11.128474,-0.000739
+stanton,Mining Claim #9R4-US2,6.425674,-11.128419,-0.000742
+stanton,Mining Claim #H08-C6Q,6.425694,-11.128331,-0.000818
+stanton,Mining Claim #P4S-50Z,6.425744,-11.12831,-0.000902
+stanton,Mining Claim #PY9-010,6.425774,-11.128334,-0.000831
+stanton,Mining Claim #1A0-R16,20.244327,33.468277,-0.016902
+stanton,Mining Claim #5O8-Q79,20.244341,33.468263,-0.017002
+stanton,Mining Claim #960-5X4,20.244321,33.468212,-0.016998
+stanton,Mining Claim #36Z-097,20.215831,33.467132,-0.000061
+stanton,Mining Claim #45C-BPM,20.215831,33.467132,0.000011
+stanton,Mining Claim #57M-5RP,20.215815,33.467047,-0.000048
+stanton,Mining Claim #623-1V4,20.215804,33.467074,0.000031
+stanton,Mining Claim #L7D-UG3,20.215783,33.467036,-0.000006
+stanton,Mining Claim #09F-C90,24.713835,40.912899,-0.01067
+stanton,Mining Claim #4S4-27T,24.713842,40.91293,-0.010586
+stanton,Mining Claim #GU2-7X3,24.713798,40.912971,-0.010674
+stanton,Mining Claim #18H-T53,24.72196,40.876428,0.010774
+stanton,Mining Claim #656-VXK,24.721939,40.876432,0.010726
+stanton,Mining Claim #O36-381,24.721891,40.876419,0.010736
+stanton,Mining Claim #2R5-806,-22.452236,-37.179889,-0.010587
+stanton,Mining Claim #5Z4-1YV,-22.452192,-37.179942,-0.010612
+stanton,Mining Claim #6D4-4XP,-22.45222,-37.179906,-0.010636
+stanton,Mining Claim #D82-461,-22.452255,-37.180004,-0.010599
+stanton,Mining Claim #FR8-8XV,-22.452205,-37.179856,-0.010621
+stanton,Mining Claim #I13-200,-22.452162,-37.179963,-0.010538
+stanton,Mining Claim #IUP-MT4,-22.45214,-37.180015,-0.010553
+stanton,Mining Claim #X31-V3V,-22.452124,-37.179911,-0.010589
+stanton,Mining Claim #38L-OJB,-20.96865,38.056079,-0.011826
+stanton,Mining Claim #5NN-VVJ,-20.968685,38.055991,-0.011788
+stanton,Mining Claim #DAV-F2K,-20.968693,38.05614,-0.011845
+stanton,Mining Claim #L86-O64,-20.968712,38.056095,-0.011801
+stanton,Mining Claim #LCU-0CH,-20.96877,38.056076,-0.011813
+stanton,Mining Claim #LX4-224,-20.968722,38.056068,-0.011846
+stanton,Mining Claim #P15-YC2,-20.968704,38.056041,-0.011765
+stanton,Mining Claim #ZGA-66M,-20.968722,38.056022,-0.011824
+stanton,Mining Claim #1OD-G13,43.424653,-0.877437,0.002872
+stanton,Mining Claim #2A5-7XY,43.424607,-0.877413,0.002825
+stanton,Mining Claim #2NB-SH5,43.424613,-0.877481,0.002832
+stanton,Mining Claim #3UB-W93,43.424613,-0.87746,0.002783
+stanton,Mining Claim #0O3-77D,43.448583,-0.857764,-0.007837
+stanton,Mining Claim #260-K0V,43.448527,-0.857643,-0.007795
+stanton,Mining Claim #94T-Y5T,43.448484,-0.857627,-0.007763
+stanton,Mining Claim #N03-CF2,43.448606,-0.857825,-0.007816
+stanton,ARC L1-A,16.729234,-19.942035,0.002238
+stanton,ARC L2-A,20.450988,-24.368039,-0.000295
+stanton,ARC L3-A,-25.045526,14.463234,-0.001872
+stanton,ARC L4-A,28.476148,5.018907,0.000931
+stanton,ARC L5-A,-9.895738,-27.175148,0.000904
+stanton,Mining Base #01K-I43,12.909246,0.056044,0
+stanton,Mining Base #BBR-4JQ,12.930124,0.077405,0
+stanton,Mining Base #0YX-O7Z,18.67423,-21.975738,0
+stanton,Mining Base #4R0-NVX,18.525031,-21.929303,0
+stanton,Mining Base #74H-2DO,18.585007,-22.103858,0
+stanton,Mining Base #7YH-JX7,18.37385,-22.187174,0
+stanton,Mining Base #8PV-WNE,18.455201,-22.361843,0
+stanton,Mining Base #A73-HTJ,18.55379,-22.154783,0
+stanton,Mining Base #BRE-582,18.585489,-22.065174,0
+stanton,Mining Base #BSK-IJ5,18.611264,-22.189276,0
+stanton,Mining Base #6IN-P02,12.895948,-0.043797,0
+stanton,CRU L1-A,-17.068777,-2.399479,-0.000038
+stanton,CRU L2-A,-20.878455,-2.925231,0.003863
+stanton,CRU L2-B,-20.850588,-2.942049,0.000078
+stanton,CRU L2-C,-20.859233,-2.922377,-0.003429
+stanton,CRU L3-A,18.96023,2.663301,0.000264
+stanton,CRU L4-A,-7.173765,-17.750053,-0.002202
+stanton,CRU L5-A,-11.785028,15.091212,-0.002782
+stanton,Mining Base #1XA-3GI,22.388895,37.152247,0
+stanton,Mining Base #AL5-XPD,22.430185,37.172646,0
+stanton,Mining Base #CVF-T6H,22.371545,37.195455,0
+stanton,Mining Base #GO4-CH0,22.401206,37.171727,0
+stanton,Mining Base #4PI-3YY,-18.979932,-2.694302,0
+stanton,Mining Base #QXS-NBS,-18.985224,-2.716388,0
+stanton,Mining Base #URB-H3V,-19.018077,-2.711815,0
+stanton,Mining Base #JUG-0KZ,22.485354,37.109529,0
+stanton,Mining Base #U5X-NGQ,22.462175,37.092743,0
+stanton,Mining Base #UDK-IJX,22.441907,37.086702,0
+stanton,Mining Base #51F-OGH,-19.030903,-2.676615,0
+stanton,Mining Base #IO3-H1F,-18.897652,-2.702682,0
+stanton,Mining Base #R75-5PZ,-18.991803,-2.649093,0
+stanton,Mining Base #E38-S5G,-18.923213,-2.600273,0
+stanton,Mining Base #W79-2H7,-18.945494,-2.628154,0
+stanton,Mining Base #X92-IVA,22.494895,37.06995,0
+stanton,HUR L1-A,11.561449,-0.000295,-0.000514
+stanton,HUR L2-A,14.139674,-0.001943,-0.000529
+stanton,HUR L3-A,-12.844763,-0.001551,0.001358
+stanton,HUR L4-A,6.427637,11.12478,0.000654
+stanton,HUR L5-A,6.425712,-11.128347,-0.000802
+stanton,Mining Base #365-YNZ,12.735184,0.053246,0
+stanton,Mining Base #7LI-0OA,12.763486,0.019273,0
+stanton,Mining Base #LBP-UN5,12.934824,-0.062785,0
+stanton,Mining Base #WUO-ZRU,12.727892,0.001776,0
+stanton,Mining Base #IGB-FXW,12.829936,0.104236,0
+stanton,Mining Base #YTO-GLQ,12.848638,0.149979,0
+stanton,Mining Base #7IQ-29Q,18.663837,-22.105147,0
+stanton,Mining Base #CZW-RRY,18.732124,-22.100485,0
+stanton,Mining Base #N6J-XKH,18.693852,-22.125405,0
+stanton,MIC L1-A,20.215816,33.467111,-0.000027
+stanton,MIC L2-A,24.713805,40.912939,-0.010637
+stanton,MIC L2-B,24.721951,40.876379,0.010754
+stanton,MIC L2-C,24.711486,40.894016,0.007686
+stanton,MIC L3-A,-22.452192,-37.179876,-0.010637
+stanton,MIC L4-A,-20.968701,38.056092,-0.011819
+stanton,MIC L5-A,43.448555,-0.857734,-0.007833
+stanton,Mining Base #ODD-E9B,12.794917,-0.10489,0
+stanton,Mining Base #R08-Y3K,12.789642,-0.032507,0
+stanton,Wikelo Emporium Dasi Station,14.333387,2.001162,0
+stanton,Wikelo Emporium Kinga Station,23.761435,39.225377,0
+stanton,Wikelo Emporium Selo Station,-20.156592,-1.26314,0
+stanton,Mining Base #8CG-OSA,18.3827,-22.020592,0
+stanton,Mining Base #OYV-JKE,18.427707,-21.98938,0
+stanton,Mining Base #RSV-8HL,18.348845,-21.978903,0
+stanton,Mining Base #Q4U-I20,-19.021734,-2.594109,0
+stanton,Mining Base #UU6-1EI,-19.018843,-2.621903,0
+stanton,Mining Base #Z48-013,-19.045942,-2.625428,0
+stanton,Mining Base #5U5-TLC,22.525124,37.249294,0
+stanton,Mining Base #Q9Q-090,22.502798,37.216558,0
+stanton,Mining Base #R7J-WJ7,22.475091,37.162896,0
+stanton,Mining Base #RCD-OB3,22.439133,37.230398,0
+stanton,Mining Base #SAG-2UN,22.449778,37.270792,0
+stanton,Bevic Convention Center,18.58692,-22.15203,-0.000269
+stanton,Cloudrest Retreat,-18.969572,-2.66638,0.000029
+stanton,Empyrean Park,-18.961086,-2.657656,0.00151
+stanton,Prospect Point,-18.958922,-2.666185,0.006684
+stanton,Brio's Breaker Yard,-18.930717,-2.61032,0.000174
+stanton,Devlin Scrap & Salvage,22.488125,37.081335,0.000026
+stanton,Reclamation & Disposal Orinth,12.850458,-0.000794,0.000608
+stanton,Vision Center,-18.95691,-2.665799,0.005314
+stanton,Stanton-Pyro Jump Point Wreck Site,3.310821,-27.978967,-2.675995
+stanton,Samson & Son's Salvage Center,18.379607,-22.000188,0.000019
+stanton,Unnamed rock circle (Bennyhenge),-19.023543,-2.61386,-0.000002
+pyro,Pyro I,-7.920921,-2.386977,0
+pyro,Monox,6.057267,-8.724931,0
+pyro,Bloom,-16.103895,7.587939,0
+pyro,Pyro V,-3.912426,-42.758732,0
+pyro,Pyro IV,-3.704137,-43.071659,0
+pyro,Terminus,-48.118274,48.503131,0
+pyro,Adir,-3.815641,-42.729093,0
+pyro,Fairo,-3.946435,-42.879839,0
+pyro,Fuego,-3.780112,-42.827196,0
+pyro,Ignis,-3.965335,-42.774799,0
+pyro,Vatra,-3.889837,-42.688068,0
+pyro,Vuur,-4.049992,-42.648947,0
+pyro,Orbituary,-16.104579,7.5875,0.000226
+pyro,Checkmate,10.55086,-0.959305,0.002571
+pyro,Starlight Service Station,-14.605364,6.564832,0.001358
+pyro,Patch City,14.526917,-10.272845,0.002753
+pyro,Gaslight,-4.296207,-47.014547,0.017665
+pyro,Rod's Fuel 'N Supplies,41.418353,-11.259077,-0.009519
+pyro,Rat's Nest,-42.308391,-7.276095,0.018514
+pyro,Endgame,52.140941,-44.113649,0.002736
+pyro,Dudley & Daughters,-62.062406,-28.60258,-0.010765
+pyro,Megumi Refueling,29.108876,61.780164,0.012706
+pyro,Nyx Gateway,-35.275901,-36.052298,0.000007
+pyro,Stanton Gateway,34.178604,40.592014,0.000007
+pyro,Ruin Station,-48.117999,48.50347,-0.0001
+pyro,Pyro - Nyx Jump Point,-35.275862,-36.052314,0
+pyro,Pyro-Stanton Jump Point,34.178643,40.591998,0
+pyro,PYR1 L1,-7.090225,-2.272462,0
+pyro,PYR1 L2,-8.71301,-2.625678,0
+pyro,PYR1 L3,8.274711,2.229681,0
+pyro,PYR1 L4,-1.893296,-8.053202,0
+pyro,PYR1 L5,-6.027627,5.666241,0
+pyro,PYR2 L1,5.587581,-7.754529,0
+pyro,PYR2 L2,6.662974,-9.597453,0
+pyro,PYR2 L3,-2.707847,10.270479,0
+pyro,PYR2 L4,10.577229,-0.968166,0
+pyro,PYR2 L5,-6.127061,-8.676079,0
+pyro,PYR3 L1,-14.610507,6.575346,0
+pyro,PYR3 L2,-17.714301,8.346988,0
+pyro,PYR3 L3,14.541574,-10.269333,0
+pyro,PYR3 L4,-14.623508,-10.152319,0
+pyro,PYR3 L5,12.638431,12.537404,0
+pyro,PYR5 L1,-3.52232,-38.48274,0
+pyro,PYR5 L2,-4.305013,-47.034474,0
+pyro,PYR5 L3,18.302065,38.841342,0
+pyro,PYR5 L4,41.429351,-11.279333,0
+pyro,PYR5 L5,-42.314566,-7.286466,0
+pyro,PYR6 L1,-47.417386,46.159163,0
+pyro,PYR6 L2,-49.918483,50.320251,0
+pyro,PYR6 L3,52.161404,-44.126491,0
+pyro,PYR6 L4,-62.036441,-28.625943,0
+pyro,PYR6 L5,29.12247,61.804895,0
+pyro,Prophet's Peak,-3.815988,-42.728887,0.000155
+pyro,Bueno Ravine,-16.104252,7.587737,-0.000058
+pyro,Carver's Ridge,-16.104239,7.587713,-0.000048
+pyro,Frigid Knot,-16.103852,7.587711,-0.000343
+pyro,Narena's Rest,-16.103805,7.588343,-0.000012
+pyro,Prospect Depot,-16.104258,7.587745,-0.000045
+pyro,Shadowfall,-16.103504,7.588063,-0.000057
+pyro,Shepherd's Rest,-16.103533,7.587939,-0.000202
+pyro,The Golden Riviera,-16.103774,7.588334,0.000006
+pyro,The Yard,-16.103678,7.587612,0.000132
+pyro,Windfall,-16.104276,7.587776,-0.000012
+pyro,Feo Canyon Depot,-3.946659,-42.879528,0.000082
+pyro,Ashland,-3.965385,-42.774509,0.000266
+pyro,Kabir's Post,-3.965001,-42.774614,0.000109
+pyro,Arid Reach,6.057786,-8.724881,-0.000093
+pyro,Jackson's Swap,6.057054,-8.725333,-0.000272
+pyro,Last Ditch,6.057221,-8.724791,0.000509
+pyro,Ostler's Claim,6.057255,-8.725443,-0.000136
+pyro,Slowburn Depot,6.057217,-8.724796,0.00051
+pyro,Sunset Mesa,6.057037,-8.725325,-0.00027
+pyro,Yang's Place,6.057181,-8.725401,-0.00023
+pyro,Gray Gardens Depot,-7.920832,-2.386588,-0.000101
+pyro,Lazarus Complex Phoenix-I,-7.920622,-2.386791,0.000215
+pyro,Lazarus Complex Phoenix-II,-7.92058,-2.386787,0.000133
+pyro,Lazarus Complex Phoenix-III,-7.920648,-2.386708,0.000152
+pyro,Lazarus Complex Tithonus-I,-7.921241,-2.387127,-0.000212
+pyro,Lazarus Complex Tithonus-II,-7.921185,-2.38721,-0.000212
+pyro,Lazarus Complex Tithonus-III,-7.921235,-2.387186,-0.000162
+pyro,Lazarus Transport Hub Phoenix-I,-7.920622,-2.38681,0.000229
+pyro,Lazarus Transport Hub Phoenix-II,-7.920565,-2.386807,0.000121
+pyro,Lazarus Transport Hub Phoenix-III,-7.920671,-2.386687,0.000152
+pyro,Lazarus Transport Hub Tithonus-I,-7.921251,-2.387103,-0.000212
+pyro,Lazarus Transport Hub Tithonus-II,-7.921166,-2.387227,-0.000217
+pyro,Lazarus Transport Hub Tithonus-III,-7.921234,-2.387202,-0.000144
+pyro,Rustville,-7.921255,-2.386808,0.000171
+pyro,Stag's Rut,-7.920846,-2.386586,-0.000104
+pyro,Chawla's Beach,-3.704243,-43.071422,0.000189
+pyro,Dinger's Depot,-3.704284,-43.071766,0.000267
+pyro,Fallow Field,-3.704307,-43.071742,0.000262
+pyro,Farro Data Center I,-3.704286,-43.071943,0.000018
+pyro,Farro Data Center II,-3.704096,-43.071969,-0.000075
+pyro,Farro Data Center III,-3.703924,-43.071838,-0.000161
+pyro,Farro Data Center IV,-3.703913,-43.071638,-0.000231
+pyro,Farro Data Center IX,-3.704333,-43.071786,-0.000222
+pyro,Farro Data Center V,-3.703837,-43.071556,-0.000054
+pyro,Farro Data Center VI,-3.703825,-43.07172,-0.000048
+pyro,Farro Data Center VII,-3.704083,-43.071579,0.000306
+pyro,Farro Data Center VIII,-3.704023,-43.071788,0.000272
+pyro,Farro Data Center X,-3.704246,-43.071627,-0.000301
+pyro,Goner's Deal,-3.70428,-43.071776,0.000265
+pyro,Sacren's Plot,-3.704254,-43.071432,0.000195
+pyro,Blackrock Exchange,-48.118102,48.503358,-0.000031
+pyro,Bullock's Reach,-48.118242,48.502863,-0.000093
+pyro,Canard View,-48.118112,48.503345,-0.000102
+pyro,Kinder Plots,-48.118244,48.503391,-0.000116
+pyro,Last Landings,-48.118311,48.503414,-0.000008
+pyro,Rough Landing,-48.118479,48.503313,0.000078
+pyro,Scarper's Turn,-48.118259,48.503416,0
+pyro,Stonetree,-48.118258,48.503392,-0.000116
+pyro,Watcher's Depot,-48.118487,48.503292,0.000103
+pyro,Seer's Canyon,-3.889494,-42.688124,-0.00012
+pyro,PYAM-SUPVISR-3-4,-14.606615,-10.150451,0.013011
+pyro,PYAM-SUPVISR-3-5,12.612846,12.539014,0.010407
+pyro,Cluster BGR-560,-13.584661,12.865631,-0.7
+pyro,Cluster CAJ-445,-21.872595,3.675537,-0.397576
+pyro,Cluster DLO-486,-58.27807,27.146067,0.919789
+pyro,Cluster EMM-567,-46.830093,50.782422,-0.370709
+pyro,Cluster HJS-232,-52.302113,51.447892,-0.468366
+pyro,Cluster JWY-925,-38.686397,-2.151993,-0.727089
+pyro,Cluster LHB-976,-29.544311,55.454087,0.557357
+pyro,Cluster MNK-833,-41.385531,35.305902,0.608395
+pyro,Cluster NBD-102,16.481986,-12.482403,-0.077599
+pyro,PYAM-EXHANG-0-1,-2.125019,-1.195699,0.802187
+pyro,RAB-ALPHA,7.042819,2.993308,0
+pyro,RAB-BRAVO,0.550357,16.771592,0
+pyro,RAB-CHARLIE,-16.207304,0.720733,0
+pyro,RAB-COOK,-48.600255,56.85101,0
+pyro,RAB-FOXTROT,3.252766,-28.504213,0
+pyro,RAB-GULF,-25.094126,11.1218,0
+pyro,RAB-IGNITION,11.941612,13.213101,0
+pyro,RAB-ION,-52.762318,45.054058,0
+pyro,RAB-KILO,14.907564,-9.6177,0
+pyro,RAB-LYNX,-43.705115,50.805491,0
+pyro,RAB-MAT,-24.499722,37.607851,0
+pyro,RAB-NOVEMBER,-5.478427,-8.763863,0
+pyro,RAB-ROTH,-10.30047,-25.846994,0
+pyro,RAB-TUNG,8.380397,3.880161,0
+pyro,RAB-ULTRA,-35.62463,25.331229,0
+pyro,RAB-WHISKEY,-18.333259,6.880572,0
+pyro,RAB-XENO,-21.309169,-29.573071,0
+pyro,RAB-YORK,-13.732766,-2.092307,0
+pyro,RMB-ALME,-4.059833,-42.8248,-0.015721
+pyro,RMB-ARID,-3.559067,-43.136309,-0.015721
+pyro,RMB-AXIL,-17.247048,7.999384,-0.014914
+pyro,RMB-BALE,-6.885717,5.418176,-0.015721
+pyro,RMB-BALM,-6.407571,-3.839236,-0.015721
+pyro,RMB-BASK,-17.887477,9.357233,-0.015721
+pyro,RMB-BORS,-2.018645,-46.147142,-0.014914
+pyro,RMB-BUCK,-16.988963,9.152184,-0.015721
+pyro,RMB-CEDI,-5.975086,4.763166,-0.015721
+pyro,RMB-CHAM,-45.524603,52.883818,-0.015721
+pyro,RMB-CRUE,-46.034592,49.496207,-0.015721
+pyro,RMB-DARI,-13.521418,12.915976,-0.014914
+pyro,RMB-DIRK,-58.213898,27.418649,-0.015721
+pyro,RMB-DORY,-2.611033,-41.337383,-0.015721
+pyro,RMB-DREG,-2.458599,-7.27347,-0.015721
+pyro,RMB-ELMS,5.83899,-10.781679,-0.015721
+pyro,RMB-EVEN,6.869973,-10.689136,-0.014914
+pyro,RMB-FLAG,-2.061269,-47.165321,-0.015721
+pyro,RMB-GADE,-13.633195,12.937662,-0.015721
+pyro,RMB-GRAY,-13.600299,12.718112,-0.015721
+pyro,RMB-GREX,4.354603,-8.0186,-0.015721
+pyro,RMB-HADE,-3.603364,-42.920386,-0.014914
+pyro,RMB-HARK,-45.774967,47.215566,-0.014914
+pyro,RMB-HELM,-18.394041,8.595833,-0.015721
+pyro,RMB-HORN,-21.902452,3.148928,-0.015721
+pyro,RMB-HOWE,-6.852488,-8.396494,-0.015721
+pyro,RMB-IKAN,-1.949473,-9.176754,-0.015721
+pyro,RMB-JADE,-52.374474,55.510443,-0.015721
+pyro,RMB-JONG,-13.805358,6.169452,-0.015721
+pyro,RMB-JUTE,-3.163016,-38.881072,-0.015721
+pyro,RMB-KAIN,-9.555021,-2.776892,-0.015721
+pyro,RMB-KELT,-54.811278,51.473098,-0.015721
+pyro,RMB-KIFF,-21.754583,3.965126,-0.015721
+pyro,RMB-KNAP,-14.473715,5.553131,-0.015721
+pyro,RMB-KYUS,-1.985402,-40.986038,-0.015721
+pyro,RMB-LANX,-3.768967,-43.30456,-0.015721
+pyro,RMB-LAZO,7.439604,-10.249427,-0.015721
+pyro,RMB-LEST,-13.714009,7.624913,-0.015721
+pyro,RMB-LIRE,-6.04848,-7.933452,-0.015721
+pyro,RMB-LOWN,-45.253873,51.202958,-0.015721
+pyro,RMB-LUNE,-13.535062,12.791443,-0.015721
+pyro,RMB-LYES,-4.107636,-42.774551,-0.014914
+pyro,RMB-MAGE,-13.639864,12.814457,-0.015721
+pyro,RMB-MARA,-47.978045,51.29219,-0.015721
+pyro,RMB-MEFF,-47.940812,43.358378,-0.015721
+pyro,RMB-MOSK,-53.372307,47.535489,-0.015721
+pyro,RMB-MUGG,-21.981305,4.014562,-0.015721
+pyro,RMB-MURK,-4.635906,-47.499779,-0.015721
+pyro,RMB-MYAL,-8.083562,-4.104762,-0.015721
+pyro,RMB-NAIN,7.883125,-8.919159,-0.015721
+pyro,RMB-NARY,-3.746142,-37.997837,-0.015721
+pyro,RMB-NENE,-50.302879,55.63118,-0.015721
+pyro,RMB-NIGH,5.792164,-6.347703,-0.014914
+pyro,RMB-NONG,-3.870148,-43.005521,-0.015721
+pyro,RMB-OAKS,-3.658952,-42.804577,-0.015721
+pyro,RMB-OLLA,-4.036595,-47.678953,-0.015721
+pyro,RMB-ONER,-8.810167,-1.505607,-0.015721
+pyro,RMB-OXID,-15.35178,5.765979,-0.015721
+pyro,RMB-PALL,-17.907786,7.512365,-0.015721
+pyro,RMB-PEKE,-22.113453,3.615773,-0.015721
+pyro,RMB-PIZE,-49.757654,47.752558,-0.015721
+pyro,RMB-PLEX,-58.426725,27.357845,-0.015721
+pyro,RMB-PURI,-6.210635,-2.068831,-0.015721
+pyro,RMB-QINS,-51.347897,49.211693,-0.015721
+pyro,RMB-RAIK,-54.546444,48.921309,-0.015721
+pyro,RMB-RAWN,-48.933215,53.389018,-0.015721
+pyro,RMB-RIGG,-5.841023,6.524705,-0.015721
+pyro,RMB-RINE,-4.04975,-42.739694,-0.015721
+pyro,RMB-RODE,-1.906098,-41.874246,-0.015721
+pyro,RMB-SAIC,-58.157524,26.967946,-0.014914
+pyro,RMB-SEER,-46.80868,53.169753,-0.014914
+pyro,RMB-SHEW,6.59572,-6.997291,-0.015721
+pyro,RMB-SIJO,-3.564358,-43.328754,-0.015721
+pyro,RMB-SOWL,-49.430831,45.050407,-0.015721
+pyro,RMB-SPAW,-4.046411,-46.346734,-0.015721
+pyro,RMB-SURD,-7.414529,-0.623928,-0.014914
+pyro,RMB-TACK,-14.42719,7.825273,-0.014914
+pyro,RMB-TIAN,-6.002984,-9.628376,-0.014914
+pyro,RMB-TIGS,-58.473277,27.035707,-0.015721
+pyro,RMB-TYRO,-3.184248,-38.178675,-0.015721
+pyro,RMB-UMUS,-46.400235,44.739375,-0.015721
+pyro,RMB-VERD,-2.656688,-46.828174,-0.015721
+pyro,RMB-VOES,-0.859759,-8.171832,-0.015721
+pyro,RMB-WARB,-13.577913,12.992257,-0.015721
+pyro,RMB-YEAD,-21.672311,3.612241,-0.014914
+pyro,RMB-ZARF,5.030736,-6.916005,-0.015721
+pyro,Cluster FSN-704,-3.663644,-43.199315,0.818102
+pyro,Cluster GRP-839,-3.740106,-42.953753,-0.525692
+pyro,Cluster KKE-717,-2.307915,-46.782363,-0.579237
+pyro,Cluster RSC-340,-2.287529,-41.412197,0.376521
+pyro,Cluster WDH-387,-3.535818,-39.205389,0.05
+pyro,Cluster YKA-011,-4.071054,-42.775983,-0.715878
+pyro,RAB-DELTA,-3.992875,-42.593554,0
+pyro,RAB-ECHO,-3.761712,-43.100949,0
+pyro,RAB-HELIO,0.713586,-42.289693,0
+pyro,RAB-JAK,4.625824,-51.469445,0
+pyro,RAB-LAMDA,-3.697113,-43.018813,0
+pyro,RAB-OVER,-3.630639,-43.054285,0
+pyro,RAB-POINT,-3.969034,-38.67789,0
+pyro,RAB-QUAGMIRE,-9.867668,-55.089655,0
+pyro,RAB-SIERRA,-4.988549,-46.968366,0
+pyro,RAB-VICTORY,-0.897138,-46.432368,0
+pyro,RAB-ZETA,-7.685507,-45.996765,0
+pyro,Ghost Arena,-48.117999,48.50347,-0.000101
+nyx,Nyx I,6.469339,-3.794425,0
+nyx,Levski,-9.641673,-11.490734,-0.000094
+nyx,People's Service Station Alpha,-45.804304,-14.351319,0.00003
+nyx,People's Service Station Delta,6.448258,-3.813504,0.000006
+nyx,People's Service Station Lambda,43.32776,20.656827,0.000026
+nyx,People's Service Station Theta,40.472701,-25.806232,0.000041
+nyx,QV Breaker Station BRK-127,47.270353,-8.335028,0
+nyx,QV Breaker Station BRK-204,-45.105002,16.416858,0
+nyx,QV Breaker Station BRK-235,-36.769993,30.853673,0
+nyx,QV Breaker Station BRK-267,-40.706102,-25.435996,0
+nyx,QV Breaker Station BRK-304,-45.281519,15.909237,0.000397
+nyx,QV Breaker Station BRK-320,-27.531183,39.318601,0
+nyx,QV Breaker Station BRK-425,27.531032,-39.318356,0
+nyx,QV Breaker Station BRK-521,-47.998823,-0.000004,0
+nyx,QV Breaker Station BRK-546,16.416937,45.105181,0
+nyx,QV Breaker Station BRK-608,-8.335073,47.270545,0
+nyx,Pyro Gateway,-12.000045,20.784581,-0.000039
+nyx,Stanton Gateway,-13.499932,-23.382702,-0.000037
+nyx,Nyx - Pyro Jump Point,-12.000044,20.784584,0
+nyx,Nyx - Stanton Jump Point,-13.499936,-23.382715,0
+nyx,Transit Point Glaciem Alpha,-13.592383,6.338234,0
+nyx,Transit Point Glaciem Bravo,9.640229,-11.48878,0
+nyx,Transit Point Glaciem Charlie,9.640231,11.48878,0

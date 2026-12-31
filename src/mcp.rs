@@ -169,7 +169,7 @@ fn short(who: &Value) -> Value {
 /// From place to place, so nobody is exactly there.
 fn distance(who: &Value) -> Value {
     if who["near"] == true { return json!("near") }
-    who["distance_gm"].as_f64().map_or(Value::Null, |gm| json!(format!("about {gm} Gm")))
+    who["distance_gm"].as_f64().map_or(Value::Null, |gm| json!(if gm < 1.0 { format!("about {:.0} Mm", gm * 1000.0) } else { format!("about {gm} Gm") }))
 }
 
 /// What they have set by hand. Both parts are words from a list.

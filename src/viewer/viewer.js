@@ -38,7 +38,7 @@ function line(body, who, notes, heard) {
   }
   cell(row, who.status, "not shared");
   cell(row, who.ship, "none or not shared");
-  cell(row, who.place && [who.place, who.near ? "near you" : who.distance_gm && who.distance_gm + " Gm away"].filter(Boolean).join(", "), "unknown or not shared");
+  cell(row, who.place && [who.place, who.near ? "near you" : who.distance_gm && (who.distance_gm < 1 ? Math.round(who.distance_gm * 1000) + " Mm" : who.distance_gm + " Gm") + " away"].filter(Boolean).join(", "), "unknown or not shared");
   cell(row, condition(who.condition), "not shared");
   cell(row, heard, "");
 }

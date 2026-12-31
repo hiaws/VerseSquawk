@@ -19,7 +19,7 @@ Verseband reads Star Citizen's own telemetry and shows your friends and your squ
 
 - **Three groups, one window.** Friends, your squad and strangers on the same server. For each you choose what they get, in one table.
 - **See who is there.** Ship, health, hull, shields, alerts and the place, as far as they share it. Who needs help is red and comes first. Who is on another shard is greyed and marked *Different shard*.
-- **See how far they are.** For who shares the place, is on your shard and in your system: *31.9 Gm*, or *Near* below 1 Gm (1 million km). It is the distance between the two places, so not exact. Your own program works it out, and apps get it too.
+- **See how far they are.** For who shares the place, is on your shard and in your system: *31.9 Gm*, *69 Mm*, or *Near* below 1 Mm (1,000 km). It is the distance between the two places, so not exact. Your own program works it out, and apps get it too.
 - **Join a squad with a short code.** Read out something like `K7M2Q-83TF`, and they are in. They need the server's code too, but only once.
 - **Find your friends.** Friends see each other on any server they share, without a squad code. For each one you can choose something else, up to everything the game says about you.
 - **Know what you send.** Green means that somebody can see it now. *Read all* has the exact list.

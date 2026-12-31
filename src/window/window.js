@@ -324,7 +324,7 @@ const where = (m) => m.lost ? `No signal for ${ago(age(m))}` : [trouble(m), near
 // Everybody on the server is shown, and who cannot be met right now is marked. Only strangers say no more than that.
 const elsewhere = (m) => m.lost || m.absent ? '' : m.shard === 'different' ? 'Different shard' : !m.shard && s.now?.shard && !m.friend && !m.group && !s.demo ? 'Not on a shard' : '';
 // From place to place, so it is never exact. Only for who is on the same shard and in the same system.
-const distance = (m) => m.near ? 'Near' : typeof m.distance_gm === 'number' ? `${m.distance_gm.toFixed(1)} Gm` : '', DISTANCE = 'Distance between your place and theirs. 1 Gm is 1 million km, and less counts as near';
+const distance = (m) => m.near ? 'Near' : typeof m.distance_gm !== 'number' ? '' : m.distance_gm < 1 ? `${Math.round(m.distance_gm * 1000)} Mm` : `${m.distance_gm.toFixed(1)} Gm`, DISTANCE = 'Distance between your place and theirs. 1 Gm is 1 million km, 1 Mm is 1,000 km, and less counts as near';
 const inColumn = (net) => s.contacts.filter((m) => net === 'iff' ? m.friend : net === 'tacnet' ? m.group : !m.friend && !m.group && m.nets.includes('stations'))
   .sort((a, b) => !!a.lost - !!b.lost || !!trouble(b) - !!trouble(a) || !!elsewhere(a) - !!elsewhere(b) || a.name.localeCompare(b.name));
 const meter = (n) => { const i = make('i', { className: n < 50 ? 'low' : '' }); i.style.width = n + '%'; return make('span', { className: 'seg' }, i); };

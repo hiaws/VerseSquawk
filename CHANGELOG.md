@@ -15,6 +15,8 @@
   server you look at. Point at it for their names.
 - **One squad at a time, on all servers together.** Before, each server could have one. If you join or start one on another server, you leave the first, and the window says so before you
   hold. That happens only once you are in the new one, so a wrong code costs you nothing.
+- ***Near* means less than 1 Mm (1,000 km) now,** not 1 Gm. From there on you see the distance, such as *69 Mm* for a moon and its planet. In the API, `near` follows, and
+  `distance_gm` has three places below 1 Gm.
 - **Icons for squads:** light fighters, bombers, on foot, mining, medical and 19 more, from a round menu like the one for the status. Who leads can set all of them,
   everybody else that of their own squad.
 - **Add a friend from the strangers** as from the squad: ask, accept, compare a number. They see your in-game name when you ask, you see theirs

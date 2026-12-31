@@ -357,7 +357,7 @@ struct Contact {
     /// Whether the place that they share is less than 1 Gm from the player's. Null if that cannot be said: without
     /// both places, on another shard or in another system, during a quantum jump, or after the signal is lost.
     near: Option<bool>,
-    /// From place to place in Gm, which is a million km, if they are not near.
+    /// From place to place in Gm, which is a million km, if they are not near. 0.069 is 69 Mm.
     distance_gm: Option<f64>,
     friend: bool,
     /// The name that the player gave this friend.
@@ -583,7 +583,7 @@ impl Contact {
         let there = self.beacon.place.as_deref().filter(|_| self.shard == Some(Which::Same) && !self.lost && self.beacon.status != Some(Status::Quantum));
         let gm = here.zip(there).and_then(|(here, there)| places::apart(here, there));
         self.near = gm.map(|gm| gm < places::NEAR);
-        self.distance_gm = gm.filter(|gm| *gm >= places::NEAR).map(|gm| (gm * 10.0).round() / 10.0);
+        self.distance_gm = gm.filter(|gm| *gm >= places::NEAR).map(places::round);
     }
 }
 
@@ -1108,7 +1108,7 @@ mod tests {
             (id, Beacon { place: place.map(Into::into), shard: Some(mark), ..beacon("", None, None, Some(Status::Flying)) }, None, age)
         };
         let (orison, lorville) = (Some("Stanton System > Stanton > Crusader > Orison"), "Stanton System > Stanton > Hurston > Lorville");
-        let mut all = vec![at(1, orison, true, 1), at(2, Some("Stanton System > Stanton > Hurston"), true, 1), at(3, orison, false, 1), at(4, None, true, 1), at(5, orison, true, 60), at(6, orison, true, 1), at(7, Some("Pyro System > Pyro > Bloom"), true, 1)];
+        let mut all = vec![at(1, orison, true, 1), at(2, Some("Stanton System > Stanton > Hurston > Everus Harbor"), true, 1), at(3, orison, false, 1), at(4, None, true, 1), at(5, orison, true, 60), at(6, orison, true, 1), at(7, Some("Pyro System > Pyro > Bloom"), true, 1)];
         all[5].1.status = Some(Status::Quantum);
         let seat = board.seat(Group { shard: Some(shard), place: Some(lorville.into()), ..group(Net::Tacnet, all) });
         let far = |board: &Board| board.answer(Instant::now()).contacts.iter().map(|c| (c.near, c.distance_gm)).collect::<Vec<_>>();

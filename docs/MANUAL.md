@@ -93,8 +93,8 @@ The status has its own row under *Outgoing*. Click it to say one or both of thes
 
 ## Distance
 
-- **How far others are from you** stands beside their place, such as *31.9 Gm*. 1 Gm is 1 million km, and less than that is *Near*. The planets of
-  Stanton are 23 to 60 Gm apart, and every moon is near its planet.
+- **How far others are from you** stands beside their place, such as *31.9 Gm* or *69 Mm*. 1 Gm is 1 million km, 1 Mm is 1,000 km, and less than that is
+  *Near*. The planets of Stanton are 23 to 60 Gm apart. If only the planet is known, its middle counts.
 - **It is from place to place, not exact.** The game says at which place somebody is, and not where exactly. The distance is a straight line between
   the two places.
 - **You see it only for who shares the place,** is on your shard and in the same system as you. In open space, during a quantum jump and
@@ -661,8 +661,8 @@ in the window under *For developers*, or without a window with `verseband-termin
 | `name` | What to show. No two contacts have the same. Your name for a friend, or else the callsign, with a number if it is taken |
 | `lead` | They lead the squad, and can take others out. At `nets.tacnet`: whether that is you |
 | `shard` | `same` or `different`: whether they are on your shard. `null` if you or they are on none, or if their version does not say it. The ID is never here |
-| `near` | `true` if they are less than 1 Gm (1 million km) from you, `false` if they are further. `null` if it cannot be said, see "Distance" |
-| `distance_gm` | How far they are in Gm, if `near` is `false`. Else `null`. From place to place, so it is not exact. It is also there if you do not share your own place |
+| `near` | `true` if they are less than 1 Mm (1,000 km) from you, `false` if they are further. `null` if it cannot be said, see "Distance" |
+| `distance_gm` | How far they are in Gm, if `near` is `false`. Else `null`. Below 1 Gm to three places: `0.069` is 69 Mm. From place to place, so it is not exact. It is also there if you do not share your own place |
 | `friend` | You added each other. `friend_name` is the name you gave them, and the only one here that nobody can fake |
 | `note` | Their callsign is the same as somebody else's or looks like it, such as *Same callsign as your friend Rook*. Else `null`. It is a text to show, and may change |
 | `group` | They came in with the same squad code as you |

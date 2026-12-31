@@ -5,8 +5,8 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
-/// Under so many Gm two places count as near. A Gm is a million km. No moon is that far from its planet.
-pub const NEAR: f64 = 1.0;
+/// Under so many Gm two places count as near: 1 Mm, which is 1,000 km. A Gm is a million km.
+pub const NEAR: f64 = 0.001;
 const SYSTEMS: [&str; 3] = ["stanton", "pyro", "nyx"];
 
 type Point = [f64; 3];
@@ -34,6 +34,12 @@ fn find(place: &str) -> Option<(&'static str, Point)> {
     rest.rsplit(" > ").find_map(|name| PLACES.get(&(system, fold(name)))).map(|point| (system, *point))
 }
 
+/// As it is told: to 0.1 Gm, and to 1 Mm below 1 Gm.
+pub fn round(gm: f64) -> f64 {
+    let parts = if gm < 1.0 { 1000.0 } else { 10.0 };
+    (gm * parts).round() / parts
+}
+
 /// In Gm. None if one of the places is not known, or they are in different systems.
 pub fn apart(a: &str, b: &str) -> Option<f64> {
     let ((here, a), (there, b)) = (find(a)?, find(b)?);
@@ -53,14 +59,17 @@ mod tests {
 
     #[test]
     fn the_distance_is_that_between_the_smallest_known_places() {
-        let gm = |a: &str, b: &str| apart(a, b).map(|gm| (gm * 10.0).round() / 10.0);
+        let gm = |a: &str, b: &str| apart(a, b).map(round);
         let lorville = "Stanton System > Stanton > Hurston > Lorville";
         assert_eq!(gm(lorville, "Stanton System > Stanton > Crusader > Orison"), Some(31.9));
         assert_eq!(gm("Stanton System > Stanton > Crusader > Orison", lorville), Some(31.9));
         assert_eq!(gm("Stanton > Hurston > Lorville", "STANTON SYSTEM > Stanton > Hur-L1"), gm(lorville, "Stanton System > Stanton > HUR L1"), "written in another way");
-        for near in ["Stanton System > Stanton > Hurston > Aberdeen", "Stanton System > Stanton > Hurston > Some new outpost", lorville] {
+        for near in ["Stanton System > Stanton > Hurston > Everus Harbor", lorville] {
             assert!(apart(lorville, near).unwrap() < NEAR, "{near}");
         }
+        assert_eq!(gm(lorville, "Stanton System > Stanton > Hurston > Aberdeen"), Some(0.07), "a moon");
+        assert_eq!(gm(lorville, "Stanton System > Stanton > Hurston > Some new outpost"), Some(0.001), "only the planet is known, so its middle counts");
+        assert_eq!([0.0012, 0.0694, 0.9996, 31.94].map(round), [0.001, 0.069, 1.0, 31.9]);
         // A real one from the game's telemetry.
         assert_eq!(gm("Nyx System > Nyx > People's Service Station Alpha", "Nyx System > Nyx > Levski"), Some(36.3));
     }
