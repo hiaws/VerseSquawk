@@ -101,6 +101,8 @@ def main():
     names = unseen + seen
     if old := [name for name in names if known[name][0] == "older" and not options.old]:
         ap.error(f"{', '.join(old)}: only with --old FOLDER")
+    if not desktop.takes_it():
+        ap.error("start it without administrator rights: with these the window cannot be tested, see window.yml")
     if not options.no_build and not options.programs:
         for more in (["--bins"], ["--manifest-path", "server/Cargo.toml"]):
             if subprocess.run(["cargo", "build", "--locked", *more], cwd=ROOT).returncode:

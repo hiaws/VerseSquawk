@@ -25,6 +25,14 @@ jobs:
         with:
           persist-credentials: false
       - run: python -m pip install -r tests/window/requirements.txt
+      # Everything here has administrator rights, and with these WebView2 takes its options only from a policy.
+      - name: Let the tests reach the window
+        run: |
+          $key = "HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments"
+          New-Item -Force $key | Out-Null
+          Set-ItemProperty $key "verseband.exe" (python -c "import desktop; print(desktop.BROWSER)")
+        env:
+          PYTHONPATH: tests/window
       - name: Test
         run: python tests/window/run.py --jobs 2 --pictures pictures ($env:TESTS -split ' ' -ne '')
         env:

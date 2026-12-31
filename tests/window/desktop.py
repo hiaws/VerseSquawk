@@ -2,6 +2,7 @@
 
 import ctypes
 import subprocess
+import winreg
 from ctypes import wintypes as w
 
 user, kernel = ctypes.WinDLL("user32", use_last_error=True), ctypes.WinDLL("kernel32", use_last_error=True)
@@ -13,6 +14,23 @@ user.GetUserObjectInformationW.argtypes = [w.HANDLE, ctypes.c_int, w.LPVOID, w.D
 kernel.WaitForSingleObject.argtypes = [w.HANDLE, w.DWORD]
 kernel.GetExitCodeProcess.argtypes = [w.HANDLE, ctypes.POINTER(w.DWORD)]
 kernel.CloseHandle.argtypes = [w.HANDLE]
+
+# What the browser part of the window is started with. A window that lies behind others would else rest.
+BROWSER = (
+    "--remote-debugging-port=0 --mute-audio --disable-features=CalculateNativeWinOcclusion "
+    "--disable-backgrounding-occluded-windows --disable-renderer-backgrounding"
+)
+
+
+def takes_it():
+    """With administrator rights WebView2 ignores the environment, and takes this only from a policy of the computer."""
+    if not ctypes.windll.shell32.IsUserAnAdmin():
+        return True
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments") as k:
+            return winreg.QueryValueEx(k, "verseband.exe")[0] == BROWSER
+    except OSError:
+        return False
 
 
 class Startup(ctypes.Structure):

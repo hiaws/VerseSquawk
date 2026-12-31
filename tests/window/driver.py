@@ -22,6 +22,8 @@ import urllib.request
 from pathlib import Path
 from time import sleep
 
+import desktop
+
 HERE = Path(__file__).parent
 ROOT = HERE.parents[1]
 PART = os.environ.get("VERSEBAND_TEST", "try")
@@ -62,7 +64,7 @@ def block(size, lowest=20000, end=48000):
 
 
 free = lambda: block(1)
-# For each window n its debugging port, from +10 on that of its API, and +50 is one that a test changes to.
+# From +10 on the port of the API of each window n, and +50 is one that a test changes to.
 base = block(60)
 # The game on this computer. +1, +2 and +40 are those of other players.
 G = block(41)
@@ -102,18 +104,20 @@ def poll(is_so, seconds):
 
 
 class Page:
-    """The page in the window, over the DevTools protocol."""
+    """The page in the window, over the DevTools protocol. The browser part picks the port and writes it into the file `told`."""
 
-    def __init__(self, port):
+    def __init__(self, p, told):
         self.n, self.events, self.rest = 0, [], b""
         end = time.time() + 40
         while True:
             try:
+                port = int(told.read_text().split()[0])
                 found = json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/json", timeout=1))
                 path = next(one for one in found if one["type"] == "page")["webSocketDebuggerUrl"].split(str(port), 1)[1]
                 break
-            except (OSError, StopIteration):
-                assert time.time() < end, "the window did not open"
+            except (OSError, StopIteration, ValueError, IndexError):
+                assert p.poll() is None, f"the window ended by itself, with {p.returncode}"
+                assert time.time() < end, "the window did not open" if told.exists() else "the window did not open, or gave no debugging port"
                 sleep(0.15)
         self.line = socket.create_connection(("127.0.0.1", port))
         key = base64.b64encode(os.urandom(16)).decode()
@@ -263,13 +267,15 @@ def win(n, home=None, line=None, gport=None, program=None, more=()):
     if not folder.exists():
         game_folder(folder, JOIN("made_up_1") if line is None else line)
     key_for(home)
-    # A window that lies behind others would else rest.
-    quick = "--disable-features=CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows --disable-renderer-backgrounding"
-    env = {**os.environ, "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": f"--remote-debugging-port={base + n} --mute-audio {quick}"}
+    # The browser part of the window before ends a little later. The new one would join it, or read its port.
+    browser = home / "window/EBWebView"
+    poll(lambda: not (browser / "lockfile").exists(), 10)
+    (browser / "DevToolsActivePort").unlink(missing_ok=True)
+    env = {**os.environ, "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": desktop.BROWSER}
     options = ["--no-update-check", "--home", home, "--api-port", api_port(n), "--game", folder, "--game-port", gport or G, *more]
     p = subprocess.Popen([str(one) for one in (program or WINDOW, *options)], env=env)
     procs.append(p)
-    a = Page(base + n)
+    a = Page(p, browser / "DevToolsActivePort")
     assert a.until("document.readyState==='complete'&&typeof s!=='undefined'&&!!Sound.takes.slam", 20), "the page did not load"
     sleep(0.3)
     size(a, 860, 870)
@@ -392,10 +398,14 @@ def tap(a, at, right):
 
 def hold(a, seconds=1.5, sel="#fire"):
     """The key fills in 1.2 s, or in 2.6. A busy computer draws that late, so nobody lets go shortly before it is full."""
+    fills = f"parseFloat(document.querySelector('{sel}')?.style.getPropertyValue('--p'))>0"
     a.mouse("mousePressed", sel)
+    if seconds >= 1.2:
+        # Empty is also what it is before the first picture, and that can take longer than the whole hold.
+        a.until(fills, 3)
     sleep(seconds)
     if seconds >= 1.2:
-        a.until(f"!(parseFloat(document.querySelector('{sel}')?.style.getPropertyValue('--p'))>0)", 3)
+        a.until(f"!({fills})", 3)
     a.mouse("mouseReleased", sel if a.js(f"!!document.querySelector('{sel}')") else "#name")
     sleep(0.75)
 
