@@ -16,6 +16,10 @@ pub const TTL: Duration = Duration::from_secs(35);
 pub const DROP: Duration = Duration::from_secs(300);
 /// How far apart the clocks of two computers may be.
 pub const CLOCKS_MS: u64 = 120_000;
+/// So much later than usual a message may come. More is said.
+pub const LATE: Duration = Duration::from_secs(10);
+/// How long the usual time of somebody is remembered after their last message.
+const USUAL: Duration = Duration::from_secs(3600);
 const MAX_MARKED: usize = 256;
 /// Who comes and goes under new ids all the time must not keep others out.
 const MAX_KNOWN: usize = 8192;
@@ -24,6 +28,8 @@ pub struct Member {
     pub beacon: Beacon,
     pub friend: Option<String>,
     pub heard: Instant,
+    /// How much later than usual that came. Zero if it is less than `LATE`.
+    pub late: Duration,
     /// When this visit began. If two have one name, the later one gets the number.
     pub since: Instant,
     /// The server says that they have lost the connection.
@@ -38,6 +44,8 @@ pub struct Member {
 pub struct Gift {
     pub given: Arc<Given>,
     pub at: Instant,
+    /// As with `Member`. The server can hold back this kind alone.
+    pub late: Duration,
     /// Chosen for us, and not what all their friends get. If it is not, it can have come in two messages.
     pub own: bool,
     /// What we may do at their controls, and what became of our last press.
@@ -56,8 +64,22 @@ pub struct Pressed {
 }
 
 impl Member {
+    /// How old the last sign of life is. A server that holds back everything cannot make it look new.
+    pub fn age(&self, now: Instant) -> Duration {
+        now.saturating_duration_since(self.heard) + self.late
+    }
+
     pub fn is_lost(&self, now: Instant) -> bool {
-        self.away || now.saturating_duration_since(self.heard) >= TTL
+        self.away || self.age(now) >= TTL
+    }
+
+    /// How much later than usual we get what they say. Zero if all is as usual.
+    pub fn behind(&self, now: Instant) -> Duration {
+        let gift = self.gift.as_ref().map_or(Duration::ZERO, |gift| {
+            let age = now.saturating_duration_since(gift.at) + gift.late;
+            if age >= TTL { age } else { gift.late }
+        });
+        self.late.max(gift)
     }
 }
 
@@ -82,6 +104,11 @@ pub struct Roster {
     /// The last message of everybody, also of those who left. One that is older than the clocks
     /// allow is refused for its age, so it can be forgotten here.
     last: HashMap<Key, (u64, u64)>,
+    /// How long the fastest message of everybody took, and when the last one came. It is the way and the difference of the
+    /// clocks together, so it can be less than nothing. From then on nothing should take much longer.
+    usual: HashMap<Key, (i64, Instant)>,
+    /// Our own clock at the first message. It goes on by itself, so that it does not matter if somebody sets the computer's.
+    clock: Option<(Instant, u64)>,
     /// Until the module takes them.
     pub pressed: Vec<Pressed>,
 }
@@ -147,6 +174,7 @@ impl Roster {
             None => Default::default(),
         };
         self.count(from, number, sent, time_ms)?;
+        let late = self.lateness(from, sent, time_ms, now);
         // Who has a choice of their own for us says it in the drawer, and the state only that they are there.
         let before = self.members.get(from).filter(|member| ear.net == Net::Iff && private.is_none() && member.friend == friend);
         let mut gift = before.and_then(|member| member.gift.clone()).filter(|gift| gift.own && now.saturating_duration_since(gift.at) < DROP);
@@ -164,8 +192,8 @@ impl Roster {
                         }
                         None => (Vec::new(), beacon),
                     };
-                    let at = more.map_or(now, |(_, gift)| gift.at);
-                    gift = Some(Gift { given: Arc::new(Given::new(Set::standard(standard), &beacon, values)), at, own: false, lets: Lets::default(), number });
+                    let (at, late) = more.map_or((now, Duration::ZERO), |(_, gift)| (gift.at, gift.late));
+                    gift = Some(Gift { given: Arc::new(Given::new(Set::standard(standard), &beacon, values)), at, late, own: false, lets: Lets::default(), number });
                     (beacon, also)
                 }
                 // A drawer has said it before.
@@ -177,7 +205,7 @@ impl Roster {
         // Anybody can name the id of a stranger there. Only the stranger can sign for it.
         let also = also.filter(|also| also.is_true(room, from)).map(|also| also.id).or(before.and_then(|member| member.also));
         let since = self.members.get(from).map_or(now, |member| member.since);
-        self.members.insert(*from, Member { beacon, friend, heard: now, since, away: false, also, gift });
+        self.members.insert(*from, Member { beacon, friend, heard: now, late, since, away: false, also, gift });
         Ok(())
     }
 
@@ -196,6 +224,7 @@ impl Roster {
         let id = friend.id;
         if self.members.get(from).is_none_or(|member| member.friend.as_ref() != Some(&friend.name)) { return Err(Refused::NotForUs) }
         self.count(from, drawer.number, drawer.time_ms, time_ms)?;
+        let late = self.lateness(from, drawer.time_ms, time_ms, now);
         let (given, beacon, also, lets) = match found {
             Ok(values) => values,
             Err(slip) => {
@@ -204,7 +233,7 @@ impl Roster {
             }
         };
         if let Some(member) = self.members.get_mut(from) {
-            (member.beacon, member.gift) = (beacon, Some(Gift { given: Arc::new(given), at: now, own, lets, number: drawer.number }));
+            (member.beacon, member.gift) = (beacon, Some(Gift { given: Arc::new(given), at: now, late, own, lets, number: drawer.number }));
             // The state has said that already, if there is one for us.
             if own { member.also = also.filter(|also| also.is_true(room, from)).map(|also| also.id) }
         }
@@ -219,10 +248,28 @@ impl Roster {
             None if self.last.len() >= MAX_KNOWN => return Err(Refused::Crowded),
             _ => {}
         }
+        // A later message with an earlier time: they have set their clock. No server can do that, as it is signed.
+        if self.last.get(from).is_some_and(|(_, before)| sent < *before) { self.usual.remove(from); }
         // The latest time counts, so that nobody can make us forget them early.
         let sent = self.last.get(from).map_or(0, |(_, sent)| *sent).max(sent);
         self.last.insert(*from, (number, sent));
         Ok(())
+    }
+
+    /// How much later than usual this one is here. A server that holds back everything from the first message on is not
+    /// noticed: it looks like a clock that is wrong.
+    fn lateness(&mut self, from: &Key, sent: u64, time_ms: u64, now: Instant) -> Duration {
+        let (start, at) = *self.clock.get_or_insert((now, time_ms));
+        let took = at.saturating_add(now.saturating_duration_since(start).as_millis() as u64) as i64 - sent as i64;
+        self.usual.retain(|_, (_, last)| now.saturating_duration_since(*last) < USUAL);
+        if self.usual.len() >= MAX_KNOWN && !self.usual.contains_key(from) {
+            let oldest = self.usual.iter().min_by_key(|(_, (_, last))| *last).map(|(id, _)| *id);
+            if let Some(id) = oldest { self.usual.remove(&id); }
+        }
+        let usual = self.usual.entry(*from).or_insert((took, now));
+        *usual = (usual.0.min(took), now);
+        let late = Duration::from_millis((took - usual.0) as u64);
+        if late < LATE { Duration::ZERO } else { late }
     }
 
     pub fn away(&mut self, id: &Key) {
@@ -273,6 +320,37 @@ mod tests {
         assert_eq!(receive(&sealed(&group, &ada, 4, t), t + CLOCKS_MS + 1), Err(Refused::Clock));
         assert_eq!(receive(&sealed(&group, &ada, 5, t + CLOCKS_MS + 1), t), Err(Refused::Clock));
         assert_eq!(receive(b"nonsense", t), Err(Refused::NotForUs));
+    }
+
+    /// Up to 0.9.0, somebody could look healthy who had died two minutes ago.
+    #[test]
+    fn a_server_that_holds_back_cannot_make_old_news_look_new() {
+        let (group, ada, mut roster, start) = (Group::new(random()), Session::new(), Roster::default(), Instant::now());
+        let t = 1_000_000_000;
+        let mut number = 0;
+        // Her clock is 40 s ahead of ours, and the way takes a while. At `at` seconds comes what is `old` seconds old.
+        let mut comes = |roster: &mut Roster, at: u64, old: u64| {
+            number += 1;
+            let now = start + Duration::from_secs(at);
+            hear(roster, &group, &EAR, &ada.id(), &sealed(&group, &ada, number, t + (at - old + 40) * 1000 - 80), t + at * 1000, now).unwrap();
+            let ada = &roster.members[&ada.id()];
+            (ada.is_lost(now), ada.behind(now).as_secs(), ada.age(now).as_secs())
+        };
+        // Who comes in gets the last message, and that may have waited there. The next ones show how long it really takes.
+        assert_eq!(comes(&mut roster, 200, 14), (false, 0, 0));
+        assert_eq!(comes(&mut roster, 201, 0), (false, 0, 0));
+        assert_eq!(comes(&mut roster, 216, 9), (false, 0, 0), "a bad line");
+        assert_eq!(comes(&mut roster, 231, 20), (false, 20, 20));
+        assert_eq!(comes(&mut roster, 290, 60), (true, 60, 60), "that is no signal");
+        // Neither does it help to send her away and back, or to be silent for a while.
+        roster.left(&ada.id());
+        assert_eq!(comes(&mut roster, 1000, 119), (true, 119, 119));
+        assert_eq!(comes(&mut roster, 1010, 0), (false, 0, 0), "as soon as it is over, it is as before");
+        // She sets her clock right: from one message to the next it goes back.
+        number += 1;
+        let now = start + Duration::from_secs(1025);
+        hear(&mut roster, &group, &EAR, &ada.id(), &sealed(&group, &ada, number, t + 1_025_000), t + 1_025_000, now).unwrap();
+        assert_eq!(roster.members[&ada.id()].behind(now), Duration::ZERO);
     }
 
     #[test]

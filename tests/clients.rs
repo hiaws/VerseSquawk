@@ -1,10 +1,11 @@
 //! The real client against the real server. Only the game is played by the test.
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex};
 use std::thread::{sleep, spawn, JoinHandle};
 use std::time::{Duration, Instant};
-use tokio::io::copy_bidirectional;
+use tokio::io::{copy_bidirectional, AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, watch, Notify};
 use verseband::api::Board;
@@ -489,6 +490,58 @@ fn a_lost_line_comes_back_and_nothing_is_missing() {
     until("Cleo", || ada.names() == "Bob Cleo" && bob.names() == "Ada Cleo");
 }
 
+/// Everything from the server comes later from some moment on, as if it held it back.
+#[test]
+fn old_news_are_shown_as_old() {
+    let at = server();
+    let (ada, bob) = (Player::new("Ada"), Player::new("Bob"));
+    let lag = Arc::new(AtomicU64::new(0));
+    let (to, held) = (at.server.address.trim_start_matches("http://").to_string(), lag.clone());
+    let slow = at._runtime.block_on(async {
+        let outer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let slow = Server { address: format!("http://{}", outer.local_addr().unwrap()), ..at.server.clone() };
+        tokio::spawn(async move {
+            while let Ok((here, _)) = outer.accept().await {
+                let there = TcpStream::connect(&to).await.unwrap();
+                let ((mut from_client, mut to_client), (mut from_server, mut to_server)) = (here.into_split(), there.into_split());
+                tokio::spawn(async move { tokio::io::copy(&mut from_client, &mut to_server).await });
+                let (put, mut take) = mpsc::unbounded_channel::<(Instant, Vec<u8>)>();
+                tokio::spawn(async move {
+                    let mut some = vec![0; 1 << 16];
+                    while let Ok(n @ 1..) = from_server.read(&mut some).await { if put.send((Instant::now(), some[..n].to_vec())).is_err() { return } }
+                });
+                let held = held.clone();
+                tokio::spawn(async move {
+                    while let Some((came, some)) = take.recv().await {
+                        while came.elapsed() < Duration::from_millis(held.load(Ordering::SeqCst)) { tokio::time::sleep(Duration::from_millis(20)).await }
+                        if to_client.write_all(&some).await.is_err() { return }
+                    }
+                });
+            }
+        });
+        slow
+    });
+    let mut a = ada.start(Net::Tacnet, &at.server, Entry::New, None);
+    let (code, _) = a.door();
+    let mut b = bob.start(Net::Tacnet, &slow, by_code(&code), None);
+    b.door();
+    (a.transmit(), b.transmit());
+    until("both", || ada.names() == "Bob" && bob.names() == "Ada");
+    let late = |player: &Player| player.board.snapshot()["contacts"][0]["late_s"].as_u64().unwrap();
+    ada.game(90.0, "");
+    until("as usual", || bob.sees()[0].2 == Some(90));
+    assert_eq!((late(&ada), late(&bob)), (0, 0));
+    lag.store(12_000, Ordering::SeqCst);
+    ada.game(10.0, "");
+    let start = Instant::now();
+    while late(&bob) == 0 { assert!(start.elapsed() < Duration::from_secs(40), "nobody noticed"); sleep(Duration::from_millis(100)) }
+    assert!((10..=14).contains(&late(&bob)) && late(&ada) == 0);
+    // As soon as it is over, nothing is left of it.
+    lag.store(0, Ordering::SeqCst);
+    ada.game(100.0, "");
+    until("as before", || late(&bob) == 0 && bob.sees()[0].2 == Some(100));
+}
+
 #[test]
 fn strangers_on_every_shard_are_there_and_who_is_on_another_one_is_marked() {
     let at = server();
@@ -530,7 +583,22 @@ fn strangers_on_every_shard_are_there_and_who_is_on_another_one_is_marked() {
     until("Dee is on no shard", || shards(&dee) == "Bob -, Cleo -" && shards(&cleo) == "Bob same, Dee -");
 }
 
-/// Who asks says their in-game name first, and only to the one they ask. The code comes last, and only after a yes.
+fn wish(from: &Module, id: Key, wish: Wish) {
+    from.acts.send(Act::Overture(id, wish)).unwrap();
+}
+
+/// The next step of this kind, and with whom.
+fn step(module: &mut Module, what: &str, is: fn(&Step) -> bool) -> (Key, Step) {
+    module.wait(what, |event| if let Event::Overture { id, step, .. } = event { is(step).then(|| (*id, step.clone())) } else { None })
+}
+
+fn number(module: &mut Module) -> String {
+    let (_, Step::Compare(_, number)) = step(module, "number", |step| matches!(step, Step::Compare(..))) else { panic!() };
+    number
+}
+
+/// Who asks says their in-game name first, and only to the one they ask. The code comes last, and only after both have
+/// confirmed the number.
 #[test]
 fn two_strangers_form_a_squad_and_nobody_else_learns_their_names() {
     let at = server();
@@ -546,8 +614,6 @@ fn two_strangers_form_a_squad_and_nobody_else_learns_their_names() {
         module.transmit();
     }
     until("all three", || players.iter().all(|player| player.sees().len() == 2));
-    let wish = |from: &Module, id: Key, wish: Wish| from.acts.send(Act::Overture(id, wish)).unwrap();
-    let step = |module: &mut Module, what: &str, is: fn(&Step) -> bool| module.wait(what, |event| if let Event::Overture { id, step, .. } = event { is(step).then(|| (*id, step.clone())) } else { None });
     let (bobs, adas) = (id_of(ada, "Bob"), id_of(bob, "Ada"));
     // Nothing but a question gets an answer.
     wish(&all[1], adas, Wish::Yes);
@@ -555,9 +621,17 @@ fn two_strangers_form_a_squad_and_nobody_else_learns_their_names() {
     assert_eq!(step(&mut all[1], "question", |step| matches!(step, Step::Wants(_))), (adas, Step::Wants("Ada_L".into())));
     wish(&all[0], bobs, Wish::Code(*b"K7M2Q", *b"83TF")); // too early, so it goes nowhere
     wish(&all[1], adas, Wish::Yes);
-    assert_eq!(step(&mut all[0], "yes", |step| matches!(step, Step::Agreed(_))), (bobs, Step::Agreed("Bob_B".into())));
+    let (same, theirs) = (number(&mut all[0]), number(&mut all[1]));
+    assert_eq!(same, theirs);
     let mut a = ada.start(Net::Tacnet, &at.server, Entry::New, None);
     let (squad, secret) = read_short(&a.door().0).unwrap();
+    wish(&all[0], bobs, Wish::Same(same.clone()));
+    wish(&all[0], bobs, Wish::Code(squad, secret)); // Bob has not confirmed it yet
+    step(&mut all[0], "wait", |step| *step == Step::Waiting);
+    sleep(Duration::from_millis(500));
+    assert_eq!(all[1].count(|event| matches!(event, Event::Overture { step: Step::Code(..), .. })), 0);
+    wish(&all[1], adas, Wish::Same(same));
+    assert_eq!(step(&mut all[0], "yes", |step| matches!(step, Step::Agreed(_))), (bobs, Step::Agreed("Bob_B".into())));
     wish(&all[0], bobs, Wish::Code(squad, secret));
     let (_, code) = step(&mut all[1], "code", |step| matches!(step, Step::Code(..)));
     assert_eq!(code, Step::Code(squad, secret));
@@ -577,6 +651,10 @@ fn two_strangers_form_a_squad_and_nobody_else_learns_their_names() {
     assert_eq!(step(&mut all[2], "invitation", |step| matches!(step, Step::Invites(_))), (bobs, Step::Invites("Bob_B".into())));
     wish(&all[1], cleos, Wish::Code(squad, secret)); // too early
     wish(&all[2], bobs, Wish::Yes);
+    let (one, two) = (number(&mut all[1]), number(&mut all[2]));
+    assert_eq!(one, two);
+    wish(&all[2], bobs, Wish::Same(two));
+    wish(&all[1], cleos, Wish::Same(one));
     step(&mut all[1], "yes", |step| matches!(step, Step::Agreed(_)));
     wish(&all[1], cleos, Wish::Code(squad, secret));
     assert_eq!(step(&mut all[2], "code", |step| matches!(step, Step::Code(..))).1, Step::Code(squad, secret));
@@ -589,6 +667,42 @@ fn two_strangers_form_a_squad_and_nobody_else_learns_their_names() {
     all[2].orders.send_modify(|orders| orders.disconnect(1));
     step(&mut all[2], "end", |step| matches!(step, Step::Over(_)));
     assert_eq!([0, 1].map(|at| all[at].count(|event| matches!(event, Event::Overture { step: Step::Wants(_), .. }))), [0, 2]);
+}
+
+/// A dishonest server shows each of two strangers a world of its own, with a copy of the other one in it. Both copies are
+/// unchanged clients. The numbers differ then, and without a yes to the number the server gets no code.
+#[test]
+fn a_dishonest_server_gets_no_code_of_two_strangers() {
+    let one = server();
+    // The second world: the same certificate, so for the client it is the same server.
+    let (to, _two) = run(&one.certificate, Rules::default());
+    let other = Server { address: format!("http://{to}"), fingerprint: one.server.fingerprint, pass: None };
+    let player = |name, handle: &str| { let p = Player::new(name); *p.says.lock().unwrap() = [frame(70.0, "made_up_1"), part(6, &part(2, &part(9, handle.as_bytes())))].concat(); p };
+    // The last two belong to the server. They already say the names that they would learn on the way.
+    let (ada, bob, bob_copy, ada_copy) = (player("Ada", "Ada_L"), player("Bob", "Bob_B"), player("Bob", "Bob_B"), player("Ada", "Ada_L"));
+    let mut wide: Vec<Module> = [(&ada, &one.server), (&bob_copy, &one.server), (&bob, &other), (&ada_copy, &other)].map(|(p, s)| p.start(Net::Stations, s, Entry::New, None)).into();
+    for module in &mut wide { module.wait("ready", |event| (*event == Event::Ready).then_some(())); module.transmit() }
+    until("each sees just one other", || [(&ada, "Bob"), (&bob, "Ada"), (&bob_copy, "Ada"), (&ada_copy, "Bob")].iter().all(|(p, name)| p.names() == *name));
+    let ids = [id_of(&ada, "Bob"), id_of(&bob_copy, "Ada"), id_of(&bob, "Ada"), id_of(&ada_copy, "Bob")];
+    wish(&wide[0], ids[0], Wish::Ask);
+    step(&mut wide[1], "question", |s| matches!(s, Step::Wants(_)));
+    wish(&wide[3], ids[3], Wish::Ask);
+    step(&mut wide[2], "question", |s| matches!(s, Step::Wants(_)));
+    wish(&wide[2], ids[2], Wish::Yes);
+    wish(&wide[1], ids[1], Wish::Yes);
+    let numbers: Vec<String> = wide.iter_mut().map(number).collect();
+    assert!(numbers[0] == numbers[1] && numbers[2] == numbers[3]);
+    assert_ne!(numbers[0], numbers[2], "what Ada and Bob read to each other");
+    // The server confirms everything that it can. Ada sees that it is not the same.
+    wish(&wide[1], ids[1], Wish::Same(numbers[1].clone()));
+    wish(&wide[0], ids[0], Wish::Code(*b"K7M2Q", *b"83TF"));
+    sleep(Duration::from_millis(500));
+    wish(&wide[0], ids[0], Wish::CallOff);
+    step(&mut wide[0], "end", |s| matches!(s, Step::Over(why) if why.contains("do not match")));
+    step(&mut wide[1], "end", |s| matches!(s, Step::Over(_)));
+    wish(&wide[0], ids[0], Wish::Code(*b"K7M2Q", *b"83TF"));
+    sleep(Duration::from_millis(500));
+    for module in &mut wide { assert_eq!(module.count(|event| matches!(event, Event::Overture { step: Step::Code(..) | Step::Agreed(_), .. })), 0) }
 }
 
 /// If the game is back in time, everything goes on by itself. But nothing does that the player did not start.
@@ -835,6 +949,26 @@ fn knocking_does_not_throw_a_member_out() {
         tokio::time::sleep(Duration::from_millis(if n % 2 == 0 { 100 } else { 10 })).await;
     };
     at._runtime.block_on(async { for n in 0..120 { knock(name, n).await } });
+    assert_eq!(a.count(|event| matches!(event, Event::Lost)), 0);
+    // Who is inside the door and goes on knocking there has to go. Up to 0.9.0 the member did, three times in this time.
+    at._runtime.block_on(async {
+        let start = Instant::now();
+        let mut thrown = 0;
+        while start.elapsed() < Duration::from_secs(12) {
+            let me = Session::new();
+            let Ok(mut link) = Link::open(&at.server).await else { tokio::time::sleep(Duration::from_millis(500)).await; continue };
+            let (_, first) = Knocking::start(Place { server: at.server.fingerprint, squad: name }, me.id(), &Secret::Short(*b"AAAA"));
+            if link.enter(kind::KNOCK, &me, &room_of(&name), &first).await.is_err() { continue }
+            for n in 0..40 {
+                if link.write(kind::KNOCK, &[&first]).await.is_err() { thrown += 1; break }
+                if n > 7 { tokio::time::sleep(Duration::from_millis(100)).await }
+                while link.from.try_recv().is_ok() {}
+                if link.from.is_closed() { thrown += 1; break }
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        assert!(thrown > 0, "somebody was at the door");
+    });
     assert_eq!(a.count(|event| matches!(event, Event::Lost)), 0);
     // And who knows the code still gets in, once the knocks have stopped.
     sleep(Duration::from_secs(6));

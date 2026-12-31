@@ -4,8 +4,12 @@
 #   powershell -ExecutionPolicy Bypass -File tools\publish.ps1 0.6.1 -Server
 #
 # The first is a client's release, with the tag v0.6.1, the second one of the server, with server-v0.6.1.
-# It needs GitHub's program `gh`, signed in. With -Folder it only signs the SHA256SUMS in that folder and
-# leaves GitHub alone. With -Key it uses another key, such as the spare one.
+# It needs GitHub's program `gh`, signed in. Before you sign, it checks that GitHub's own machines built every
+# file with release.yml, from the very commit that the tag has on this computer. So a file that somebody else
+# put into the draft is refused, also if SHA256SUMS fits it.
+#
+# With -Folder it only signs the SHA256SUMS in that folder and leaves GitHub alone. Nothing says then where the
+# files come from, so use it only for what you built yourself. With -Key it uses another key, such as the spare one.
 param(
     [Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version,
     [string]$Key = "$HOME\.ssh\versesquawk-release",
@@ -45,6 +49,7 @@ try {
     $sums = Join-Path $Folder 'SHA256SUMS'
     $listed = @{}
     foreach ($line in Get-Content $sums) {
+        if ($line -cnotmatch '^[0-9a-f]{64} [ *][A-Za-z0-9][A-Za-z0-9._-]*$') { throw "SHA256SUMS has a line that does not belong there: $line" }
         $sum, $name = $line -split '\s+\*?', 2
         $listed[$name] = $true
         if ((Get-FileHash (Join-Path $Folder $name)).Hash -ne $sum) { throw "$name does not fit SHA256SUMS." }
@@ -52,6 +57,20 @@ try {
     foreach ($file in Get-ChildItem $Folder -File) {
         if (-not $listed[$file.Name] -and $file.Name -notlike 'SHA256SUMS*') { throw "$($file.Name) is not in SHA256SUMS." }
     }
+    if (-not $listed.Count) { throw 'SHA256SUMS is empty.' }
+    if ($temporary) {
+        Write-Host 'Checking who built the files.'
+        foreach ($name in $listed.Keys) {
+            $file = Join-Path $Folder $name
+            $names = gh attestation verify $file --repo $repo --signer-workflow "$repo/.github/workflows/release.yml" --signer-digest $here `
+                --source-digest $here --source-ref "refs/tags/$tag" --deny-self-hosted-runners --format json --jq '.[].verificationResult.statement.subject[] | [.digest.sha256, .name] | @tsv'
+            if ($LASTEXITCODE) { throw "Nothing proves that $name was built from commit $here by the Release workflow. Do not sign this." }
+            # The same file under another name would be another program than the one that people ask for.
+            $sum = (Get-FileHash $file).Hash.ToLower()
+            if (@($names) -cnotcontains "$sum`t$name") { throw "$name was built under another name. Do not sign this." }
+        }
+        Write-Host "All of them were built from commit $here by GitHub."
+    } else { Write-Host 'Nothing says where these files come from. Sign them only if you built them yourself.' }
     Write-Host "$what $Version, these files:"
     Get-Content $sums | Write-Host
 

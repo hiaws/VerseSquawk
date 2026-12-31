@@ -49,8 +49,10 @@ A message always carries the newest state. Changes that came up while waiting go
 | **Key**, on All stations | the sender's key, sealed for each listener who needs it | 24 bytes, and 88 for each listener. Everybody gets only their own, 80 bytes |
 
 - Two strangers who form a squad write to each other in the place of a **key**: 40 bytes, sealed with the key that only the two of them have. They
-  begin with 255, which no key does, then the kind (1 ask, 2 yes, 3 code, 4 over, 5 yes, but into my squad), a number of 6 bytes that is higher with every question, and 32 bytes
-  for the in-game name or the squad code. The server and programs up to 0.7.0 take it for a key. The programs drop it as a broken one. See `src/overture.rs`.
+  begin with 255, which no key does, then the kind, a number of 6 bytes that is higher with every question, and 32 bytes. The kinds: 17 ask, with the in-game name, 18 a promise of a key and a
+  number that nobody can guess, 19 yes, with the other name, 20 yes, but into my squad, 21 and 23 the other one's key and number, 22 what was promised, 24 the proof of who has confirmed the six digits,
+  25 the squad code, sealed with the key that those digits confirm, 4 over. The server and programs up to 0.9.0 drop these or take them for a broken key. 0.9.0 asks with 1 and sends the code without
+  any number: 1 is only read to say that they are too old, 2, 3 and 5 not at all. See `src/overture.rs`.
 - To become friends they do the same, with the kinds 6 (ask, with the in-game name), 7 (yes, with the other one) and 8 to 16: the steps that two in a squad take, too,
   in pieces of 32 bytes. Programs up to 0.9.0 drop these. See `src/bond.rs`.
 - The state is binary, not JSON. Texts are cut to: callsign 48 bytes, ship 64, location 128, destination 64, handle 32. All of it together, with the proof that two nets belong to one player, fits into the 576.

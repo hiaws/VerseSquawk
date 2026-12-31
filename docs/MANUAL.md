@@ -68,6 +68,8 @@ own keys and its own temporary id.
 - **Each group has a colour and a sign,** the same in every ship's colours: friends blue with a heart, squad pink with three triangles, strangers grey with
   a globe and a dashed edge. A small sign behind a name says that this one is in the other group, too. Red stays for who needs help, green for what is sent.
 - ***No data from the game*** means that somebody is connected but their game says nothing, such as in its menu. *No signal* means that they are gone.
+- ***Delayed by 20 s*** means that their messages come that much later than before, so what you see is that old. Their connection is slow, or the server holds them back. From 35 seconds
+  on it counts as *No signal*. A server that holds back everything from the first message on is not noticed, because that looks like a clock that is wrong. That works for 2 minutes at most.
 
 ### Your status
 
@@ -135,7 +137,9 @@ Click a name for its menu: *Form a squad*, *Add friend*, *Show what they send* o
 1. **You hold *Hold to ask*.** They see your in-game name now, whether they accept or not. If you are in no squad, a new one starts.
 2. **They see *Answer squad request*** under your callsign, with a sound. The taskbar icon blinks until they open Verseband. No window jumps up. A click shows them your in-game name, and says that you and
    your squad see theirs if they accept.
-3. **They hold *Hold to accept*.** You see their in-game name, they get the squad code automatically and join.
+3. **They hold *Hold to accept*.** You see their in-game name.
+4. **You both compare a number** of six digits, by voice or in the game's chat, and both click *It is the same*. Then they get the squad code automatically and join. If it is
+   different, click *It is different*: nobody joins then.
 
 **If they have a squad already,** they choose. *Bring them into yours* keeps their squad and invites you: you see their in-game name, and get *Answer squad
 invitation*. It asks you first, because everybody in their squad sees your in-game name then. *Join theirs* takes them out of their squad and into yours. If you leave
@@ -146,9 +150,11 @@ a squad with others in it, the sheet says so.
   again after 40 seconds. Who is muted cannot ask.
 - **Names cannot be verified.** Somebody can make one up.
 - **If you change what the squad gets** after you have accepted and before you are in, you join only with *Refresh uplink*.
-- **Only the two of you can read it.** It is sealed for one person and looks like the keys that all programs among strangers exchange. The server could
-  still guess from the times that two people form a squad.
-- **Both need a version after 0.7.0.** Older ones do not notice the question. In the terminal it does not work.
+- **What the number is for.** A dishonest server could stand between the two of you and pass everything on. Then the numbers differ, as with friends, and it gets no squad code. It could have read the
+  two in-game names by then, because they are said before. So compare it really, and not over the server itself, such as with a callsign or a status.
+- **For everybody else** it is sealed, and looks like the keys that all programs among strangers exchange. The server sees who writes to whom, by their temporary ids, but not what. So it can guess that two people form a squad or become friends.
+- **Both need a version after 0.9.0.** Older ones do not compare a number, so they get no code. If one of them asks you, a message says that they have to update first. If you ask one of them, they do not
+  notice. In the terminal it does not work.
 
 ## Squads
 
@@ -326,6 +332,8 @@ dist\verseband-server.exe --private --address https://verseband.example.org
 100 strangers, of whom at most 4 from one address. 0.7.0 has a room of strangers for each shard: 256 of them, and at most 8 where nobody is from another address. Too
 many knocks at a squad or too much data are refused as well.
 
+**With IPv6,** an address is a /64 network. One customer often gets 256 of these or more, so the /56 around it has twice these limits, and the /48 four times.
+
 **When it gets crowded:**
 
 - 256 more connections are kept free for squad members who have lost theirs. They get back in even if the server is full.
@@ -334,12 +342,13 @@ many knocks at a squad or too much data are refused as well.
   nothing about the player by that.
 - An address can open 40 connections at once, and then one each second. So a household gets back in after a restart, but
   nobody can open them again and again.
+- If more than 256 MB wait for connections that do not take them, the address with the most of it loses connections. Who keeps up is not affected.
 
 **Updates:** The server keeps itself up to date. It asks GitHub at the start and every six hours. If there is a newer server, it
 downloads it, puts it in its own place and starts again with the same settings. Players lose the connection for some seconds and
 come back by themselves, and squads go on.
 
-- It takes only versions that are signed with the project's own security key as a server. Before that it tries whether the new one starts with
+- It takes only versions that are signed with one of the project's own keys as a server. Before that it tries whether the new one starts with
   your settings. If anything is wrong, the old one goes on and says why. The version before stays in the folder `old-version`.
 - `--no-auto-update` only tells you. `verseband-server update` then gets the new version for the next start. With
   `--no-update-check` it does not even ask GitHub.
@@ -460,12 +469,13 @@ and gets the API key only when you make a new one, to show it once. The program 
 | The server cannot read anything | The squad's key is made among its members with MLS, and the server never has it. It also never gets the secret half of the code. On IFF, what you share is sealed with a key that only your friends can work out. |
 | Your squad cannot read what is for friends | That part is sealed again, with a key that only your friends can work out. |
 | Who comes later cannot read what was before, and who is out cannot read on | The key changes every time (MLS). |
-| Nobody sits between you and a new friend | Both compare a six-digit number that any swapped key changes. |
+| Nobody sits between you and a new friend, or a stranger who joins your squad | Both compare a six-digit number that any swapped key changes. Without two yeses to it, nobody is added and no code goes out. |
 | Others learn whether you are on their shard, not which one | A mark made slowly from the shard's ID (Argon2id), another one for each transmission, and sealed like the rest. It does not hold against somebody who tries out all IDs. |
 | A recording opens nothing on All stations | Every listener has a key pair of their own for each transmission (X25519). What is said is sealed for those who listen now. |
 | Members cannot pretend to be each other | Every message is signed with the sender's temporary key (Ed25519). |
 | Nobody can say that they are you on another net | Both temporary ids sign that they belong together. Without that, they stay two contacts. |
 | Old messages cannot be played again | Each has a number and a time. The clocks may differ by 2 minutes. |
+| Old news do not look new | The program remembers how long the fastest message of each person took. If one takes 10 seconds longer, it says so. |
 | The size gives nothing away | Every state has the same length, whatever is in it. So has what goes to a friend with a choice of their own. |
 | A friend gets only what you chose for them | Who has a choice of their own gets a message that only they can open, and cannot open the one for the other friends. If you take something away, it is in no message from then on. |
 | Only the server that you trust | Each has its own certificate. You are asked once. With another one, the client stops before it says anything. |
@@ -613,7 +623,7 @@ in the window under *For developers*, or without a window with `verseband-termin
   "q3Vx…": {
     "transponder": { "name": "Bobby", "callsign": "Bob", "handle": "Bob_L", "me": false, "demo": false,
                      "friend": true, "friend_name": "Bobby", "group": true, "nets": ["tacnet", "iff"],
-                     "age_s": 1, "lost": false, "status": "flying", "alert": null, "warnings": [] },
+                     "age_s": 1, "late_s": 0, "lost": false, "status": "flying", "alert": null, "warnings": [] },
     "actor": { "vitals": { "health": { "current": 87, "max": 100 }, "oxygen": { "current": null, "max": null } } },
     "vehicle": { "state": { "name": "Drake Cutlass Black", "class_name": null, "health": 0.9 } },
     "turret": null
@@ -649,7 +659,7 @@ in the window under *For developers*, or without a window with `verseband-termin
     { "id": "…", "name": "Bobby", "callsign": "Bob", "handle": "Bob_L", "ship": "…", "place": "…", "status": "flying",
       "condition": { "hp": 87, "role": "pilot", "craft": { "hull": 90, "shields": [100, 50], "mode": "SCM" } },
       "intent": { "call": "lfg", "activity": "mining" },
-      "shard": "same", "near": false, "distance_gm": 31.9, "friend": true, "friend_name": "Bobby", "note": null, "group": true, "squad": "alpha", "lead": false, "assigns": false, "nets": ["tacnet"], "age_s": 1, "lost": false }
+      "shard": "same", "near": false, "distance_gm": 31.9, "friend": true, "friend_name": "Bobby", "note": null, "group": true, "squad": "alpha", "lead": false, "assigns": false, "nets": ["tacnet"], "age_s": 1, "late_s": 0, "lost": false }
   ]
 }
 ```
@@ -693,7 +703,7 @@ in the window under *For developers*, or without a window with `verseband-termin
   same callsign are one person. The second then has the server's name behind their own, such as *Bob (Steven's Org Server)*.
 - Temporary ids change. To know a friend again, use `friend_name`. Strangers cannot be known again, on purpose.
 - `lost` is true when the connection is gone or nothing was heard for 35 seconds, and `age_s` says for how long. Up to 15 is
-  normal. `silent` are connected to the squad
+  normal. `late_s` says how much later than usual their messages come, and what they say is that much older than it looks. It is 0 below 10 seconds, and from 35 on they are `lost`. `silent` are connected to the squad
   without transmitting, or listen on All stations and say nothing. `away` have lost the connection and still have their place.
 - A net is `null` while it is off. `me` is `null` while you do not transmit on any.
 

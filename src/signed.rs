@@ -1,6 +1,7 @@
 //! Whether a release comes from its authors. GitHub alone cannot say that: whoever gets into the
 //! account, or finds a token for it on some computer, could put any program there. So the list of
-//! checksums is signed with a key that is on no computer at all, but in a FIDO security key.
+//! checksums is signed with a key that GitHub does not have. The one for everyday use is in a FIDO
+//! security key, so it is on no computer at all. The spare one is still an ordinary key file.
 //!
 //! The signature is one of OpenSSH's (PROTOCOL.sshsig, PROTOCOL.u2f), because its tools can already
 //! ask a security key. The version is in the namespace, so that an old release cannot pass as a new one.

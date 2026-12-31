@@ -15,6 +15,13 @@
   server you look at. Point at it for their names.
 - **One squad at a time, on all servers together.** Before, each server could have one. If you join or start one on another server, you leave the first, and the window says so before you
   hold. That happens only once you are in the new one, so a wrong code costs you nothing.
+- **A squad with a stranger needs a number now,** as with friends. After the yes you both see six digits. Compare them by voice or in the game's chat, and both click *It is the same*. Only then the
+  squad code goes out. Without it, a dishonest server could have put itself between the two of you and joined your squad. Both need this version. If somebody with an older one asks you, a message says so.
+- **Nobody can throw you out of your squad from its door any more.** Somebody who knew only the five public letters of a code could make a member's connection break again and again.
+- **You see when news are old.** If somebody's messages come 10 seconds later than before or more, *Delayed by 20 s* stands below the name, and from 35 seconds on *No signal*. Before, a server that held
+  them back could make somebody look healthy who had died two minutes ago. In the API, that is `late_s`.
+- **For those who run a server: harder to overload.** Connections that take nothing no longer push out others, one customer with IPv6 can no longer take all places, and key changes
+  of a squad have a limit of their own.
 - ***Near* means less than 1 Mm (1,000 km) now,** not 1 Gm. From there on you see the distance, such as *69 Mm* for a moon and its planet. In the API, `near` follows, and
   `distance_gm` has three places below 1 Gm.
 - **Icons for squads:** light fighters, bombers, on foot, mining, medical and 19 more, from a round menu like the one for the status. Who leads can set all of them,

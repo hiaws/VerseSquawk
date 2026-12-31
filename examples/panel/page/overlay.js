@@ -18,8 +18,9 @@ function how(who) {
 const icon = (who) => who.ship ? draw('svg', { viewBox: '0 0 1024 1024', class: 'icon' }, ...silhouette(who.ship, who.condition?.craft?.hull ?? 100)) : sign('person', 'icon');
 function line(who) {
   const urgent = trouble(who), where = who.place && place(who.place).split(',')[0];
-  if (urgent) return [urgent, where].filter(Boolean).join(', ');
-  if (who.lost) return `Last seen ${ago(who.age_s)}`;
+  if (who.lost && !urgent) return `Last seen ${ago(who.age_s)}`;
+  const slow = !who.lost && who.late_s > 0 && `Delayed by ${ago(who.late_s)}`;
+  if (urgent || slow) return [urgent, where, slow].filter(Boolean).join(', ');
   return (set.detail === 'ship' ? who.ship : set.detail === 'place' ? where : '') || '';
 }
 

@@ -267,7 +267,7 @@ impl World {
     pub(crate) fn frames(&self, now: Instant) -> serde_json::Value {
         let Everything { me, contacts, demo, .. } = self.public(now);
         let all: Vec<(bool, Contact)> = contacts.into_iter().map(|c| (false, c)).chain(me.map(|c| (true, c))).collect();
-        official::frames(all.iter().map(|(me, c)| (&c.id, &c.beacon, About { name: &c.name, me: *me, demo, friend: c.friend_name.as_deref(), group: c.group, nets: &c.nets, age_s: c.age_s, lost: c.lost })))
+        official::frames(all.iter().map(|(me, c)| (&c.id, &c.beacon, About { name: &c.name, me: *me, demo, friend: c.friend_name.as_deref(), group: c.group, nets: &c.nets, age_s: c.age_s, late_s: c.late_s, lost: c.lost })))
     }
 
     /// Which values go to whom, and which ones the friends who are there give. It says nothing of what is in them.
@@ -326,6 +326,7 @@ struct Signal {
     beacon: Beacon,
     friend: Option<String>,
     age: Duration,
+    behind: Duration,
     since: Option<Instant>,
     lost: bool,
     shard: Option<Which>,
@@ -373,6 +374,9 @@ struct Contact {
     servers: Vec<String>,
     /// Since the last message. One comes with every change, and at least every 15 seconds.
     age_s: u64,
+    /// How much later than usual their messages come, from 10 seconds on, else 0. What they say is that much older
+    /// than it looks. From 35 on, they count as lost.
+    late_s: u64,
     /// No message for 35 seconds, or the server says that the connection is lost. What it says is what
     /// was last known. It goes after 5 minutes.
     lost: bool,
@@ -456,7 +460,7 @@ fn join(known: &mut Contact, more: Contact) {
     if known.lost != more.lost {
         // What is only last known does not mix with what is known.
         if more.lost { return }
-        (known.id, known.beacon, known.nets, known.name, known.lost, known.age_s, known.shard) = (more.id, more.beacon, more.nets, more.name, false, more.age_s, more.shard);
+        (known.id, known.beacon, known.nets, known.name, known.lost, known.age_s, known.late_s, known.shard) = (more.id, more.beacon, more.nets, more.name, false, more.age_s, more.late_s, more.shard);
         return;
     }
     let (mut first, mut second) = (std::mem::take(&mut known.beacon), more.beacon);
@@ -465,6 +469,7 @@ fn join(known: &mut Contact, more: Contact) {
     known.beacon = first;
     known.shard = if more.age_s < known.age_s { more.shard.or(known.shard) } else { known.shard.or(more.shard) };
     known.age_s = known.age_s.min(more.age_s);
+    known.late_s = known.late_s.max(more.late_s);
     known.nets.extend(more.nets);
     known.nets.sort();
     known.nets.dedup();
@@ -600,10 +605,12 @@ fn contact(mut signals: Vec<Signal>) -> Option<Contact> {
     nets.sort();
     nets.dedup();
     let shard = signals.iter().find_map(|s| s.shard);
+    // What comes from several nets is put together, so it is as old as the oldest of it can be.
+    let late_s = signals.iter().map(|s| s.behind).max()?.as_secs();
     let mut all = signals.into_iter();
     let Signal { id, mut beacon, friend, .. } = all.next()?;
     for Signal { beacon: more, .. } in all { fill(&mut beacon, more) }
-    Some(Contact { id, name: String::new(), beacon, shard, near: None, distance_gm: None, friend: friend.is_some(), friend_name: friend, group, lead: false, assigns: false, nets, servers: Vec::new(), age_s, lost, note: None, ids, since })
+    Some(Contact { id, name: String::new(), beacon, shard, near: None, distance_gm: None, friend: friend.is_some(), friend_name: friend, group, lead: false, assigns: false, nets, servers: Vec::new(), age_s, late_s, lost, note: None, ids, since })
 }
 
 /// Gives everybody the name that is shown. The closest choose first, and of equals who came first.
@@ -694,16 +701,16 @@ impl Board {
             movers.extend(group.movers.iter().copied().chain(group.lead));
             lead = lead.or(group.lead);
             place = place.or_else(|| group.place.clone());
-            mine.extend(group.me.iter().map(|(id, beacon)| Signal { net, id: *id, beacon: beacon.clone(), friend: None, age: Duration::ZERO, since: None, lost: false, shard: None }));
+            mine.extend(group.me.iter().map(|(id, beacon)| Signal { net, id: *id, beacon: beacon.clone(), friend: None, age: Duration::ZERO, behind: Duration::ZERO, since: None, lost: false, shard: None }));
             for (id, m) in &group.roster.members {
-                let age = now.saturating_duration_since(m.heard);
+                let age = m.age(now);
                 let mut beacon = m.beacon.clone();
                 // It was the time when the message was sent.
                 if let Some(eta) = beacon.condition.as_mut().and_then(|c| c.craft.as_mut()).and_then(|craft| craft.eta_s.as_mut()) {
                     *eta = eta.saturating_sub(age.as_secs() as u32);
                 }
                 let shard = group.shard.as_ref().zip(beacon.shard).map(|(ours, mark)| if ours.mark(id) == mark { Which::Same } else { Which::Different });
-                let signal = Signal { net, id: *id, beacon, friend: m.friend.clone(), age, since: Some(m.since), lost: m.is_lost(now), shard };
+                let signal = Signal { net, id: *id, beacon, friend: m.friend.clone(), age, behind: m.behind(now), since: Some(m.since), lost: m.is_lost(now), shard };
                 if net == Net::Stations {
                     strangers.push(signal);
                     continue;
@@ -959,7 +966,7 @@ mod tests {
         let mut roster = Roster::default();
         for (id, beacon, friend, age) in members {
             let since = Instant::now(); // in the order of the list
-            roster.members.insert([id; 32], Member { beacon, friend: friend.map(str::to_string), heard: since - Duration::from_secs(age), since, away: false, also: None, gift: None });
+            roster.members.insert([id; 32], Member { beacon, friend: friend.map(str::to_string), heard: since - Duration::from_secs(age), late: Duration::ZERO, since, away: false, also: None, gift: None });
         }
         Group { signs: Default::default(), movers: Vec::new(), net, roster, me: None, server: "x:1".into(), connected: true, silent: 0, away: 0, session: None, lead: None, shard: None, place: None }
     }
@@ -999,7 +1006,7 @@ mod tests {
         let mut iff = group(Net::Iff, vec![(2, beacon("Bob", None, None, None), Some("Bobby"), 0)]);
         let set = Set::of([crate::drawers::HANDLE, crate::drawers::SHIP]);
         let given = crate::drawers::Given::new(set, &Beacon::default(), vec![]);
-        iff.roster.members.get_mut(&[2; 32]).unwrap().gift = Some(Gift { given: Arc::new(given), at: Instant::now(), own: true, lets: Default::default(), number: 1 });
+        iff.roster.members.get_mut(&[2; 32]).unwrap().gift = Some(Gift { given: Arc::new(given), at: Instant::now(), late: Duration::ZERO, own: true, lets: Default::default(), number: 1 });
         let _seat = board.seat(iff);
         world.add(Site { name: "Org".into(), address: "x:1".into(), board, switch: None, gone: false });
         let all = world.access();

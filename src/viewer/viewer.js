@@ -50,7 +50,7 @@ function draw(group) {
   body.replaceChildren();
   line(body, group.me, ["you"], "sent");
   for (const m of group.contacts) {
-    line(body, m, [m.nets.map((net) => ({ tacnet: "Tacnet", iff: "IFF", stations: "All stations" })[net] ?? net).join(" + "), m.friend && "friend: " + m.friend_name, m.shard === "different" && "different shard", m.note], m.lost ? "last seen " + Math.floor(m.age_s / 60) + ":" + String(m.age_s % 60).padStart(2, "0") + " ago" : m.age_s < 18 ? "just now" : m.age_s + " s ago");
+    line(body, m, [m.nets.map((net) => ({ tacnet: "Tacnet", iff: "IFF", stations: "All stations" })[net] ?? net).join(" + "), m.friend && "friend: " + m.friend_name, m.shard === "different" && "different shard", !m.lost && m.late_s > 0 && "delayed by " + m.late_s + " s", m.note], m.lost ? "last seen " + Math.floor(m.age_s / 60) + ":" + String(m.age_s % 60).padStart(2, "0") + " ago" : m.age_s < 18 ? "just now" : m.age_s + " s ago");
   }
   $("list").hidden = false;
   const others = group.contacts.length;

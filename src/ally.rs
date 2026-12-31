@@ -56,17 +56,61 @@ pub enum Sight {
     Over(&'static str),
 }
 
-struct Shared {
-    key: Zeroizing<Key>,
-    about: Key,
-    number: String,
+/// What follows from both halves.
+pub(crate) struct Shared {
+    pub key: Zeroizing<Key>,
+    pub about: Key,
+    /// Six digits, for both screens.
+    pub number: String,
+}
+
+/// What the key is for, so that nothing made for the one is good for the other.
+pub(crate) struct Purpose {
+    promise: &'static [u8],
+    key: &'static [u8],
+}
+
+const FRIENDS: Purpose = Purpose { promise: b"transponder v4 promise", key: b"transponder v4 ally" };
+/// See `overture`.
+pub(crate) const SQUAD: Purpose = Purpose { promise: b"transponder v5 pact promise", key: b"transponder v5 pact" };
+
+/// Our half of such a key.
+pub(crate) struct Half {
+    secret: StaticSecret,
+    pub nonce: Key,
+}
+
+impl Half {
+    pub fn new() -> Half {
+        Half { secret: StaticSecret::from(random::<32>()), nonce: random() }
+    }
+
+    pub fn open(&self) -> Key {
+        PublicKey::from(&self.secret).to_bytes()
+    }
+
+    /// `first`: whether we are the one who has made the promise. None if their half is a trick.
+    pub fn agree(&self, purpose: &Purpose, first: bool, me: &Key, with: &Key, theirs: &Key) -> Option<Shared> {
+        let shared = self.secret.diffie_hellman(&PublicKey::from(*theirs));
+        if !shared.was_contributory() {
+            return None;
+        }
+        let mine = self.open();
+        let parts = if first { [me, with, &mine, theirs] } else { [with, me, theirs, &mine] };
+        let from = Hkdf::<Sha256>::new(Some(purpose.key), shared.as_bytes());
+        let (mut key, mut about, mut number) = (Zeroizing::new([0; 32]), [0; 32], [0; 8]);
+        for (label, out) in [(&b"key"[..], &mut key[..]), (b"about", &mut about[..]), (b"number", &mut number[..])] {
+            from.expand(&[label, &parts.map(|part| &part[..]).concat()].concat(), out).ok()?;
+        }
+        let number = u64::from_be_bytes(number) % 1_000_000;
+        Some(Shared { key, about, number: format!("{:03} {:03}", number / 1000, number % 1000) })
+    }
 }
 
 struct Talk {
     with: Key,
     first: bool,
-    secret: StaticSecret,
-    nonce: Key,
+    half: Half,
     promise: Option<Key>,
     /// Whether we have shown our half. Only then can the other one open theirs.
     taken: bool,
@@ -92,37 +136,20 @@ pub struct Ally {
 
 type Said = (Vec<Step>, Option<Sight>);
 
-fn promise(half: &Key, nonce: &Key, first: &Key, second: &Key) -> Key {
-    let mut hash = Sha256::new_with_prefix(b"transponder v4 promise");
+pub(crate) fn promise(purpose: &Purpose, half: &Key, nonce: &Key, first: &Key, second: &Key) -> Key {
+    let mut hash = Sha256::new_with_prefix(purpose.promise);
     [half, nonce, first, second].iter().for_each(|part| hash.update(part));
     hash.finalize().into()
 }
 
 impl Talk {
     fn new(with: Key, first: bool, promise: Option<Key>) -> Talk {
-        Talk { with, first, secret: StaticSecret::from(random::<32>()), nonce: random(), promise, taken: false, shared: None, same: false, their_id: None, since: Instant::now(), said: Instant::now() }
-    }
-
-    fn half(&self) -> Key {
-        PublicKey::from(&self.secret).to_bytes()
+        Talk { with, first, half: Half::new(), promise, taken: false, shared: None, same: false, their_id: None, since: Instant::now(), said: Instant::now() }
     }
 
     fn agree(&mut self, me: &Key, theirs: &Key) -> Option<String> {
-        let shared = self.secret.diffie_hellman(&PublicKey::from(*theirs));
-        if !shared.was_contributory() {
-            return None;
-        }
-        let mine = self.half();
-        let parts = if self.first { [me, &self.with, &mine, theirs] } else { [&self.with, me, theirs, &mine] };
-        let from = Hkdf::<Sha256>::new(Some(b"transponder v4 ally"), shared.as_bytes());
-        let (mut key, mut about, mut number) = (Zeroizing::new([0; 32]), [0; 32], [0; 8]);
-        for (label, out) in [(&b"key"[..], &mut key[..]), (b"about", &mut about[..]), (b"number", &mut number[..])] {
-            from.expand(&[label, &parts.map(|part| &part[..]).concat()].concat(), out).ok()?;
-        }
-        let number = u64::from_be_bytes(number) % 1_000_000;
-        let number = format!("{:03} {:03}", number / 1000, number % 1000);
-        self.shared = Some(Shared { key, about, number: number.clone() });
-        Some(number)
+        self.shared = Some(self.half.agree(&FRIENDS, self.first, me, &self.with, theirs)?);
+        self.shared.as_ref().map(|shared| shared.number.clone())
     }
 
     /// Our id, and if we know theirs, the proof that it is ours.
@@ -152,7 +179,7 @@ impl Ally {
             return (vec![], None);
         }
         let talk = Talk::new(with, true, None);
-        let step = Step::Ask { promise: promise(&talk.half(), &talk.nonce, me, &with) };
+        let step = Step::Ask { promise: promise(&FRIENDS, &talk.half.open(), &talk.half.nonce, me, &with) };
         self.talk = Some(talk);
         (vec![step], Some(Sight::Asked))
     }
@@ -177,7 +204,7 @@ impl Ally {
             // The question. Two people who asked each other are both `first`, see `hear`.
             None if !talk.first && !talk.taken && number.is_none() => {
                 talk.taken = true;
-                (vec![Step::Take { half: talk.half() }], Some(Sight::Asked))
+                (vec![Step::Take { half: talk.half.open() }], Some(Sight::Asked))
             }
             Some(shared) if !talk.same && number == Some(&shared.number) => {
                 (talk.same, talk.said) = (true, Instant::now());
@@ -205,14 +232,14 @@ impl Ally {
                     return (vec![], None);
                 }
                 *talk = Talk { taken: true, ..Talk::new(*from, false, Some(promise)) };
-                Some((vec![Step::Take { half: talk.half() }], None))
+                Some((vec![Step::Take { half: talk.half.open() }], None))
             }
             (Step::Take { half }, Some(talk)) if talk.first && talk.shared.is_none() => {
-                let open = Step::Open { half: talk.half(), nonce: talk.nonce };
+                let open = Step::Open { half: talk.half.open(), nonce: talk.half.nonce };
                 talk.agree(me, &half).map(|number| (vec![open], Some(Sight::Compare(number))))
             }
             (Step::Open { half, nonce }, Some(talk)) if talk.taken && talk.shared.is_none() => {
-                let kept = talk.promise == Some(promise(&half, &nonce, from, me));
+                let kept = talk.promise == Some(promise(&FRIENDS, &half, &nonce, from, me));
                 kept.then(|| talk.agree(me, &half)).flatten().map(|number| (vec![], Some(Sight::Compare(number))))
             }
             (Step::Id { nonce, sealed }, Some(talk)) if talk.shared.is_some() => {
@@ -400,7 +427,7 @@ mod tests {
         let ask = a.ally.ask(&a.me, b.me).0;
         b.hear(&a.me, ask);
         // The half before the player has said yes to the question.
-        let early = a.ally.talk.as_ref().map(|talk| Step::Open { half: talk.half(), nonce: talk.nonce }).unwrap();
+        let early = a.ally.talk.as_ref().map(|talk| Step::Open { half: talk.half.open(), nonce: talk.half.nonce }).unwrap();
         assert!(matches!(b.hear(&a.me, vec![early])[..], [Step::No]) && b.number.is_empty());
         let (_, mut b) = agreed();
         let with = b.ally.with().unwrap();

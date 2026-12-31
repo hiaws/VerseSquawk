@@ -44,7 +44,7 @@ From the game it reads only the telemetry, the passphrase for it from the game's
 
 All of them also see whether you are on their shard, but not which one it is. Verseband looks it up in the game's log. The ID itself never leaves your computer, only a mark made from it. In the menu you are on no shard.
 
-**A squad with a stranger:** click their name, then *Form a squad*. They see your in-game name first, and you see theirs once they accept. If they have a squad already, they can invite you into it instead. Both of you hold a button for it, and nobody has to read out a code.
+**A squad with a stranger:** click their name, then *Form a squad*. They see your in-game name first, and you see theirs once they accept. If they have a squad already, they can invite you into it instead. Both of you hold a button for it. Then you compare six digits, by voice or in the game's chat, and the squad code goes over by itself.
 
 Inside, these are three separate connections: IFF, Tacnet and All stations. The API, the terminal client and the rest of this page call them that.
 
@@ -117,8 +117,9 @@ A CDN or proxy sees internet addresses, times and amounts of data.
 - **Your shard can be guessed.** Whoever sees you and tries out all shard IDs, slowly on purpose, can find out which one you are on. A changed program can also claim to be on another one.
 - A dishonest server could put its own keys in the place of the listeners' on All stations, and read along unseen.
 - **Anybody can take any callsign.** Verseband marks copies of your friends' and your squad's callsigns, but only friends are really recognised.
-- **In-game names cannot be verified,** also when a stranger asks you for a squad.
+- **In-game names cannot be verified,** also when a stranger asks you for a squad. A dishonest server can stand between the two of you and read both names. It gets no squad code if you really compare the number.
 - **Every member of a squad can let others in,** and pass the code on. Only who leads it can take others out. The server says who that is, so a dishonest one could name somebody else, or shut members out by itself. It still cannot read anything or let anybody in.
+- A dishonest server can hold messages back. If that begins while you are connected, the window says *Delayed*. If it does so from the first message on, news that are up to 2 minutes old look new.
 - A dishonest server can hide that somebody has left, or not take them out. They can then go on reading. The clients notice after about 8 minutes and say so.
 - A member with a changed program can throw another one out of the squad by a broken key change. They can come back with the code.
 - A dishonest server together with members of the squad has better chances to guess the four secret characters: about 1 in 6,800, instead of 1 in 210,000.
@@ -156,7 +157,7 @@ For a server that others can reach, or only those whom you give its code (`--pri
 
 The client asks GitHub every 15 minutes whether there is a newer version, and the server every 6 hours. GitHub sees your internet address then, and nothing else about you. You can switch it off: in the client's settings, for the server with `--no-update-check`.
 
-Nothing is installed without the signature of the project's own security key. So the GitHub account alone is not enough to send you a program. In the client nothing is installed by itself: you click *Update now*, and it takes the whole `.zip`. **The server installs new versions by itself** and starts again with them. With `--no-auto-update` it only tells you. The server has versions and releases of its own, because it changes less often. In the [list of releases](https://github.com/hiaws/VerseSquawk/releases) they are called *Verseband server*. To install one by hand, as you have to with 0.7.0, run this and then start the server again:
+Nothing is installed without a signature by one of the project's own keys, and GitHub has none of them. So the GitHub account alone is not enough to send you a program. In the client nothing is installed by itself: you click *Update now*, and it takes the whole `.zip`. **The server installs new versions by itself** and starts again with them. With `--no-auto-update` it only tells you. The server has versions and releases of its own, because it changes less often. In the [list of releases](https://github.com/hiaws/VerseSquawk/releases) they are called *Verseband server*. To install one by hand, as you have to with 0.7.0, run this and then start the server again:
 
 ```powershell
 verseband-server.exe update

@@ -29,6 +29,10 @@ jobs:
   windows:
     needs: plan
     runs-on: windows-latest
+    permissions:
+      contents: read
+      id-token: write # both only for the attestation
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -36,6 +40,12 @@ jobs:
       - run: powershell -ExecutionPolicy Bypass -File build.ps1 -What $env:WHAT
         env:
           WHAT: ${{ needs.plan.outputs.what }}
+      # Says which files came out of this job, from which commit. publish.ps1 signs nothing without it.
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.exe
+            dist/*.zip
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows
@@ -45,6 +55,10 @@ jobs:
   linux:
     needs: plan
     runs-on: ubuntu-22.04 # an old one, so that the programs also run on older systems
+    permissions:
+      contents: read
+      id-token: write # both only for the attestation
+      attestations: write
     env:
       WHAT: ${{ needs.plan.outputs.what }}
     steps:
@@ -66,6 +80,10 @@ jobs:
           cargo build --release --locked --manifest-path server/Cargo.toml
           cp server/target/release/verseband-server dist/verseband-server-linux-x86_64
           cp server/target/release/verseband-server dist/versesquawk-server-linux-x86_64 # 0.7.0 asks for this one
+      # Says which files came out of this job, from which commit. publish.ps1 signs nothing without it.
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/*
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux

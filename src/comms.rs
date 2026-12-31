@@ -369,6 +369,8 @@ pub struct Den {
     heard: HashMap<Key, Instant>,
     said: Instant,
     guests: HashMap<Key, Guest>,
+    /// How often each of them has knocked. Up to 0.9.0 the server lets them go on for ever, and each answer is one of ours.
+    knocks: HashMap<Key, u8>,
     welcome: VecDeque<Shown>,
     pending: Option<Pending>,
     /// Members who have the key but no place any more, and when we take it from them.
@@ -410,7 +412,7 @@ impl Den {
         let now = Instant::now();
         Den {
             squad, name: place.squad, place, secrets, tried, tally: Tally::default(), tallied: now, repeated: now, correct: None, count, number: 0, inside: true, since: now, seats: HashMap::new(), heard: HashMap::new(), said: now,
-            guests: HashMap::new(), welcome: VecDeque::new(), pending: None, strays: HashMap::new(), lead: None, signs: Signs::default(), signed: false, movers: Vec::new(), movers_due: None, paper: Vec::new(), paper_count: 0, left: None, doubts: HashSet::new(), changed: None, renew: next_renewal(), behind: (0, None), ally: Ally::default(), early: None,
+            guests: HashMap::new(), knocks: HashMap::new(), welcome: VecDeque::new(), pending: None, strays: HashMap::new(), lead: None, signs: Signs::default(), signed: false, movers: Vec::new(), movers_due: None, paper: Vec::new(), paper_count: 0, left: None, doubts: HashSet::new(), changed: None, renew: next_renewal(), behind: (0, None), ally: Ally::default(), early: None,
         }
     }
 
@@ -597,7 +599,7 @@ impl Module {
             self.kept = Instant::now();
         }
         self.tell_tally(link).await;
-        for (id, step) in self.on_air.as_mut().map(|on_air| on_air.overtures.sweep(Instant::now())).unwrap_or_default() { self.overture(id, step) }
+        for (id, done) in self.on_air.as_mut().map(|on_air| on_air.overtures.sweep(Instant::now())).unwrap_or_default() { self.overtured(link, id, done).await }
         let there: Vec<Key> = self.on_air.iter().flat_map(|on_air| &on_air.early).map(|(from, ..)| *from).filter(|from| lock(&self.state).roster.members.contains_key(from)).collect();
         let slips: Vec<(Key, overture::Slip, Instant)> = self.on_air.as_mut().map(|on_air| on_air.early.extract_if(.., |(from, _, at)| at.elapsed() > EARLY || there.contains(from)).collect()).unwrap_or_default();
         for (from, slip, at) in slips { if at.elapsed() <= EARLY { self.slipped(link, &from, slip, true).await } }
@@ -1141,7 +1143,7 @@ impl Module {
             let there = lock(&self.state).roster.members.contains_key(id);
             on_air.early.retain(|(from, ..)| from != id || !matches!(slip.note, overture::Note::Over));
             // They have only just come, and the player could not see who asks. The question waits for them.
-            if !there && on_air.early.len() < 16 && matches!(slip.note, overture::Note::Ask(_) | overture::Note::Befriend(_) | overture::Note::Part(0, _)) {
+            if !there && on_air.early.len() < 16 && matches!(slip.note, overture::Note::Ask(_) | overture::Note::Promise(_) | overture::Note::Old(_) | overture::Note::Befriend(_) | overture::Note::Part(0, _)) {
                 on_air.early.push((*id, slip, Instant::now()));
                 return Ok(());
             }
@@ -1188,6 +1190,7 @@ impl Module {
             kind::GONE => {
                 den.seats.remove(id);
                 // They were at the door and went. They learned nothing from us, so it was no try.
+                den.knocks.remove(id);
                 let mut left = den.guests.remove(id).map(|guest| guest.opening);
                 if let Some(at) = den.welcome.iter().position(|shown| shown.id == *id) {
                     left = den.welcome.remove(at).map(|shown| shown.opening);
@@ -1375,6 +1378,10 @@ impl Module {
     /// Somebody wants to come in, and it is our turn.
     async fn answer_door(&mut self, link: &mut Line, id: &Key, body: &[u8]) {
         let Some(den) = &mut self.den else { return };
+        if den.knocks.len() >= 4096 { den.knocks.clear() }
+        let knocks = den.knocks.entry(*id).or_default();
+        *knocks = knocks.saturating_add(1);
+        if *knocks > 2 { return }
         let Some(guest) = den.guests.remove(id) else {
             let short = Opening::is_short(body);
             if short == Some(true) && den.tried >= TRIES {
@@ -1630,7 +1637,7 @@ impl Module {
                 if link.is_none() { return self.overture(id, overture::Step::Over("Server not reached. Nothing was sent.")) }
                 let handle = now_all(&self.game).0.handle.as_deref().and_then(overture::tidy);
                 let Some(on_air) = self.on_air.as_mut().filter(|on_air| on_air.joined && on_air.visit.is_some()) else { return self.overture(id, overture::Step::Over("Your uplink to strangers is not on.")) };
-                let done = on_air.overtures.wish(id, wish, handle, time_ms(), Instant::now());
+                let done = on_air.overtures.wish(&on_air.session.id(), id, wish, handle, time_ms(), Instant::now());
                 return self.overtured(link, id, done).await;
             }
             Act::Ally(id) if self.plan.net == Net::Stations => {
@@ -1724,7 +1731,7 @@ impl Module {
             let said = on_air.bond.hear(&mut on_air.overtures, me, &on_air.session.id(), id, slip.clone(), ears, now);
             if !said.0.is_empty() || said.1.is_some() { return self.bonded(link, *id, said).await }
         }
-        let done = on_air.overtures.hear(*id, slip, ears, now);
+        let done = on_air.overtures.hear(&on_air.session.id(), *id, slip, ears, now);
         self.overtured(link, *id, done).await;
     }
 
@@ -1844,12 +1851,12 @@ impl Module {
     fn overture(&mut self, id: Key, step: overture::Step) {
         use overture::Step::*;
         self.pending.retain(|one| *one != id);
-        if matches!(step, Asked | Wants(_) | Invites(_) | Said | Agreed(_)) { self.pending.push(id) }
+        if matches!(step, Asked | Wants(_) | Invites(_) | Said | Compare(..) | Waiting | Agreed(_)) { self.pending.push(id) }
         (self.tell)(Event::Overture { id, name: self.name(&id).unwrap_or_default(), step });
     }
 
-    async fn overtured(&mut self, link: &mut Line, id: Key, (slip, step): (Option<overture::Slip>, Option<overture::Step>)) {
-        if let Some(slip) = slip {
+    async fn overtured(&mut self, link: &mut Line, id: Key, (slips, step): overture::Done) {
+        for slip in slips {
             if !self.slip(link, &id, &slip).await {
                 if let Some(on_air) = &mut self.on_air { on_air.overtures.left(&id); }
                 return self.overture(id, overture::Step::Over("They were not reached."));

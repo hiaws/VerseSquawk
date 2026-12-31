@@ -196,7 +196,7 @@ enum Ask {
     Answer { net: Net, id: String, yes: bool, number: Option<String> },
     /// To a stranger, about forming a squad: "ask", "yes", "no" or "off". The first two came from a hold, and tell
     /// them the player's in-game handle.
-    Overture { id: String, wish: String },
+    Overture { id: String, wish: String, #[serde(default)] number: Option<String> },
     /// The player goes into this squad of the wing, or into none.
     Join { squad: Option<Team> },
     /// The same for somebody else. Only who leads can do it.
@@ -602,8 +602,8 @@ fn main() {
                 Ask::NewCode => act(site, Act::NewCode),
                 Ask::Ally { net, id } => if let Some(id) = member(&id) { friendship(site, net, Act::Ally(id)) },
                 Ask::Answer { net, id, yes, number } => if let Some(id) = member(&id) { friendship(site, net, Act::Answer(id, yes, number)) },
-                Ask::Overture { id, wish } => {
-                    let wish = match wish.as_str() { "ask" => Some(overture::Wish::Ask), "yes" => Some(overture::Wish::Yes), "bring" => Some(overture::Wish::Bring), "no" => Some(overture::Wish::No), "off" => Some(overture::Wish::CallOff), _ => None };
+                Ask::Overture { id, wish, number } => {
+                    let wish = match wish.as_str() { "ask" => Some(overture::Wish::Ask), "yes" => Some(overture::Wish::Yes), "bring" => Some(overture::Wish::Bring), "no" => Some(overture::Wish::No), "same" => number.map(overture::Wish::Same), "off" => Some(overture::Wish::CallOff), _ => None };
                     if let (Some(id), Some(wish)) = (member(&id), wish) { overture(site, id, wish) }
                 }
                 Ask::Remove { id } => if let Some(id) = member(&id) { act(site, Act::Remove(id)) },
@@ -849,7 +849,8 @@ fn overture(at: usize, id: Key, wish: overture::Wish) {
     if let Some(acts) = lock(&CALLS).get(&at) { let _ = acts.send(Act::Overture(id, wish)); }
 }
 
-/// Between the strangers and the squad on one server: who has said yes gets the code, as soon as there is one.
+/// Between the strangers and the squad on one server: once both have confirmed the number, the other one gets the code,
+/// as soon as there is one.
 #[derive(Default)]
 struct Bridge {
     door: Option<(Name, Short)>,
@@ -2320,7 +2321,7 @@ fn waits_for_player(message: &Value) -> bool {
     let step = message["step"].as_str().unwrap_or_default();
     match message["is"].as_str() {
         Some("befriend") => matches!(step, "wants" | "compare"),
-        Some("overture") => matches!(step, "wants" | "invites" | "agreed"),
+        Some("overture") => matches!(step, "wants" | "invites" | "compare" | "agreed"),
         _ => false,
     }
 }
@@ -2360,7 +2361,11 @@ fn message(event: Event) -> Option<Value> {
             json!({ "is": "befriend", "id": data_encoding::BASE64URL_NOPAD.encode(&id), "name": name, "handle": handle, "step": step, "number": number, "text": text })
         }
         Event::Overture { id, name, step } => {
+            let mut number = None;
             let (step, handle, code, text) = match step {
+                Step::Compare(handle, digits) => { number = Some(digits); ("compare", Some(handle), None, None) }
+                Step::Waiting => ("waiting", None, None, None),
+                Step::Old(handle) => ("old", Some(handle), None, None),
                 Step::Asked => ("asked", None, None, None),
                 Step::Wants(handle) => ("wants", Some(handle), None, None),
                 Step::Invites(handle) => ("invites", Some(handle), None, None),
@@ -2370,7 +2375,7 @@ fn message(event: Event) -> Option<Value> {
                 Step::Sent => ("sent", None, None, None),
                 Step::Over(why) => ("over", None, None, Some(why)),
             };
-            json!({ "is": "overture", "id": data_encoding::BASE64URL_NOPAD.encode(&id), "name": name, "step": step, "handle": handle, "code": code, "text": text })
+            json!({ "is": "overture", "id": data_encoding::BASE64URL_NOPAD.encode(&id), "name": name, "step": step, "handle": handle, "number": number, "code": code, "text": text })
         }
         Event::Note(text) => json!({ "is": "note", "text": text }),
         Event::Moved { squad, by } => json!({ "is": "team", "squad": squad, "by": by }),

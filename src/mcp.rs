@@ -157,10 +157,10 @@ fn with(parts: impl IntoIterator<Item = (&'static str, Value)>) -> Value {
 }
 
 fn short(who: &Value) -> Value {
-    let lost = who["lost"] == true;
+    let (lost, late) = (who["lost"] == true, who["late_s"].as_u64().unwrap_or(0));
     with([
         ("name", who["name"].clone()), ("group", json!(groups(who))), ("squad", who["squad"].clone()), ("needs_help", json!(trouble(who))),
-        ("signal", if lost { json!("lost, this is what was known last") } else { Value::Null }), ("heard_s_ago", if lost { who["age_s"].clone() } else { Value::Null }),
+        ("signal", if lost { json!("lost, this is what was known last") } else if late > 0 { json!(format!("delayed, this is about {late} s old")) } else { Value::Null }), ("heard_s_ago", if lost { who["age_s"].clone() } else { Value::Null }),
         ("status", who["status"].clone()), ("ship", who["ship"].clone()), ("place", who["place"].clone()), ("distance", distance(who)), ("says_they_are", said(who)), ("shard", who["shard"].as_str().map_or(Value::Null, |shard| json!(if shard == "same" { "same as the player" } else { "different from the player" }))),
         ("health", who["condition"]["hp"].clone()), ("hull", who["condition"]["craft"]["hull"].clone()), ("careful", who["note"].clone()),
     ])

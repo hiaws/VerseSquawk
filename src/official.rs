@@ -31,6 +31,7 @@ pub struct About<'a> {
     /// On which nets they are heard.
     pub nets: &'a [Net],
     pub age_s: u64,
+    pub late_s: u64,
     pub lost: bool,
 }
 
@@ -124,6 +125,7 @@ pub fn frame(beacon: &Beacon, about: &About) -> Value {
         "squad": beacon.squad,
         "nets": about.nets,
         "age_s": about.age_s,
+        "late_s": about.late_s,
         "lost": about.lost,
         "status": beacon.status,
         // What the player has set by hand, not the game.
@@ -145,7 +147,7 @@ mod tests {
     use super::*;
     use crate::model::{Condition, Craft};
 
-    const ABOUT: About = About { name: "Ada", me: false, demo: false, friend: None, group: true, nets: &[Net::Tacnet], age_s: 1, lost: false };
+    const ABOUT: About = About { name: "Ada", me: false, demo: false, friend: None, group: true, nets: &[Net::Tacnet], age_s: 1, late_s: 0, lost: false };
 
     #[test]
     fn has_the_names_of_the_game_and_never_claims_what_was_not_sent() {

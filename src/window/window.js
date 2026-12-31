@@ -323,6 +323,8 @@ const doing = (m) => m.status === 'no signal' ? 'no data from the game' : m.stat
 const where = (m) => m.lost ? `No signal for ${ago(age(m))}` : [trouble(m), near(m.place)].filter(Boolean).join(', ') || [m.ship, doing(m)].filter(Boolean).map((t, i) => i ? t : start(t)).join(', ') || (m.handle || bar(m) ? 'Shares no place' : 'Sends only the callsign');
 // Everybody on the server is shown, and who cannot be met right now is marked. Only strangers say no more than that.
 const elsewhere = (m) => m.lost || m.absent ? '' : m.shard === 'different' ? 'Different shard' : !m.shard && s.now?.shard && !m.friend && !m.group && !s.demo ? 'Not on a shard' : '';
+// The messages come later than they did before, so what they say is that old.
+const delayed = (m) => m.lost || m.absent || !m.late_s ? '' : `Delayed by ${ago(m.late_s)}`, DELAYED = 'What you see here is older than usual. Their connection is slow, or the server holds it back';
 // From place to place, so it is never exact. Only for who is on the same shard and in the same system.
 const distance = (m) => m.near ? 'Near' : typeof m.distance_gm !== 'number' ? '' : m.distance_gm < 1 ? `${Math.round(m.distance_gm * 1000)} Mm` : `${m.distance_gm.toFixed(1)} Gm`, DISTANCE = 'Distance between your place and theirs. 1 Gm is 1 million km, 1 Mm is 1,000 km, and less counts as near';
 const inColumn = (net) => s.contacts.filter((m) => net === 'iff' ? m.friend : net === 'tacnet' ? m.group : !m.friend && !m.group && m.nets.includes('stations'))
@@ -344,15 +346,15 @@ function fill(list, all, net) {
     let r = known.get(m.id); if (!r) known.set(m.id, r = make('div'));
     if (list.children[i] !== r) list.insertBefore(r, list.children[i] ?? null);
     if (m.team) return drawTeam(r, m.team);
-    const why = trouble(m), at = where(m), away = distance(m), far = elsewhere(m), b = bar(m), up = plain(m.intent), risk = m.friend && may(m.friend_name).some((right) => right !== 'off'), key = JSON.stringify([m.name, why, at, away, far, b, m.note, m.lost, s.less, risk, up, s.broad && !s.less && !brief(m) && m, as(m), ask && !m.lost && [s.duos.get(m.id)?.step, s.pals.get(m.id)?.step]]); if (r.key === key) return; r.key = key;
+    const why = trouble(m), at = where(m), away = distance(m), far = elsewhere(m), slow = delayed(m), b = bar(m), up = plain(m.intent), risk = m.friend && may(m.friend_name).some((right) => right !== 'off'), key = JSON.stringify([m.name, why, at, away, far, slow, b, m.note, m.lost, s.less, risk, up, s.broad && !s.less && !brief(m) && m, as(m), ask && !m.lost && [s.duos.get(m.id)?.step, s.pals.get(m.id)?.step]]); if (r.key === key) return; r.key = key;
     r.className = 'person' + (why ? ' alert' : '') + (m.lost ? ' lost' : '') + (far ? ' far' : '');
-    r.replaceChildren(make('div', { className: 'top' }, nameKey(r, m, net, far), ...(up && s.less ? [make('span', { className: 'says', title: intentText(up) }, icon(intentIcon(up)))] : []), ...(s.less && m.lost ? [make('span', { textContent: 'No signal' })] : []), ...(b && (s.less || !s.broad) ? [...(s.less ? [] : [make('span', { textContent: b[0] })]), Object.assign(meter(b[1]), { title: `${b[0]} ${b[1]}` })] : [])), ...(far ? [make('p', { className: 'shard', textContent: far })] : []),
+    r.replaceChildren(make('div', { className: 'top' }, nameKey(r, m, net, far), ...(up && s.less ? [make('span', { className: 'says', title: intentText(up) }, icon(intentIcon(up)))] : []), ...(s.less && m.lost ? [make('span', { textContent: 'No signal' })] : []), ...(b && (s.less || !s.broad) ? [...(s.less ? [] : [make('span', { textContent: b[0] })]), Object.assign(meter(b[1]), { title: `${b[0]} ${b[1]}` })] : [])), ...(slow ? [make('p', { className: 'shard', textContent: slow, title: DELAYED })] : []), ...(far ? [make('p', { className: 'shard', textContent: far })] : []),
       ...(as(m) && !s.less ? [make('p', { className: 'as', textContent: as(m), title: asLong(m) })] : []),
       ...(ask && !m.lost && [s.duos, s.pals].some((all) => all.has(m.id) && all.get(m.id).step !== 'over') ? [askKey(r, m)] : []),
       ...(up ? [make('p', { className: 'says', title: intentText(up) }, icon(intentIcon(up)), make('span', { textContent: intentText(up) }))] : []), ...(s.broad && !s.less && !m.lost && !brief(m) ? detail(m) : []), make('p', { className: 'at' }, make('span', { textContent: at, title: at }), ...(away ? [make('b', { textContent: away, title: DISTANCE })] : [])), ...(risk ? [make('p', { className: 'note', textContent: 'May use your controls' })] : []), ...(m.note ? [make('p', { className: 'note', textContent: m.note })] : []));
   });
 }
-const DUO = { wants: 'Answer squad request', invites: 'Answer squad invitation', asked: 'Squad request sent' }, WAITS = ['wants', 'invites'];
+const DUO = { wants: 'Answer squad request', invites: 'Answer squad invitation', asked: 'Squad request sent', compare: 'Compare the number', waiting: 'Compare the number' }, WAITS = ['wants', 'invites'];
 // Only while there is a request with this stranger. It stays the same element, so that no click is lost.
 function askKey(r, m) {
   const duo = s.duos.get(m.id)?.step, pal = !duo || duo === 'over', step = pal ? s.pals.get(m.id)?.step : duo, b = r.ask ??= make('button', { type: 'button' }); b.onclick = () => openDuo(m.id, m.name, pal);
@@ -539,22 +541,26 @@ const ALLY = {
   compare: ['{} wants it too', 'Compare this number by voice.', 'It is the same', 'It is different'], waiting: ['{} wants it too', 'Waiting for them to confirm.', null, 'Call off'],
   done: ['{} is your friend now', 'From now on you see each other on every shard.', 'Close', null], over: ['Not friends', '', 'Close', null]
 };
+// The same for a squad with a stranger.
+const PACT = {
+  compare: ['Compare with {}', 'Read this number to each other, by voice or in the game\'s chat.', 'It is the same', 'It is different'], waiting: ['Compare with {}', 'Waiting for them to confirm.', null, 'Call off'], over: ['No squad', '', 'Close', null]
+};
 function ally(m) {
   const before = s.ally; s.ally = m; if (!m && s.later.length) return ally(s.later.shift()); if (here !== front) { if (m) { m.name ||= before?.name; m.number ??= before?.number; m.handle ??= before?.handle; } return; } if (!m) return shut('number-sheet');
-  const [title, text, yes, no] = ALLY[m.step], name = m.name || before?.name || 'Somebody'; s.ally.name = name; s.ally.number ??= before?.number; m.handle ??= before?.handle;
-  write($('number-title'), title.replace('{}', name)); write($('number-text'), [m.step !== 'over' && m.handle && `In the game: ${m.handle}.`, m.text || (m.net === 'stations' && m.step === 'compare' ? 'Compare this number, by voice or in the game\'s chat.' : text)].filter(Boolean).join(' ')); const asks = m.step === 'compare' || m.step === 'waiting'; write($('number'), asks ? s.ally.number ?? '' : ''); $('number-note').hidden = m.step !== 'compare';
+  const [title, text, yes, no] = (m.duo ? PACT : ALLY)[m.step], name = m.name || before?.name || 'Somebody'; s.ally.name = name; s.ally.number ??= before?.number; m.handle ??= before?.handle;
+  write($('number-title'), title.replace('{}', name)); write($('number-text'), [m.step !== 'over' && m.handle && `In the game: ${m.handle}.`, m.text || (m.net === 'stations' && m.step === 'compare' ? 'Compare this number, by voice or in the game\'s chat.' : text)].filter(Boolean).join(' ')); const asks = m.step === 'compare' || m.step === 'waiting'; write($('number'), asks ? s.ally.number ?? '' : ''); $('number-note').hidden = m.step !== 'compare'; write($('number-note'), `If it differs, the connection may be intercepted. Then nobody ${m.duo ? 'joins' : 'is added'}.`);
   // The keys rest for a moment, so that a double click never answers the next question too.
   for (const [b, says] of [[$('number-yes'), yes], [$('number-no'), no]]) { b.hidden = !says; b.textContent = says ?? ''; b.disabled = true; } clearTimeout(s.rest); s.rest = setTimeout(() => { $('number-yes').disabled = $('number-no').disabled = false; }, 700);
   if (!s.sheets.includes('number-sheet')) sheet('number-sheet');
 }
-$('number-yes').onclick = () => { if (s.ally.step === 'done' || s.ally.step === 'over') { ally(null); shut('friend-sheet'); render(); } else tell('answer', { net: s.ally.net, id: s.ally.id, yes: true, number: s.ally.number || null }); };
-$('number-no').onclick = () => tell('answer', { net: s.ally.net, id: s.ally.id, yes: false, number: null });
+$('number-yes').onclick = () => { if (s.ally.step === 'done' || s.ally.step === 'over') { ally(null); shut('friend-sheet'); render(); } else if (s.ally.duo) tell('overture', { id: s.ally.id, wish: 'same', number: s.ally.number || null }); else tell('answer', { net: s.ally.net, id: s.ally.id, yes: true, number: s.ally.number || null }); };
+$('number-no').onclick = () => s.ally.duo ? tell('overture', { id: s.ally.id, wish: 'off' }) : tell('answer', { net: s.ally.net, id: s.ally.id, yes: false, number: null });
 
 // ---- a squad with a stranger
 
 // Who asks says their in-game name first, and who says yes says theirs. So both hold a key, under what the other one gets.
-// The program sends it only then. With the yes, the squad's code comes by itself.
-const asking = () => [...s.duos.values()].filter((d) => WAITS.includes(d.step)), busyDuo = () => [...s.duos.values()].some((d) => ['asked', 'agreed', 'said'].includes(d.step));
+// The program sends it only then. Then both compare a number, and after two yeses to that the squad's code goes out by itself.
+const asking = () => [...s.duos.values()].filter((d) => WAITS.includes(d.step)), busyDuo = () => [...s.duos.values()].some((d) => ['asked', 'agreed', 'said', 'compare', 'waiting'].includes(d.step));
 function openDuo(id, name, pal = false) { s.duo = { id, name, pal, bring: true }; Sound.play('relay', .5); sheet('duo'); }
 // The same with a friend request to or from a stranger. Once both have said yes, the number comes.
 function askPal() {
@@ -581,25 +587,25 @@ function askDuo() {
   const lacks = !mine ? 'The game has not said your in-game name yet. Join a server in the game first.' : !live(cols.stations) ? 'Your uplink to strangers is not on right now.' : '';
   if (bring) return {
     title: `${called} wants to form a squad`, text: '', go: 'Hold to invite', no: 'No', wish: 'bring', choice, bring, lacks: lacks || (busyDuo() ? 'One request at a time.' : ''),
-    lines: [line('In the game', make('b', { textContent: theirs }), '. This cannot be verified.'), line('They see now', ...yours, '.'), line('They join', 'Your squad, once they confirm it.'), line('Your squad gets', ...get.slice(1).map((t, i) => i ? t : start(t)))],
+    lines: [line('In the game', make('b', { textContent: theirs }), '. This cannot be verified.'), line('They see now', ...yours, '.'), line('If they confirm', 'You both compare a number, by voice or in the game\'s chat. Then they join your squad.'), line('Your squad gets', ...get.slice(1).map((t, i) => i ? t : start(t)))],
     note: lacks || (busyDuo() ? 'One request at a time.' : 'You keep your squad. If you decline, they are not notified.')
   };
   if (d?.step === 'invites') return {
     title: `${called} invites you to their squad`, text: 'They already have a squad and want you to join it.', go: 'Hold to join', no: 'No', wish: 'yes', lacks,
-    lines: [line('In the game', make('b', { textContent: theirs }), '. This cannot be verified.'), line('If you join', 'Everybody in their squad sees ', ...yours, '.'), ...(leave.length ? [line('Your squad', ...leave)] : []), line('Your squad gets', ...get.slice(1).map((t, i) => i ? t : start(t)))],
+    lines: [line('In the game', make('b', { textContent: theirs }), '. This cannot be verified.'), line('If you join', 'Everybody in their squad sees ', ...yours, '.'), line('Then', 'You both compare a number, by voice or in the game\'s chat. ', ...leave), line('Your squad gets', ...get.slice(1).map((t, i) => i ? t : start(t)))],
     note: lacks || 'If you decline, they are not notified.'
   };
   if (d?.step === 'wants') return {
     choice, bring, title: `${called} wants to form a squad`, text: '', go: 'Hold to accept', no: 'No', wish: 'yes', lacks,
-    lines: [line('In the game', make('b', { textContent: theirs }), '. This cannot be verified.'), line('If you accept', 'They see ', ...yours, ' now, and so does their squad.'), line('You join', leave.length ? 'Their squad. ' : 'Their squad.', ...leave), line('Your squad gets', ...get.slice(1).map((t, i) => i ? t : start(t)))],
+    lines: [line('In the game', make('b', { textContent: theirs }), '. This cannot be verified.'), line('If you accept', 'They see ', ...yours, ' now, and so does their squad once you are in.'), line('Then', 'You both compare a number, by voice or in the game\'s chat, and you join their squad. ', ...leave), line('Your squad gets', ...get.slice(1).map((t, i) => i ? t : start(t)))],
     note: lacks || 'If you decline, they are not notified.'
   };
   if (!d || d.step === 'over') return {
     title: `Form a squad with ${called}`, text: d?.text ?? '', go: 'Hold to ask', no: '', wish: 'ask', lacks: lacks || (!m ? `${called} is no longer here.` : busyDuo() ? 'One request at a time.' : ''),
-    lines: [line('They see now', ...yours, ', even if they decline.'), line('If they accept', `You see theirs, and they join ${own}. `, ...(far ? leave : [])), line('Your squad gets', start(gets('tacnet')) + '.')],
+    lines: [line('They see now', ...yours, ', even if they decline.'), line('If they accept', `You see theirs, and you both compare a number, by voice or in the game's chat. Then they join ${own}. `, ...(far ? leave : [])), line('Your squad gets', start(gets('tacnet')) + '.')],
     note: lacks || (!m ? `${called} is no longer here.` : busyDuo() ? 'One request at a time.' : runs(tac) ? 'Squad members always see each other\'s in-game names.' : `This also starts ${own}. Squad members always see each other\'s in-game names.`)
   };
-  const wait = { asked: ['Asked ' + called, 'They see your in-game name. They have 2 minutes to answer.', 'Call off'], said: [`Joining ${called}`, `${theirs} can see your in-game name now. Waiting for the squad code.`, 'Call off'], agreed: [`${called} said yes`, `Their in-game name is ${theirs}. They get the code when your squad is ready.`, 'Call off'], sent: [`${called} said yes`, `Their in-game name is ${theirs}. They are joining your squad.`, ''] }[d.step];
+  const wait = { asked: ['Asked ' + called, 'They see your in-game name. They have 2 minutes to answer.', 'Call off'], said: [`Joining ${called}`, `${theirs} can see your in-game name now. The number comes next.`, 'Call off'], compare: [`Compare with ${called}`, 'Finish the other request first.', 'Call off'], waiting: [`Compare with ${called}`, 'Waiting for them to confirm.', 'Call off'], agreed: [`${called} joins you`, `Their in-game name is ${theirs}. They get the code when your squad is ready.`, 'Call off'], sent: [`${called} joins you`, `Their in-game name is ${theirs}. They are joining your squad.`, ''] }[d.step];
   return { title: wait[0], text: wait[1], lines: [], note: '', go: '', no: wait[2], wish: 'off', lacks: '' };
 }
 function drawDuo() {
@@ -633,14 +639,20 @@ function pal(m) {
 }
 // One at a time. Another one waits until this one is over.
 function numbers(m) {
-  const now = s.ally, ends = m.step === 'over' || m.step === 'done'; if (!now || now.id === m.id || now.step === 'done' || now.step === 'over') return ally(m);
-  s.later = s.later.filter((one) => one.id !== m.id); if (!ends) s.later.push(m); else if (m.text) say(m.text);
+  const now = s.ally, ends = m.step === 'over' || m.step === 'done', same = (one) => one.id === m.id && !one.duo === !m.duo; if (!now || same(now) || now.step === 'done' || now.step === 'over') return ally(m);
+  s.later = s.later.filter((one) => !same(one)); if (!ends) s.later.push(m); else if (m.text) say(m.text);
 }
 function overture(m) {
+  if (m.step === 'old') return say(`${m.name || 'Somebody'} wants a squad with you, but has an older version of Verseband. They have to update first.`);
   const before = s.duos.get(m.id), name = m.name || before?.name || 'Somebody', d = { ...before, ...m, name, handle: m.handle ?? before?.handle }; s.duos.set(m.id, d);
+  // The number has a sheet of its own, as with friends. It goes when the number has done its work.
+  const pact = { id: m.id, name, handle: d.handle, net: 'stations', duo: true, step: m.step, number: m.number ?? undefined, text: m.text };
+  if (m.step === 'compare' || m.step === 'waiting') { if (m.step === 'compare') Sound.play('here', .8); if (s.duo?.id === m.id && !s.duo.pal) shut('duo'); return numbers(pact); }
+  s.later = s.later.filter((one) => !one.duo || one.id !== m.id);
+  if (s.ally?.duo && s.ally.id === m.id) { if (m.step === 'over' && m.text) { s.joins = s.joins?.from === m.id ? null : s.joins; s.duos.delete(m.id); return ally(pact); } ally(null); }
   if (m.step === 'wants') { Sound.play('here', .8); say(`${name} wants to form a squad with you. Answer them under Strangers.`); }
   else if (m.step === 'invites') { Sound.play('here', .8); say(`${name} invites you to their squad. Answer them under Strangers.`); }
-  else if (m.step === 'agreed') { Sound.play('here', .8); say(`${name} said yes. Their in-game name is ${d.handle}.`); }
+  else if (m.step === 'agreed') { Sound.play('here', .8); say(`${name} joins your squad. Their in-game name is ${d.handle}.`); }
   else if (m.step === 'sent') { setTimeout(() => { s.duos.delete(m.id); if (s.duo?.id === m.id) shut('duo'); render(); }, 4000); }
   else if (m.step === 'code') { s.duos.delete(m.id); if (s.duo?.id === m.id) shut('duo'); if (s.joins?.from === m.id) { s.joins.code = m.code; squad(m.code); say(`You join the squad of ${d.handle}.`); } }
   else if (m.step === 'over') {

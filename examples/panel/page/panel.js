@@ -100,7 +100,7 @@ function card(who) {
   const jump = craft?.destination && `To ${craft.destination}` + (craft.eta_s ? `, ${craft.eta_s} s` : ''), broken = craft?.warnings?.filter((one) => one !== 'unknown') ?? [];
   const text = make('div', '', make('h4', '', who.name, who.lead ? make('small', '', ' Leader') : ''));
   const line = (what, look, symbol) => { if (what) text.append(make('p', look, symbol && sign(symbol), what)); };
-  line(urgent, 'alert', 'warning'); line(who.ship, 'ship'); line(who.lost ? `Last seen ${ago(who.age_s)}` : jump || doing, '', !who.lost && (jump ? 'quantum' : DOING[status])); line(who.place && place(who.place)); line(urgent !== 'Needs help' && wish(who.intent), 'wish'); line(who.note, 'alert');
+  line(urgent, 'alert', 'warning'); line(who.ship, 'ship'); line(who.lost ? `Last seen ${ago(who.age_s)}` : jump || doing, '', !who.lost && (jump ? 'quantum' : DOING[status])); line(who.place && place(who.place)); line(!who.lost && who.late_s > 0 && `Delayed by ${ago(who.late_s)}`, 'alert'); line(urgent !== 'Needs help' && wish(who.intent), 'wish'); line(who.note, 'alert');
   if (!urgent && !who.ship && !who.place && !doing && !wish(who.intent)) line('Shares only the name');
   if (broken.length) text.append(make('p', 'broken', ...broken.map((one) => make('span', '', sign(BROKEN[one]), first(readable(one))))));
   const tanks = [['Fuel', 'fuel', craft?.hydrogen], ['Quantum', 'quantum', craft?.quantum]].filter(([, , full]) => full != null);

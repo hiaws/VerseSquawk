@@ -185,7 +185,7 @@ impl Demo {
                 let age = lost.unwrap_or(if matches!(who, 1..=4) { t % 2 } else { (t + u64::from(who) * 4) % 15 });
                 if split { beacon.squad = SQUADS[usize::from(who) % SQUADS.len()] }
                 let also = (net != Net::Stations && who == NOMAD && self.cast.strangers > 0).then(|| id(Net::Stations, NOMAD, 0));
-                (own, Member { beacon, friend, heard: now.checked_sub(Duration::from_secs(age)).unwrap_or(now), since: now, away: lost.is_some(), also, gift: None })
+                (own, Member { beacon, friend, heard: now.checked_sub(Duration::from_secs(age)).unwrap_or(now), late: Duration::ZERO, since: now, away: lost.is_some(), also, gift: None })
             }).collect();
             let mut me = if net == Net::Stations { only("Demo Me", None) } else { landed("Me", "Drake Cutlass Black", HOME) };
             if split { me.squad = SQUADS[1] }

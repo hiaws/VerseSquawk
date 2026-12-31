@@ -21,6 +21,8 @@ The server is a package of its own in `server`, with its own version. Most of th
    draft release.
 5. Read the draft on GitHub. Then sign and publish it, with your security key plugged in:
    `powershell -ExecutionPolicy Bypass -File tools\publish.ps1 0.6.1`. From then on, everybody is told about it.
+   It stops if a file was not built by the Release workflow on GitHub's machines from the commit that you have under this tag.
+   Then do not sign, and find out who changed the draft.
    Do not publish it on GitHub's page: without the signature, nobody can install it.
 
 The server is in it as well if both have the same version, because servers up to 0.5.2 look there for theirs. All newer ones need
@@ -66,11 +68,27 @@ not work any more. The name `versesquawk-about/1` and what a server answers ther
 ## The keys for releases
 
 *Update now* installs only what was signed with a key in `release-keys.pub`. GitHub has none of these keys, so nobody can
-send out a program with the account alone. There are two: one for everyday use, and a spare one kept somewhere else.
+send out a program with the account alone. What you sign counts too, so `publish.ps1` checks where the files come from. The code itself is
+what you have on your computer: look at it before you push the tag.
+
+There are two keys: one for everyday use, and a spare one kept somewhere else. The first is in a FIDO2 security key and needs its PIN and a touch. **The spare
+one is an ordinary key file until it is replaced:** whoever has a copy of it, and its passphrase if there is one, can sign.
 
 A new key, in a FIDO2 security key:
 
     ssh-keygen -t ed25519-sk -O application=ssh:versesquawk -O verify-required -C release -f %USERPROFILE%\.ssh\versesquawk-release
 
-The line in the `.pub` file goes into `release-keys.pub`. If a key is lost or stolen, take it out, and sign the next release
+The line in the `.pub` file goes into `release-keys.pub`. The other file is no secret, but the security key cannot sign without it. So keep a copy of both.
+
+To replace the spare one, with a second security key:
+
+1. Plug in only the second one, and set a PIN for it if it has none (*Windows Settings > Accounts > Sign-in options > Security key*).
+2. Make the key as above, with `versesquawk-release-spare` as the name of the file. Copy both files to a USB stick that stays with the second security key.
+3. Add the new line to `release-keys.pub` and leave the old ones.
+4. Try it: put any file `a.txt` and a list `SHA256SUMS` of it into a new folder, and run `tools\publish.ps1 0.0.1 -Folder THAT -Key %USERPROFILE%\.ssh\versesquawk-release-spare`.
+5. Only if that worked, take out the line of the old spare key. Release that version, signed with the everyday key.
+6. Keep the old file until nearly everybody has that version. Until then their programs accept it, and it is the only way to reach them if the everyday key is lost. Then destroy
+   all copies.
+
+If a key is lost or stolen, take it out, and sign the next release
 with the other one. Versions from before still accept the old key until they are updated.
