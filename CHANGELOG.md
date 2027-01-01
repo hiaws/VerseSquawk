@@ -1,11 +1,14 @@
 # Changelog
 
-## Next
+## 0.10.2
 
 - **The panel and the overlay show who can still be helped up.** Whoever is down gets a flat line with a blinking *AID*, comes first, and lights up three times when it happens.
   Whoever is dead gets a skull for 15 seconds, and then no longer counts as needing help.
 - Fixed: the panel's map stayed empty with real players, and *By place* put everybody in a system into one group. The simulated players now name their places as the game does.
 - Fixed: in the panel, a side of a shield below 35 % was missing instead of red.
+- **Servers look for updates every 15 minutes,** no longer every six hours. A version that does not start with a server's settings is tried again only after six hours.
+
+The server goes from 0.10.0 to 0.10.2, so that both have the same number again. Both still work with 0.9.0 and 0.10.0.
 
 ## 0.10.1
 

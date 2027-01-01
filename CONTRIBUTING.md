@@ -73,8 +73,8 @@ Versions that people already have install the new one, so some things must never
 - that each program answers `--version` with its name and version, and exits
 - that the server, called with `--try` before its other options, says `ready` as its last word and exits, or fails. It changes nothing then
 
-**Servers install a new version by themselves,** most of them within six hours. A server that no longer understands the clients that people have would cut
-them off. So before a change of the protocol, publish the client first, and let the server understand both for a while.
+**Servers install a new version by themselves,** most of them within 15 minutes, and those before 0.10.2 within six hours. A server that no longer
+understands the clients that people have would cut them off. So before a change of the protocol, publish the client first, and let the server understand both for a while.
 `OLDEST` in `src/fit.rs` says what the oldest client and server are that still work with this version. Raise it only when they really do
 not work any more. The name `versesquawk-about/1` and what a server answers there must never change.
 

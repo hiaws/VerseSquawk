@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
@@ -55,7 +55,9 @@ const WORKPLACE: &str = "update-in-progress";
 const OLD: &str = "old-version";
 const WAITS: &str = ".waits";
 /// Between two questions of a server to GitHub.
-const AGAIN: Duration = Duration::from_secs(6 * 3600);
+const AGAIN: Duration = Duration::from_secs(15 * 60);
+/// A version that could not be installed is not downloaded again before that.
+const REST: Duration = Duration::from_secs(6 * 3600);
 const PATIENCE: Duration = Duration::from_secs(20);
 const MAX_FILE: u64 = 200 << 20;
 
@@ -587,6 +589,11 @@ pub fn in_terminal(program: &'static str) -> Result<(), String> {
     Program { name: program, version: MINE }.update()
 }
 
+/// Whether this version could not be installed a short while ago.
+fn rests(failed: &Option<(String, Instant)>, version: &str, now: Instant) -> bool {
+    failed.as_ref().is_some_and(|(which, at)| which == version && now.saturating_duration_since(*at) < REST)
+}
+
 impl Program {
     /// None if there is nothing newer.
     pub fn look(&self) -> Result<Option<String>, String> {
@@ -608,12 +615,12 @@ impl Program {
     /// the program that has to go on in place of this one. `args` are those that this one was started with.
     /// The new one has to start with them, else the old one stays.
     pub fn stay_new(&self, install: bool, args: &[OsString]) -> PathBuf {
-        let mut said = String::new();
+        let (mut said, mut failed) = (String::new(), None);
         loop {
-            if let Ok(Some(version)) = self.look() {
+            if let Some(version) = self.look().ok().flatten().filter(|version| !rests(&failed, version, Instant::now())) {
                 let news = format!("Version {version} is out, and this is {}. What is new in it: {}", self.version, self.page(&version));
                 let by_hand = format!("To get it, run: {} update\nThen start the server again.", self.name);
-                let done = if install && may_replace_itself() { self.replace(&version, args) } else { Err(by_hand) };
+                let done = if install && may_replace_itself() { self.replace(&version, args).inspect_err(|_| failed = Some((version.clone(), Instant::now()))) } else { Err(by_hand) };
                 let text = match done {
                     Ok(program) => {
                         println!("\n{news}\nIt is installed, and the server starts again with it. The one before is in the folder {OLD}.");
@@ -657,6 +664,14 @@ impl Program {
 mod tests {
     use super::*;
     use std::io::Read;
+
+    #[test]
+    fn a_version_that_failed_is_not_downloaded_every_time() {
+        let now = Instant::now();
+        let failed = Some(("0.9.1".to_string(), now));
+        assert!(rests(&failed, "0.9.1", now + AGAIN) && rests(&failed, "0.9.1", now + REST - AGAIN));
+        assert!(!rests(&failed, "0.9.1", now + REST) && !rests(&failed, "0.9.2", now + AGAIN) && !rests(&None, "0.9.1", now));
+    }
 
     #[test]
     fn only_newer_versions_count() {

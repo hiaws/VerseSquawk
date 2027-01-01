@@ -156,7 +156,7 @@ For a server that others can reach, or only those whom you give its code (`--pri
 
 ## Updates
 
-The client asks GitHub every 15 minutes whether there is a newer version, and the server every 6 hours. GitHub sees your internet address then, and nothing else about you. You can switch it off: in the client's settings, for the server with `--no-update-check`.
+The client and the server ask GitHub every 15 minutes whether there is a newer version. GitHub sees your internet address then, and nothing else about you. You can switch it off: in the client's settings, for the server with `--no-update-check`.
 
 Nothing is installed without a signature by one of the project's own keys, and GitHub has none of them. So the GitHub account alone is not enough to send you a program. In the client nothing is installed by itself: you click *Update now*, and it takes the whole `.zip`. **The server installs new versions by itself** and starts again with them. With `--no-auto-update` it only tells you. The server has versions and releases of its own, because it changes less often. In the [list of releases](https://github.com/hiaws/VerseSquawk/releases) they are called *Verseband server*. To install one by hand, as you have to with 0.7.0, run this and then start the server again:
 

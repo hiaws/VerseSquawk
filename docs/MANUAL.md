@@ -344,12 +344,13 @@ many knocks at a squad or too much data are refused as well.
   nobody can open them again and again.
 - If more than 256 MB wait for connections that do not take them, the address with the most of it loses connections. Who keeps up is not affected.
 
-**Updates:** The server keeps itself up to date. It asks GitHub at the start and every six hours. If there is a newer server, it
+**Updates:** The server keeps itself up to date. It asks GitHub at the start and every 15 minutes. If there is a newer server, it
 downloads it, puts it in its own place and starts again with the same settings. Players lose the connection for some seconds and
 come back by themselves, and squads go on.
 
 - It takes only versions that are signed with one of the project's own keys as a server. Before that it tries whether the new one starts with
-  your settings. If anything is wrong, the old one goes on and says why. The version before stays in the folder `old-version`.
+  your settings. If anything is wrong, the old one goes on, says why and tries it again after six hours. The version
+  before stays in the folder `old-version`.
 - `--no-auto-update` only tells you. `verseband-server update` then gets the new version for the next start. With
   `--no-update-check` it does not even ask GitHub.
 - It has to be allowed to write to the folder that it is in. In a container, mount that folder so that the server's user can write to it. If it

@@ -28,7 +28,7 @@ const USAGE: &str = "usage: verseband-server [--listen 127.0.0.1:8470] [--addres
   --home        where to keep the certificate
   --no-auto-update   only say when there is a newer version. Otherwise the server gets it by itself, if it
                 is signed, and starts again with it. Squads go on after that
-  --no-update-check  do not even ask GitHub, which it otherwise does at the start and every six hours
+  --no-update-check  do not even ask GitHub, which it otherwise does at the start and every 15 minutes
 
   new-code      makes the code of a private server worthless. At the next start it has a new one, which
                 everybody needs who is to stay

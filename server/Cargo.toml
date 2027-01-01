@@ -1,6 +1,6 @@
 [package]
 name = "verseband-server"
-version = "0.10.0" # its own: it can stay behind the client's, or be ahead
+version = "0.10.2" # its own: it can stay behind the client's, or be ahead
 edition = "2021"
 rust-version = "1.94"
 description = "Passes on sealed messages between Verseband clients. It cannot read them. Unofficial prototype."
