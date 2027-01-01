@@ -236,6 +236,32 @@ def last():
     sleep(0.5)
     a.shot("last-2-ask")
     ok("the choice was kept", a.js("cols.stations.want.place"))
+    bar = {"is": "update", "title": "Update available", "text": "Verseband 9.9.9 is out.", "yes": "Update now", "no": "Download page", "watch": True, "note": "", "mine": "0.1.0"}
+    a.js(f"receive({json.dumps(bar)})")
+    sleep(0.3)
+    free = "(e=>{const r=e.getBoundingClientRect();return [[.1,.5],[.5,.1],[.5,.5],[.5,.9],[.9,.5]].every(([x,y])=>e.contains(document.elementFromPoint(r.left+x*r.width,r.top+y*r.height)))})"
+    for width, height in ((860, 870), (640, 480), (1600, 900)):
+        size(a, width, height)
+        sleep(0.3)
+        ok(f"an update can be had before the answer, {width}", a.js(f"['news','news-yes','news-no'].every(i=>{free}($(i)))&&s.sheets.includes('last')"))
+        ok(f"and the sheet begins below it, {width}", a.js("$('last').getBoundingClientRect().top>=$('news').getBoundingClientRect().bottom"))
+        a.shot(f"last-2-update-{width}")
+    size(a, 860, 870)
+    sleep(0.3)
+    a.js("window.clicks=0;$('news-yes').onclick=()=>clicks++;0")  # not the real one, which would ask GitHub
+    a.click("#news-yes")
+    ok("and the click counts", a.js("clicks") == 1, a.js("clicks"))
+    bar["text"] = ""
+    a.js(f"receive({json.dumps(bar)})")
+    sleep(0.3)
+    ok("without it, all as before", a.js("$('veil').getBoundingClientRect().top") <= 97, a.js("$('veil').getBoundingClientRect().top"))
+    # An update from here starts the program again, and then the question has to come again.
+    a.js("$('close').click();0")
+    a.p.wait(15)
+    next_ports()
+    a = win(0)
+    ok("closed without an answer, it asks again", a.until("s.sheets.includes('last')", 10), words(a))
+    sleep(0.5)
     hold(a, 1.5, "#last-go")
     sleep(0.5)
     ok("on as last time", a.until("cols.tacnet.state==='live'&&cols.stations.state==='live'", 10), words(a))

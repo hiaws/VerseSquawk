@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10.1
+
+- **You can update right at the start.** The bar with *Update now* was covered while Verseband asked *As last time?*, so you had to answer first. Now it stays free, also above every
+  other sheet. After the update, you are asked again.
+
+The server stays at 0.10.0.
+
 ## 0.10.0
 
 **The second preview of 1.0.** It works together with 0.9.0, on servers of both versions, so everybody can update when they like. What needs this version

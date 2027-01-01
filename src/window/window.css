@@ -171,7 +171,7 @@ body[data-air=on] #title { color: var(--lit); } body[data-air=wait] #title { col
 .lit { animation: lit .5s ease-out; }
 
 /* Sheets */
-#veil { position: absolute; z-index: 20; inset: 96px 0 0; padding: 20px 12px; display: flex; justify-content: center; align-items: safe center; overflow-y: auto; background: rgba(5, 5, 6, .74); }
+#veil { position: absolute; z-index: 20; inset: var(--under-news, 96px) 0 0; padding: 20px 12px; display: flex; justify-content: center; align-items: safe center; overflow-y: auto; background: rgba(5, 5, 6, .74); }
 .sheet { display: none; width: 600px; max-width: 100%; margin: auto; background: var(--bg); border: 1px solid var(--frame); box-shadow: 0 16px 60px #000; } .sheet.on { display: block; } .sheet.narrow { width: 500px; } #agree, #last { width: 700px; }
 .sheet .head, .bar { display: flex; align-items: center; gap: 12px; min-height: 38px; padding: 0 6px 0 12px; background: var(--head); } .sheet .head h2, .bar h2 { flex: 1; font-size: 17px; } .bar h2 { font-size: 15px; } .sheet .head .key, .bar .key { height: 28px; font-size: 13px; }
 .inside { padding: 16px 18px 18px; display: flex; flex-direction: column; gap: 14px; }

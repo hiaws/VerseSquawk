@@ -786,6 +786,8 @@ function sounds(place) {
   place.querySelector('input').oninput = (e) => volume(+e.target.value, +e.target.value === 0); place.querySelector('input').onchange = () => Sound.play('relay', .8);
   place.querySelector('.mute').onclick = () => { volume(s.level || 25, !s.muted); Sound.play('relay', .8); };
 }
+// A sheet leaves the bar of an update free, so that nobody has to close it first. In the dock there is none.
+new ResizeObserver(() => { const { height, bottom } = $('news').getBoundingClientRect(); if (height) body.style.setProperty('--under-news', `${bottom}px`); else body.style.removeProperty('--under-news'); }).observe($('news'));
 $('news-yes').onclick = () => tell('update', { yes: true }); $('news-no').onclick = () => tell('update', { yes: false });
 function render() { within(front, draw); }
 function draw() {
