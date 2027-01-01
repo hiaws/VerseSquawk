@@ -22,9 +22,13 @@ BROWSER = (
 )
 
 
+def is_admin():
+    return bool(ctypes.windll.shell32.IsUserAnAdmin())
+
+
 def takes_it():
     """With administrator rights WebView2 ignores the environment, and takes this only from a policy of the computer."""
-    if not ctypes.windll.shell32.IsUserAnAdmin():
+    if not is_admin():
         return True
     try:
         with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments") as k:

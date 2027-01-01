@@ -34,7 +34,7 @@ jobs:
         env:
           PYTHONPATH: tests/window
       - name: Test
-        run: python tests/window/run.py --jobs 2 --pictures pictures ($env:TESTS -split ' ' -ne '')
+        run: python tests/window/run.py --visible --jobs 2 --pictures pictures ($env:TESTS -split ' ' -ne '')
         env:
           TESTS: ${{ inputs.tests }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

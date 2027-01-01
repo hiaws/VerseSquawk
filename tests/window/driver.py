@@ -106,7 +106,7 @@ def poll(is_so, seconds):
 class Page:
     """The page in the window, over the DevTools protocol. The browser part picks the port and writes it into the file `told`."""
 
-    def __init__(self, p, told):
+    def __init__(self, p, told, says):
         self.n, self.events, self.rest = 0, [], b""
         end = time.time() + 40
         while True:
@@ -116,7 +116,7 @@ class Page:
                 path = next(one for one in found if one["type"] == "page")["webSocketDebuggerUrl"].split(str(port), 1)[1]
                 break
             except (OSError, StopIteration, ValueError, IndexError):
-                assert p.poll() is None, f"the window ended by itself, with {p.returncode}"
+                assert p.poll() is None, f"the window ended by itself, with {p.returncode}: {says.read_text('utf-8', 'replace')}"
                 assert time.time() < end, "the window did not open" if told.exists() else "the window did not open, or gave no debugging port"
                 sleep(0.15)
         self.line = socket.create_connection(("127.0.0.1", port))
@@ -129,6 +129,8 @@ class Page:
         self.call("Runtime.enable")
         self.call("Log.enable")
         self.call("Emulation.setFocusEmulationEnabled", enabled=True)
+        # Windows Server has them off, and then the window shows none.
+        self.call("Emulation.setEmulatedMedia", features=[{"name": "prefers-reduced-motion", "value": "no-preference"}])
 
     def take(self, n):
         while len(self.rest) < n:
@@ -273,9 +275,11 @@ def win(n, home=None, line=None, gport=None, program=None, more=()):
     (browser / "DevToolsActivePort").unlink(missing_ok=True)
     env = {**os.environ, "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": desktop.BROWSER}
     options = ["--no-update-check", "--home", home, "--api-port", api_port(n), "--game", folder, "--game-port", gport or G, *more]
-    p = subprocess.Popen([str(one) for one in (program or WINDOW, *options)], env=env)
+    says = T / f"window{n}.txt"
+    with open(says, "wb") as out:
+        p = subprocess.Popen([str(one) for one in (program or WINDOW, *options)], env=env, stderr=out)
     procs.append(p)
-    a = Page(p, browser / "DevToolsActivePort")
+    a = Page(p, browser / "DevToolsActivePort", says)
     assert a.until("document.readyState==='complete'&&typeof s!=='undefined'&&!!Sound.takes.slam", 20), "the page did not load"
     sleep(0.3)
     size(a, 860, 870)

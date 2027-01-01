@@ -8,7 +8,8 @@ It needs Windows with WebView2, and the package in requirements.txt. Nearly all 
 hear nothing, and can go on with what you do. The player's own profile and game are left alone.
 
 Two tests watch the taskbar, which only the desktop that you see has. They come last, together, and for less than a minute
-their windows come in front of yours. --unseen leaves them out.
+their windows come in front of yours. --unseen leaves them out. With administrator rights the window does not open on a
+desktop of its own, so then it needs --visible, which has all of them in front of you.
 """
 
 import argparse
@@ -83,6 +84,7 @@ def main():
     ap.add_argument("--pictures", type=Path, metavar="FOLDER", help="save pictures of the window there")
     ap.add_argument("--old", type=Path, metavar="FOLDER", help="with the three programs of the released 0.9.0: also the tests with these")
     ap.add_argument("--unseen", action="store_true", help="without the two tests at the end that you see")
+    ap.add_argument("--visible", action="store_true", help="all on the desktop that you see: for a computer where nobody works")
     ap.add_argument("--programs", type=Path, metavar="FOLDER", help="test the three programs in there, such as a release, and build none")
     ap.add_argument("--no-build", action="store_true", help="take the programs as they were built last")
     ap.add_argument("--verbose", action="store_true", help="show all that the tests say")
@@ -102,14 +104,17 @@ def main():
     if old := [name for name in names if known[name][0] == "older" and not options.old]:
         ap.error(f"{', '.join(old)}: only with --old FOLDER")
     if not desktop.takes_it():
-        ap.error("start it without administrator rights: with these the window cannot be tested, see window.yml")
+        ap.error("start it without administrator rights. With these it needs a policy, see window.yml")
+    if desktop.is_admin() and not options.visible:
+        ap.error("start it without administrator rights, or with --visible")
     if not options.no_build and not options.programs:
         for more in (["--bins"], ["--manifest-path", "server/Cargo.toml"]):
             if subprocess.run(["cargo", "build", "--locked", *more], cwd=ROOT).returncode:
                 return 1
 
-    hidden = f"verseband-tests-{os.getpid()}"
-    desktop.create(hidden)
+    hidden = desktop.current() if options.visible else f"verseband-tests-{os.getpid()}"
+    if not options.visible:
+        desktop.create(hidden)
     began, bad = time.monotonic(), []
     for group, where in ((unseen, hidden), (seen, desktop.current())):
         if group is seen and seen:
