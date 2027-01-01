@@ -23,6 +23,13 @@ ul { list-style: none; }
 /* The highlights: who needs help, and who has just come. */
 .row.hot { background: color-mix(in srgb, var(--alarm) max(var(--ground), 72%), transparent); color: #fff; text-shadow: 0 0 3px #000; } .row.hot small { opacity: 1; font-weight: 600; } .row.hot .how span { color: #fff; }
 .row.hot .full { stop-color: #fff; } .row.hot::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 3px; background: var(--bad); animation: beat 1.6s steps(6) infinite; } @keyframes beat { 50% { opacity: .25; } }
+/* Down, but not dead: the flat line. Whoever has just gone down lights up three times. */
+.flatline { overflow: visible; fill: none; stroke: #fff; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; } .flatline .trace { opacity: .38; }
+.flatline .light { stroke-dasharray: 26 200; animation: flatline 2.4s steps(40) infinite; } .still .flatline .light { stroke-dasharray: none; } @keyframes flatline { from { stroke-dashoffset: 26; } 75%, to { stroke-dashoffset: -100; } }
+.how .flatline { width: 60px; height: 20px; }
+.row .aid { font-weight: 800; letter-spacing: .06em; animation: aid 1s steps(1) infinite; } @keyframes aid { 50% { opacity: .12; } }
+.row.hot .sign { opacity: 1; }
+.row.fell { animation: fell 1.2s ease-out 3; } @keyframes fell { 0% { background: #ff5a3c; box-shadow: inset 0 0 0 2px #fff; } 100% { box-shadow: inset 0 0 0 2px transparent; } }
 .still *, .still *::before { animation: none !important; }
 .row.new { animation: come 5s ease-out; } @keyframes come { 0% { opacity: 0; box-shadow: inset 3px 0 var(--accent); } 12%, 75% { opacity: 1; box-shadow: inset 3px 0 var(--accent); } 100% { box-shadow: inset 3px 0 transparent; } }
 @media (prefers-reduced-motion: reduce) { .row.new { animation: none; } }

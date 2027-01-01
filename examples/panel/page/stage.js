@@ -105,13 +105,13 @@ function table(g, width, height, now) {
 }
 
 function heartbeat(g, width, height, now) {
-  const hp = stage.me.condition?.hp ?? 100, dead = stage.me.status === 'dead' || hp <= 0, { accent, bad } = stage.colours, middle = height * .56, beat = width / (hp < 35 ? 3.6 : 2.4);
-  const wave = (x) => { const t = (x % beat) / beat, bump = (at, wide, high) => high * Math.exp(-(((t - at) / wide) ** 2)); return dead ? 0 : bump(.3, .035, .13) - bump(.41, .012, .16) + bump(.45, .014, 1) - bump(.49, .014, .3) + bump(.66, .05, .2); };
+  const hp = stage.me.condition?.hp ?? 100, down = stage.me.status === 'downed', dead = stage.me.status === 'dead' || hp <= 0 && !down, { accent, bad } = stage.colours, middle = height * .56, beat = width / (hp < 35 ? 3.6 : 2.4);
+  const wave = (x) => { const t = (x % beat) / beat, bump = (at, wide, high) => high * Math.exp(-(((t - at) / wide) ** 2)); return dead ? 0 : (down ? .3 : 1) * (bump(.3, .035, .13) - bump(.41, .012, .16) + bump(.45, .014, 1) - bump(.49, .014, .3) + bump(.66, .05, .2)); };
   g.strokeStyle = accent; g.lineWidth = 1; g.globalAlpha = .1; g.beginPath();
   for (let x = .5; x < width; x += 14) { g.moveTo(x, 0); g.lineTo(x, height); } for (let y = .5; y < height; y += 14) { g.moveTo(0, y); g.lineTo(width, y); } g.stroke();
   // The light runs to the right, and what it leaves behind fades.
   const head = stage.still ? width : now / 1000 * width / 3.2 % width, STEPS = 24;
-  g.strokeStyle = hp < 35 ? bad : accent;
+  g.strokeStyle = hp < 35 || down ? bad : accent;
   for (let step = 0; step < STEPS; step++) {
     const old = step / STEPS; g.globalAlpha = stage.still ? .9 : (1 - old) ** 1.4; g.lineWidth = 2;
     const right = head - old * width, left = right - width / STEPS; g.beginPath(); let pen = false, before = 0;

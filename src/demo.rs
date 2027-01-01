@@ -83,7 +83,7 @@ fn fighter(t: u64, name: &str, role: Role) -> Beacon {
     let mut craft = craft(hull, &shields, if t < 20 { Mode::Nav } else { Mode::Scm });
     craft.decoys = Some(24 - u16::from(t >= 30) * 4);
     if hull < 60 { craft.warnings = vec![System::Shields, System::Power] }
-    somebody(name, Some("Drake Cutlass Black"), Some("Stanton > Crusader > Yela"), Status::Flying, Condition { hp: Some(if t < 60 { slide(t, 50, 60, 100, 71) } else { slide(t, 60, 88, 71, 100) }), role: Some(role), alert, craft: Some(craft) })
+    somebody(name, Some("Drake Cutlass Black"), Some("Stanton System > Stanton > Crusader > Yela"), Status::Flying, Condition { hp: Some(if t < 60 { slide(t, 50, 60, 100, 71) } else { slide(t, 60, 88, 71, 100) }), role: Some(role), alert, craft: Some(craft) })
 }
 
 /// Walks, floats, goes down, is dead, and starts again.
@@ -91,14 +91,14 @@ fn walker(t: u64, name: &str) -> Beacon {
     let t = t % 120;
     let (status, hp) = match t { 0..=39 => (Status::OnFoot, 100), 40..=69 => (Status::Eva, 100), 70..=84 => (Status::OnFoot, slide(t, 70, 84, 100, 8)), 85..=99 => (Status::Downed, 5), 100..=109 => (Status::Dead, 0), _ => (Status::OnFoot, 100) };
     let alert = (70..85).contains(&t).then_some(Alert::Damage);
-    somebody(name, None, Some("Pyro > Ruin Station"), status, Condition { hp: Some(hp), alert, ..Condition::default() })
+    somebody(name, None, Some("Pyro System > Pyro > Ruin Station"), status, Condition { hp: Some(hp), alert, ..Condition::default() })
 }
 
 /// Flies, jumps with a destination and a countdown, and lands.
 fn traveller(t: u64, name: &str) -> Beacon {
     let t = t % 120;
-    let (from, to) = ("Stanton > microTech > New Babbage", "Stanton > Hurston > Everus Harbor");
-    let (status, place) = match t { 0..=19 => (Status::Flying, from), 20..=89 => (Status::Quantum, "Stanton"), _ => (Status::Landed, to) };
+    let (from, to) = ("Stanton System > Stanton > microTech > New Babbage", "Stanton System > Stanton > Hurston > Everus Harbor");
+    let (status, place) = match t { 0..=19 => (Status::Flying, from), 20..=89 => (Status::Quantum, "Stanton System > Stanton"), _ => (Status::Landed, to) };
     let mut craft = craft(100, &[100, 100], Mode::Nav);
     craft.quantum = Some(slide(t, 20, 89, 90, 40));
     if status == Status::Quantum { (craft.destination, craft.eta_s) = (Some("Everus Harbor".into()), Some((90 - t as u32).div_ceil(10) * 10)) }
@@ -117,8 +117,8 @@ fn only(name: &str, place: Option<&str>) -> Beacon {
 const NAMES: [&str; 15] = ["Anchor", "Birch", "Cobalt", "Drift", "Echo", "Flint", "Gale", "Hazel", "Iron", "Juniper", "Kestrel", "Lynx", "Mica", "Needle", "Opal"];
 const SHIPS: [&str; 6] = ["Aegis Gladius", "Anvil Arrow", "RSI Constellation Andromeda", "Crusader C1 Spirit", "MISC Prospector", "Origin 325a"];
 /// Where the made-up player is.
-const HOME: &str = "Stanton > Hurston > Lorville";
-const PLACES: [&str; 5] = ["Stanton > Crusader > Orison", "Stanton > ArcCorp > Area18", "Stanton > Hurston > Lorville", "Pyro > Ruin Station", "Stanton > microTech > New Babbage"];
+const HOME: &str = "Stanton System > Stanton > Hurston > Lorville";
+const PLACES: [&str; 5] = ["Stanton System > Stanton > Crusader > Orison", "Stanton System > Stanton > ArcCorp > Area18", "Stanton System > Stanton > Hurston > Lorville", "Pyro System > Pyro > Ruin Station", "Stanton System > Stanton > microTech > New Babbage"];
 
 const INTENTS: [Option<(Option<Call>, Option<Activity>)>; 7] = [
     Some((Some(Call::Lfg), Some(Activity::Mining))), None, Some((Some(Call::Lfm), Some(Activity::HeavyMission))), Some((None, Some(Activity::Hauling))),
@@ -214,8 +214,8 @@ impl Demo {
             let friend = Some(format!("Demo friend {name}"));
             let part = match i {
                 0 => fighter(t, &name, Role::Pilot),
-                1 => landed(&name, "RSI Zeus Mk II ES", "Pyro > Bloom > Orbituary"),
-                2 => landed(&name, "Origin 300i", "Stanton > Hurston > Lorville"),
+                1 => landed(&name, "RSI Zeus Mk II ES", "Pyro System > Pyro > Bloom > Orbituary"),
+                2 => landed(&name, "Origin 300i", "Stanton System > Stanton > Hurston > Lorville"),
                 _ => act(variety, t, who, &name),
             };
             let beacon = Beacon { handle: Some(format!("Demo_{}", name.replace(' ', "_"))), ..say(part, who, &name) };
@@ -234,7 +234,7 @@ impl Demo {
                 1 => walker(t, &name),
                 2 => traveller(t, &name),
                 3 => only("Demo Ember", None), // shares only the callsign
-                4 => landed(&name, "Argo RAFT", "Stanton > ArcCorp > Area18"),
+                4 => landed(&name, "Argo RAFT", "Stanton System > Stanton > ArcCorp > Area18"),
                 _ => act(variety, t, who, &name),
             };
             // Loses the connection, is gone, and comes back with another id.
@@ -245,7 +245,7 @@ impl Demo {
         for i in 0..strangers {
             let place = PLACES[usize::from(i) % PLACES.len()];
             let beacon = match i {
-                0 => only("Demo Onyx", Some("Stanton > Crusader > Seraphim Station")),
+                0 => only("Demo Onyx", Some("Stanton System > Stanton > Crusader > Seraphim Station")),
                 _ if i % 4 == 1 => Beacon::default(), // somebody is there, and that is all
                 _ => only(&format!("Demo {}", name(usize::from(i) + 7)), (i % 2 == 0).then_some(place)),
             };

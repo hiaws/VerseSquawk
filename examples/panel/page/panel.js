@@ -72,6 +72,14 @@ const arc = (from, to) => { const at = (a) => `${(50 + 45 * Math.sin(a)).toFixed
 /// The ship inside its shield. The hull drains from the ship, and is the number. On foot, all of it is the health.
 function ring(who) {
   const { hp, craft } = who.condition ?? {}, inShip = craft?.hull != null, value = inShip ? craft.hull : hp;
+  // Down or dead: that says more than any number.
+  if (isDown(who) || isDead(who)) {
+    const e = draw('svg', { viewBox: '0 0 100 100', class: 'ring bad', role: 'img', 'aria-label': trouble(who) }, draw('path', { class: 'back', d: arc(0, 2 * Math.PI - .001) }));
+    if (isDead(who)) { e.append(draw('path', { class: 'person', transform: 'translate(22 21) scale(2.33)', d: SYMBOLS.skull })); return e; }
+    if (hp > 0) e.append(draw('path', { class: 'front bad', d: arc(0, 2 * Math.PI * Math.min(hp, 99.9) / 100) }));
+    e.append(flatline({ x: 14, y: 28, width: 72, height: 24 }), draw('text', { x: 50, y: 78, class: 'aid' }, 'AID'));
+    return e;
+  }
   if (value == null) return who.ship ? draw('svg', { viewBox: '0 0 100 100', class: 'ring' }, draw('g', { transform: 'translate(18 18) scale(.0625)' }, ...silhouette(who.ship))) : null;
   const sides = inShip ? sidesOf(craft.shields ?? []) : [{ middle: Math.PI, half: Math.PI - .001, value: hp }], e = draw('svg', { viewBox: '0 0 100 100', class: `ring ${tone(value)}`, role: 'img' });
   if (!sides.length) e.append(draw('path', { class: 'back', d: arc(0, 2 * Math.PI - .001) }));
@@ -86,7 +94,7 @@ function ring(who) {
   e.setAttribute('aria-label', inShip ? `Hull ${value} %` + (craft.shields?.length ? `, shields ${craft.shields.join(', ')} %` : '') : `Health ${value} %`);
   return e;
 }
-const DOING = { landed: 'gear', 'quantum travel': 'quantum', flying: 'engine', downed: 'lifesupport', dead: 'lifesupport' };
+const DOING = { landed: 'gear', 'quantum travel': 'quantum', flying: 'engine', dead: 'skull' };
 const BROKEN = { shields: 'shield', weapons: 'gun', cooling: 'cooler', thrusters: 'engine', power: 'power', quantum: 'quantum', radar: 'radar' };
 /// A bar of small blocks. Fuel is only worth a look when it runs low.
 function gauge(name, symbol, value) {
@@ -96,22 +104,22 @@ function gauge(name, symbol, value) {
 }
 function card(who) {
   const { condition, status } = who, craft = condition?.craft, urgent = trouble(who), dial = ring(who);
-  const doing = [status && first(status) !== urgent && first(status), condition?.role && condition.role !== 'unknown' && condition.role, craft?.mode && craft.mode !== 'unknown' && craft.mode].filter(Boolean).join(', ');
+  const doing = [status && !isDown(who) && !isDead(who) && first(status), condition?.role && condition.role !== 'unknown' && condition.role, craft?.mode && craft.mode !== 'unknown' && craft.mode].filter(Boolean).join(', ');
   const jump = craft?.destination && `To ${craft.destination}` + (craft.eta_s ? `, ${craft.eta_s} s` : ''), broken = craft?.warnings?.filter((one) => one !== 'unknown') ?? [];
   const text = make('div', '', make('h4', '', who.name, who.lead ? make('small', '', ' Leader') : ''));
   const line = (what, look, symbol) => { if (what) text.append(make('p', look, symbol && sign(symbol), what)); };
-  line(urgent, 'alert', 'warning'); line(who.ship, 'ship'); line(who.lost ? `Last seen ${ago(who.age_s)}` : jump || doing, '', !who.lost && (jump ? 'quantum' : DOING[status])); line(who.place && place(who.place)); line(!who.lost && who.late_s > 0 && `Delayed by ${ago(who.late_s)}`, 'alert'); line(urgent !== 'Needs help' && wish(who.intent), 'wish'); line(who.note, 'alert');
+  line(urgent, 'alert', signOf(who)); line(who.ship, 'ship'); line(who.lost ? `Last seen ${ago(who.age_s)}` : jump || doing, '', !who.lost && (jump ? 'quantum' : DOING[status])); line(who.place && place(who.place)); line(!who.lost && who.late_s > 0 && `Delayed by ${ago(who.late_s)}`, 'alert'); line(urgent !== 'Needs help' && wish(who.intent), 'wish'); line(who.note, 'alert');
   if (!urgent && !who.ship && !who.place && !doing && !wish(who.intent)) line('Shares only the name');
   if (broken.length) text.append(make('p', 'broken', ...broken.map((one) => make('span', '', sign(BROKEN[one]), first(readable(one))))));
   const tanks = [['Fuel', 'fuel', craft?.hydrogen], ['Quantum', 'quantum', craft?.quantum]].filter(([, , full]) => full != null);
   if (tanks.length) text.append(make('div', 'tanks', ...tanks.map((one) => gauge(...one))));
-  return make('article', ['card', dial ? '' : 'bare-one', urgent ? 'hot' : '', who.lost ? 'lost' : ''].join(' '), dial, text);
+  return make('article', ['card', dial ? '' : 'bare-one', urgent ? 'hot' : '', fell(who) ? 'fell' : '', who.lost ? 'lost' : ''].join(' '), dial, text);
 }
 // The same person keeps the same card until something about them changes. Who has just come and who was just hit light up.
 const cards = new Map(), health = (who) => who.condition?.craft?.hull ?? who.condition?.hp ?? null;
 let greeted = false;
 function cardOf(who) {
-  const old = cards.get(who.id), now = JSON.stringify({ ...who, age_s: who.lost ? ago(who.age_s) : 0 });
+  const old = cards.get(who.id), now = JSON.stringify({ ...who, age_s: who.lost ? ago(who.age_s) : 0, dead: isDead(who) });
   if (old?.now === now) return old.e;
   const e = card(who), hull = health(who);
   if (!old && greeted) e.classList.add('new');
@@ -128,7 +136,7 @@ function fill(parent, all) {
 // ---- everybody
 
 const groupOf = (who) => who.group ? 'Squad' : who.friend ? 'Friends' : 'Strangers';
-const areaOf = (who) => who.place ? who.place.split(' > ').slice(0, 2).reverse().join(', ') : 'Place not shared';
+const areaOf = (who) => who.place ? partsOf(who.place).slice(0, 2).reverse().join(', ') : 'Place not shared';
 function groups(all) {
   const found = new Map(mine.by === 'who' ? ['Squad', 'Friends', 'Strangers'].map((name) => [name, []]) : []);
   for (const who of all) { const name = mine.by === 'who' ? groupOf(who) : areaOf(who); if (!found.has(name)) found.set(name, []); found.get(name).push(who); }
@@ -139,15 +147,16 @@ const NETS = { tacnet: 'Squad', iff: 'Friends', stations: 'Strangers' };
 let last = null;
 function show(all) {
   last = all;
+  watch(all.contacts);
   const { me, contacts, nets } = all, map = mine.by === 'map', there = contacts.filter((who) => !who.lost).length;
   if (me && (me.ship ?? '') !== myShip) { myShip = me.ship ?? ''; if (mine.theme === 'match') colour(); }
   $('notice').hidden = !!me; $('me').hidden = $('sort').hidden = !me; $('people').hidden = !me || map; $('map').hidden = !me || !map;
   document.body.classList.toggle('live', Object.values(nets).some((net) => net?.on_air));
   $('made-up').hidden = !all.demo; $('made-up').textContent = window.ipc ? 'Made-up players. Switch the demo off in Verseband to see the real ones.' : 'Sample data, to try the design in a browser. Start verseband-panel.exe for the real people.';
   $('title').textContent = me ? there ? `${there} online` : 'Nobody else' : 'Not connected'; $('tab-count').textContent = me ? there : '-';
-  const urgent = me ? contacts.filter((who) => (who.group || who.friend) && trouble(who)) : [];
+  const urgent = me ? contacts.filter((who) => (who.group || who.friend) && trouble(who)).sort((a, b) => urgency(b) - urgency(a)) : [];
   $('alarms').hidden = !urgent.length; $('tab').classList.toggle('hot', !!urgent.length);
-  $('alarms').replaceChildren(...urgent.slice(0, 3).map((who) => make('li', '', sign('warning'), make('b', '', who.name), ` ${trouble(who).toLowerCase()}` + (who.place ? `, ${place(who.place)}` : ''))), ...(urgent.length > 3 ? [make('li', '', `And ${urgent.length - 3} more`)] : []));
+  $('alarms').replaceChildren(...urgent.slice(0, 3).map((who) => make('li', isDown(who) ? 'down' : '', sign(signOf(who)), make('b', '', who.name), ` ${trouble(who).toLowerCase()}` + (who.place ? `, ${place(who.place)}` : ''))), ...(urgent.length > 3 ? [make('li', '', `And ${urgent.length - 3} more`)] : []));
   if (!me) { $('people').replaceChildren(); setStage(null); return notice('Your uplink is off', 'Start it in Verseband to see who is online.'); }
   const chips = Object.entries(NETS).map(([net, name]) => { const state = nets[net]; return make('span', 'net' + (!state?.on_air ? '' : state.connected ? ' on' : ' lost'), name); });
   const craft = me.condition?.craft, inShip = craft?.hull != null;

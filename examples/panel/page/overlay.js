@@ -8,6 +8,8 @@ const SHOWS = { help: (who) => (who.group || who.friend) && trouble(who), squad:
 const MOST = 12;
 
 function how(who) {
+  if (isDown(who)) return make('span', 'how', make('b', 'aid', 'AID'), flatline());
+  if (isDead(who)) return make('span', 'how');
   const { hp, craft } = who.condition ?? {}, value = craft?.hull ?? hp, e = make('span', 'how');
   if (value == null || who.lost) return e;
   const bar = (look, full) => { const i = make('i', `${look} ${tone(full)}`); i.style.setProperty('--full', full + '%'); return i; }, shields = craft?.hull != null ? shield(craft) : null;
@@ -15,28 +17,32 @@ function how(who) {
   return e;
 }
 /// Their ship from above, or a person.
-const icon = (who) => who.ship ? draw('svg', { viewBox: '0 0 1024 1024', class: 'icon' }, ...silhouette(who.ship, who.condition?.craft?.hull ?? 100)) : sign('person', 'icon');
+const icon = (who) => isDead(who) ? sign('skull', 'icon') : who.ship ? draw('svg', { viewBox: '0 0 1024 1024', class: 'icon' }, ...silhouette(who.ship, who.condition?.craft?.hull ?? 100)) : sign('person', 'icon');
 function line(who) {
-  const urgent = trouble(who), where = who.place && place(who.place).split(',')[0];
+  // Of somebody who is down, the blinking sign says it already.
+  const urgent = !isDown(who) && trouble(who), where = who.place && place(who.place).split(',')[0];
   if (who.lost && !urgent) return `Last seen ${ago(who.age_s)}`;
   const slow = !who.lost && who.late_s > 0 && `Delayed by ${ago(who.late_s)}`;
-  if (urgent || slow) return [urgent, where, slow].filter(Boolean).join(', ');
+  if (isDown(who) || urgent || slow) return [urgent, where, slow].filter(Boolean).join(', ');
   return (set.detail === 'ship' ? who.ship : set.detail === 'place' ? where : '') || '';
 }
 
 const rows = new Map(); // the same person keeps the same row, so that nothing starts over every second
 function show(all) {
   last = all;
+  watch(all?.contacts ?? []);
   const on = !!all?.me, those = on ? all.contacts.filter(SHOWS[set.show] ?? SHOWS.friends) : [];
   // Who needs help comes first. The others stay in the order of the API, which is by name.
-  those.sort((a, b) => !!trouble(b) - !!trouble(a));
+  those.sort((a, b) => urgency(b) - urgency(a));
   const shown = those.slice(0, MOST), ids = new Set(shown.map((who) => who.id));
   for (const id of rows.keys()) if (!ids.has(id)) { rows.get(id).remove(); rows.delete(id); }
   shown.forEach((who, i) => {
     let row = rows.get(who.id);
     if (!row) { row = make('li', known && !known.has(who.id) ? 'row new' : 'row'); rows.set(who.id, row); }
-    row.classList.toggle('hot', !!trouble(who)); row.classList.toggle('lost', who.lost);
-    row.replaceChildren(icon(who), make('b', '', who.name), how(who), make('small', '', line(who)));
+    row.classList.toggle('hot', !!trouble(who)); row.classList.toggle('lost', who.lost); row.classList.toggle('fell', fell(who));
+    // What has not changed stays, or the flat line would start over every second.
+    const now = JSON.stringify([who.name, who.ship, who.status, who.condition, who.lost, line(who)]);
+    if (row.now !== now) { row.now = now; row.replaceChildren(icon(who), make('b', '', who.name), how(who), make('small', '', line(who))); }
     if ($('rows').children[i] !== row) $('rows').insertBefore(row, $('rows').children[i] ?? null);
   });
   // Who was there before is not new, also if they were not shown.

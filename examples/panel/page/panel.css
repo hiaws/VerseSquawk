@@ -15,7 +15,7 @@ h1, h2, h3, p, ul { margin: 0; padding: 0; font: inherit; list-style: none; }
 button { font: inherit; color: inherit; border: 0; padding: 0; background: none; cursor: pointer; }
 :focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
 svg { fill: none; stroke: currentColor; stroke-width: 1.5; }
-.bad { color: var(--bad); } .bad:empty { display: none; }
+.bad { color: var(--bad); } p.bad:empty { display: none; }
 
 .key { min-height: 36px; padding: 6px 14px; background: var(--key); font-size: 14px; font-weight: 600; clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 8px 100%, 0 calc(100% - 8px)); }
 .key:hover, .bare:hover { background: var(--line); }
@@ -55,6 +55,8 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.5; }
 #alarms { position: relative; display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); margin-bottom: 12px; padding-left: 12px; background: var(--alarm); color: var(--alarm-ink); } #alarms li { padding: 8px 12px; font-size: 14px; } #alarms b { font-weight: 700; } #alarms .sign { margin-right: 6px; }
 #alarms::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 8px; background: repeating-linear-gradient(135deg, var(--bad) 0 6px, transparent 6px 12px); animation: beat 1.8s steps(9) infinite; } @keyframes beat { 50% { opacity: .35; } }
 
+#alarms .down .sign { stroke-width: 2.4; }
+
 #sort { display: flex; gap: 4px; margin-bottom: 4px; }
 
 /* People */
@@ -77,6 +79,12 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.5; }
 .ring .back { stroke: var(--line); } .ring .front { stroke: var(--accent); } .ring .front.bad { stroke: var(--bad); } .ring .person { stroke: var(--tone); stroke-width: 1.8; }
 .shape { stroke: none; } .full { stop-color: var(--tone, var(--accent)); } .empty { stop-color: color-mix(in srgb, var(--ink) 26%, var(--card)); }
 .ring text { fill: var(--ink); stroke: none; font: 600 18px Oxanium, "Segoe UI", sans-serif; text-anchor: middle; } .ring.bad text { fill: var(--bad); }
+
+/* Down, but not dead: the flat line. Whoever has just gone down lights up three times. */
+.flatline { overflow: visible; fill: none; stroke: var(--bad); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; } .flatline .trace { opacity: .38; }
+.flatline .light { stroke-dasharray: 26 200; animation: flatline 2.4s steps(40) infinite; } .still .flatline .light { stroke-dasharray: none; } @keyframes flatline { from { stroke-dashoffset: 26; } 75%, to { stroke-dashoffset: -100; } }
+.ring .aid { font-weight: 800; animation: aid 1s steps(1) infinite; } @keyframes aid { 50% { opacity: .12; } }
+.card.fell { animation: fell 1.2s ease-out 3; } @keyframes fell { 0% { background: var(--bad); } }
 
 /* The map. What moves all the time moves in steps: a smooth light would keep the graphics card busy beside the game. */
 #map > svg { display: block; width: 100%; margin-top: 4px; stroke-width: 1; } #map > p { color: var(--dim); font-size: 14px; } .systems { display: flex; gap: 4px; margin-top: 10px; } .systems span { margin-left: 7px; opacity: .75; }

@@ -2,12 +2,15 @@
 // The map: a star system from above, seen at an angle, with everybody who shares their place. The distances are squeezed,
 // so that the inner planets have room.
 const FLAT = .66;
-/// Where a place is: the system, and the last part of its name that the map knows.
+/// Where a place is: the system, and the last part of its name that the map knows. The game is not strict with capital
+/// letters and hyphens, and can say only the beginning, "HUR L1". That counts if there is just one such place.
 function spotOf(text) {
-  const [system, ...parts] = (text ?? '').split(' > '), places = Object.hasOwn(SYSTEMS, system) ? SYSTEMS[system] : null;
+  const [first, ...parts] = partsOf(text), system = Object.keys(SYSTEMS).find((name) => same(name) === same(first)), places = SYSTEMS[system];
   if (!places) return null;
+  const names = Object.keys(places);
   for (const part of parts.reverse()) {
-    const name = Object.hasOwn(places, part) ? part : part.length > 3 ? Object.keys(places).find((known) => known.startsWith(part) || part.startsWith(known + ' ')) : null;
+    const short = same(part), alike = short.length > 3 ? names.filter((known) => same(known).startsWith(short) || part.startsWith(known + ' ')) : [];
+    const name = names.find((known) => same(known) === short) ?? (alike.length === 1 ? alike[0] : null);
     if (name) return { system, at: typeof places[name] === 'string' ? places[name] : name };
   }
   return { system, at: null };

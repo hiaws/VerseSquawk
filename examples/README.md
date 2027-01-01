@@ -13,6 +13,8 @@ Who is online, with ship, place, health, hull and shields. Who needs help stands
 
 - **You:** your ship turns on a table, with the sides of its shield around it. On foot, it is your heartbeat.
 - **Everybody else:** a ship in its shield. It empties as the hull goes down.
+- **Down, but not dead:** a flat line with a blinking *AID*, above all other trouble. It lights up three times when it happens.
+- **Dead:** a skull for 15 seconds. After that, it no longer counts as needing help.
 - **Map:** Stanton, Pyro and Nyx from above, with everybody who shares their place.
 
 In Verseband, open *Settings > Apps*, click *Download* and then *Start*. That is all: the panel needs no key then, and closes with
@@ -38,7 +40,8 @@ Credential Manager. *Forget the API key* in the panel, under *Colours*, removes 
 *The overlay, and its settings in the panel. All players are made up.*
 
 A short list over the game: who is there, and how their ship or health is. Whoever needs help comes first, in red, with what is wrong
-and where. With nobody to show, there is nothing on the screen.
+and where. Somebody who is down but can still be helped up is above all others, and lights up when they go down. With nobody to show, there is
+nothing on the screen.
 
 Open it with the *Overlay* button at the top of the panel. There you also choose who is in it, how much of the background can be seen,
 and its size. It has the colours of the panel. *Move it* lets you drag it. At all other times, every click goes through to the game.

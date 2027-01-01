@@ -22,15 +22,45 @@ const readable = (word) => word.replaceAll('_', ' ').replace('pvp', 'PvP');
 // A newer version may have more words than we know. Then the word itself is still readable.
 const wish = (of) => of && [of.call && (CALLS[of.call] ?? readable(of.call)), of.activity && readable(of.activity)].filter(Boolean).join(': ');
 const first = (text) => text.charAt(0).toUpperCase() + text.slice(1);
+// The game sends "Stanton System > Stanton > Crusader > Yela", where the second is the star. We need the system only once.
+const same = (text) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+function partsOf(text) {
+  const [first, ...rest] = (text ?? '').split(' > '), system = first.replace(/ system$/i, '');
+  return [system, ...(rest.length && same(rest[0]) === same(system) ? rest.slice(1) : rest)];
+}
 // "Stanton > Crusader > Yela": the last part says the most.
-const place = (text) => { const parts = text.split(' > '); return parts.length > 1 ? `${parts.at(-1)}, ${parts.at(-2)}` : text; };
+const place = (text) => { const parts = partsOf(text); return parts.length > 1 ? `${parts.at(-1)}, ${parts.at(-2)}` : parts[0]; };
 const ago = (s) => s < 60 ? `${s} s ago` : `${Math.floor(s / 60)} min ago`;
+
+// Since when somebody is how they are. The API only says how they are now.
+const since = new Map(), SKULL_MS = 15000, FELL_MS = 5000;
+/// Looks at everybody, before anything is drawn.
+function watch(people) {
+  const here = new Set(people.map((who) => who.id));
+  for (const id of since.keys()) if (!here.has(id)) since.delete(id);
+  for (const { id, status } of people) { const old = since.get(id); if (!old || old.status !== status) since.set(id, { status, at: Date.now(), seen: !!old }); }
+}
+const age = (who) => Date.now() - (since.get(who.id)?.at ?? Date.now());
+/// Can still be helped up.
+const isDown = (who) => !who.lost && who.status === 'downed';
+/// Has just died. After that it is no news any more, and nobody can help.
+const isDead = (who) => !who.lost && who.status === 'dead' && age(who) < SKULL_MS;
+/// Went down right now, while we were looking.
+const fell = (who) => isDown(who) && !!since.get(who.id)?.seen && age(who) < FELL_MS;
 
 /// What is urgent about somebody, or nothing.
 function trouble(who) {
   if (who.lost) return '';
-  if (who.status === 'downed') return 'Downed';
-  if (who.status === 'dead') return 'Dead';
+  if (isDown(who)) return 'Needs aid';
+  if (who.status === 'dead') return isDead(who) ? 'Dead' : '';
   if (who.condition?.alert && who.condition.alert !== 'unknown') return first(who.condition.alert);
   return who.intent?.call === 'needs_help' ? 'Needs help' : '';
+}
+/// Who can still be helped up comes first, then everybody else with trouble.
+const urgency = (who) => isDown(who) ? 2 : trouble(who) ? 1 : 0;
+const signOf = (who) => isDown(who) ? 'lifesupport' : isDead(who) ? 'skull' : 'warning';
+/// The last heartbeats, and then a flat line. A light runs along it. It is 60 wide and 20 high.
+function flatline(set) {
+  const d = 'M0 12h5l1.5-2 1.5 2h2l1.500-9 2.500 14 1.500-5h4l1.500-4 2 6 1.500-2H60';
+  return draw('svg', { viewBox: '0 0 60 20', class: 'flatline', ...set }, draw('path', { class: 'trace', d }), draw('path', { class: 'light', d, pathLength: 100 }));
 }
