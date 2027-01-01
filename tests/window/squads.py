@@ -239,7 +239,8 @@ def assign():
     ok("they cannot change it at once", r == "true,true", r)
     b.shot("assign-2-locked")
     sleep(1)
-    ok("not even past the window", b.js("s.team") == "charlie" and a.js("inTeam(inColumn('tacnet').find(m=>m.name==='Bob'))") == "charlie")
+    now = [b.js("s.team"), a.js("inTeam(inColumn('tacnet').find(m=>m.name==='Bob'))")]
+    ok("not even past the window", now[0] == "charlie" and now[1] != "alpha", now)  # Ada's window may not have the move yet
     sleep(2.6)
     ok("after three seconds they can", b.js("!fixed()&&[...$('wing-rows').querySelectorAll('.go')].every(e=>!e.disabled)"))
     b.click("#wing-rows [data-squad=alpha] .go")

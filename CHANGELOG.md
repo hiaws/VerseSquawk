@@ -1,6 +1,14 @@
 # Changelog
 
-## Not released yet
+## 0.10.0
+
+**The second preview of 1.0.** It works together with 0.9.0, on servers of both versions, so everybody can update when they like. What needs this version
+on both sides says so below. A server takes its new version by itself.
+
+**What changes without a click of yours:** your friends stay connected while the game is closed, you are in one squad at a time on all servers together, and on
+servers that are new to you, strangers see your status.
+
+**Squads**
 
 - **A wing: split up into squads.** Everybody with one squad code, up to 100 people, can go into squads with fixed names, Alpha to Juliett. Everybody picks
   their own with *Split up*, below the squad's list, and the leader can assign others. Your own squad is open with everything they send. The others are one line each:
@@ -11,56 +19,29 @@
 - **The lead can be handed over:** tick somebody in the wing manager, then *Make leader*. If the leader leaves or loses the connection, it goes to whoever has been there the longest
   of those who can assign, and only without any of them to whoever has been there the longest. Both need a server with this version. On an older one, it is always who has been there
   the longest.
-- **The keys of the servers show more.** The squad sign is on the one where your squad is. A heart with a number, such as +2, means that so many friends are online there who are not on the
-  server you look at. Point at it for their names.
+- **Icons for squads:** light fighters, bombers, on foot, mining, medical and 19 more, from a round menu like the one for the status. Who leads can set all of them,
+  everybody else that of their own squad.
 - **One squad at a time, on all servers together.** Before, each server could have one. If you join or start one on another server, you leave the first, and the window says so before you
   hold. That happens only once you are in the new one, so a wrong code costs you nothing.
 - **A squad with a stranger needs a number now,** as with friends. After the yes you both see six digits. Compare them by voice or in the game's chat, and both click *It is the same*. Only then the
   squad code goes out. Without it, a dishonest server could have put itself between the two of you and joined your squad. Both need this version. If somebody with an older one asks you, a message says so.
 - **Nobody can throw you out of your squad from its door any more.** Somebody who knew only the five public letters of a code could make a member's connection break again and again.
-- **You see when news are old.** If somebody's messages come 10 seconds later than before or more, *Delayed by 20 s* stands below the name, and from 35 seconds on *No signal*. Before, a server that held
-  them back could make somebody look healthy who had died two minutes ago. In the API, that is `late_s`.
-- **For those who run a server: harder to overload.** Connections that take nothing no longer push out others, one customer with IPv6 can no longer take all places, and key changes
-  of a squad have a limit of their own.
-- ***Near* means less than 1 Mm (1,000 km) now,** not 1 Gm. From there on you see the distance, such as *69 Mm* for a moon and its planet. In the API, `near` follows, and
-  `distance_gm` has three places below 1 Gm.
-- **Icons for squads:** light fighters, bombers, on foot, mining, medical and 19 more, from a round menu like the one for the status. Who leads can set all of them,
-  everybody else that of their own squad.
+
+**Friends**
+
+- **Friends stay connected without the game.** Start the uplink before the game, or close the game while it runs: your friends see your callsign, your
+  status and *Not in game*. When the game is there, they get the rest again. Friends with 0.9.0 see it, too. Squad and strangers wait 2 minutes as before.
+- **A friend in your squad sees everything you give them.** Until now, the values of the squad could hide those for friends. And for friends with values
+  of their own, one part of the condition that you had not given kept back hull, shields and health as well.
 - **Add a friend from the strangers** as from the squad: ask, accept, compare a number. They see your in-game name when you ask, you see theirs
   when they accept, and both hold a button for it. Both need this version.
 - **No more friend codes in the window.** *Add friend* lists everybody whom you can ask right now, from your squad and from the strangers. Your friends stay.
   The terminal still uses codes, because it cannot ask anybody.
-- **Mute a stranger from the menu of their name.** It replaces *Hide callsigns*, which hid the very names that you click to ask somebody. If you had them
-  hidden, they are shown again.
-- **Friends, squad and strangers are easy to tell apart.** Each has a colour, a sign and an edge of its own, in the lists, the news and under *Advanced*, with
-  every ship's colours. A friend in your squad has the friends' sign behind the name.
 - **You see who your friends are now.** Under the name from your list stand their callsign, if they have changed it, and their in-game name. A new one arrives within a second or two.
 - **Another in-game name makes you somebody else.** Verseband then stops all uplinks, gives you a new ID, and your friends list is empty. So nobody can tell that the
   two names belong together. Nothing goes out under the new name before that. Your callsign stays until you change it.
 - **Another callsign of a friend is a line in the news.** The names are not kept on your disk, only marks by which a change shows.
 - **Nobody is added without an in-game name.** Both must be known.
-- **Your callsign and status** are under *Outgoing* now.
-- **Friends stay connected without the game.** Start the uplink before the game, or close the game while it runs: your friends see your callsign, your
-  status and *Not in game*. When the game is there, they get the rest again. Friends with 0.9.0 see it, too. Squad and strangers wait 2 minutes as before.
-- **A friend in your squad sees everything you give them.** Until now, the values of the squad could hide those for friends. And for friends with values
-  of their own, one part of the condition that you had not given kept back hull, shields and health as well.
-- **The taskbar icon blinks** when somebody asks for a friendship or a squad and you are in another window, also with the sound off. It stops when you open Verseband.
-  It also blinks a few times when Star Citizen starts to send its telemetry and no uplink is on.
-  In the window, the request has a soft shine now and then, and so has the button of another server if it came from there.
-- **The left of *Incoming* is no longer empty.** Requests with a key to answer them, who needs help, and what has just changed among your friends and in the
-  squad: who came or left, another ship, a new status, trouble. It is only in the window, and gone when the uplink ends.
-- **Tidier headings.** *Less detail* stands next to *Incoming*, and the key next to *Outgoing* is called *Show* and *Hide*. What strangers get is under *All* there.
-  *Stop all* is now *Cut all*, to the right of the servers, and needs a hold of one second.
-- **Fixed:** *Copy code* in the squad's sheet did nothing, and *For Claude Code* beside a new API key was grey without a squad.
-- **Your status goes to strangers as well,** once you have set one and hold to start. On servers that you already use, your choice stays as it was: switch it
-  on under *All* there. Nothing else goes to strangers by default, apart from your callsign.
-- **Verseband can open with Windows,** if you switch that on: *Start with Windows*, in the menu of the settings. It waits minimized and sends nothing until you hold to start.
-- **What you have to hold looks different.** These keys are a dark frame with pointed ends that fills up. All others are clicked.
-- **Advanced has a way back.** *Back* stands at the bottom left, where *Advanced* was. Esc does the same.
-- **Connected servers pulse softly** at the top: a ring goes out from the sign of each one, together with the logo.
-- **Who is in the game's menu** has *No data from the game* if it says nothing. Until now that read *No signal*, as if they had gone.
-- **An update is hard to miss now.** It has a large bar of its own, on every page.
-- **For apps: `/v1/access`** says for each value whether it is `allow` or `not_set`, for what you give and for what your friends give you.
 - **Friends can see whether your helmet is on,** if you give it to them: *Advanced*, a friend, *Body and suit*. It says on, off or unknown. It comes from
   the game's log, which misses some changes. Until you give it to somebody, nothing about helmets is read there.
 - **Fixed with friends:**
@@ -71,8 +52,44 @@
   - If the uplink ended at the wrong moment, only one of you kept the new friend.
   - Friends added in the terminal while the window was open were lost. The terminal asks you to close it first now.
   - A power cut while saving could empty your settings.
+
+**The window**
+
+- **The keys of the servers show more.** The squad sign is on the one where your squad is. A heart with a number, such as +2, means that so many friends are online there who are not on the
+  server you look at. Point at it for their names.
+- **Friends, squad and strangers are easy to tell apart.** Each has a colour, a sign and an edge of its own, in the lists, the news and under *Advanced*, with
+  every ship's colours. A friend in your squad has the friends' sign behind the name.
+- **The left of *Incoming* is no longer empty.** Requests with a key to answer them, who needs help, and what has just changed among your friends and in the
+  squad: who came or left, another ship, a new status, trouble. It is only in the window, and gone when the uplink ends.
+- **Your callsign and status** are under *Outgoing* now.
+- **Tidier headings.** *Less detail* stands next to *Incoming*, and the key next to *Outgoing* is called *Show* and *Hide*. What strangers get is under *All* there.
+  *Stop all* is now *Cut all*, to the right of the servers, and needs a hold of one second.
+- **You see when news are old.** If somebody's messages come 10 seconds later than before or more, *Delayed by 20 s* stands below the name, and from 35 seconds on *No signal*. Before, a server that held
+  them back could make somebody look healthy who had died two minutes ago. In the API, that is `late_s`.
+- ***Near* means less than 1 Mm (1,000 km) now,** not 1 Gm. From there on you see the distance, such as *69 Mm* for a moon and its planet. In the API, `near` follows, and
+  `distance_gm` has three places below 1 Gm.
+- **Your status goes to strangers as well,** once you have set one and hold to start. On servers that you already use, your choice stays as it was: switch it
+  on under *All* there. Nothing else goes to strangers by default, apart from your callsign.
+- **Mute a stranger from the menu of their name.** It replaces *Hide callsigns*, which hid the very names that you click to ask somebody. If you had them
+  hidden, they are shown again.
+- **The taskbar icon blinks** when somebody asks for a friendship or a squad and you are in another window, also with the sound off. It stops when you open Verseband.
+  It also blinks a few times when Star Citizen starts to send its telemetry and no uplink is on.
+  In the window, the request has a soft shine now and then, and so has the button of another server if it came from there.
+- **Verseband can open with Windows,** if you switch that on: *Start with Windows*, in the menu of the settings. It waits minimized and sends nothing until you hold to start.
+- **An update is hard to miss now.** It has a large bar of its own, on every page.
+- **What you have to hold looks different.** These keys are a dark frame with pointed ends that fills up. All others are clicked.
+- **Advanced has a way back.** *Back* stands at the bottom left, where *Advanced* was. Esc does the same.
+- **Connected servers pulse softly** at the top: a ring goes out from the sign of each one, together with the logo.
+- **Who is in the game's menu** has *No data from the game* if it says nothing. Until now that read *No signal*, as if they had gone.
+- **Fixed:** *Copy code* in the squad's sheet did nothing, and *For Claude Code* beside a new API key was grey without a squad.
+
+**For apps, and for those who run a server**
+
+- **For apps: `/v1/access`** says for each value whether it is `allow` or `not_set`, for what you give and for what your friends give you.
 - **The real ships in the example panel.** Everybody flies the ship that they are in: 224 of them, as a turning picture for your own and from above for the others.
   A ship that has no drawing yet stays the plain one. Get it with *Update* under *Settings > Apps*. The download is about 5 MB now.
+- **For those who run a server: harder to overload.** Connections that take nothing no longer push out others, one customer with IPv6 can no longer take all places, and key changes
+  of a squad have a limit of their own.
 
 ## 0.9.0
 

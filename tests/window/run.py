@@ -98,6 +98,12 @@ def main():
     if wrong := [name for name in options.names if name not in known]:
         ap.error(f"there is no {', '.join(wrong)}, see --list")
     names = options.names or [name for name, (module, _) in known.items() if module != "older" or options.old]
+    if options.programs and "startup" in names:
+        # Only a program for tests keeps to a list of its own. A release would write into the one of the player.
+        if options.names:
+            ap.error("startup: not with --programs, it would change what Windows starts on this computer")
+        names.remove("startup")
+        print("Without startup: a release would change what Windows starts on this computer.", flush=True)
     seen = [name for name in names if name in TASKBAR and not options.unseen]
     unseen = [name for name in names if name not in TASKBAR]
     names = unseen + seen

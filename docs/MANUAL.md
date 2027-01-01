@@ -153,7 +153,7 @@ a squad with others in it, the sheet says so.
 - **What the number is for.** A dishonest server could stand between the two of you and pass everything on. Then the numbers differ, as with friends, and it gets no squad code. It could have read the
   two in-game names by then, because they are said before. So compare it really, and not over the server itself, such as with a callsign or a status.
 - **For everybody else** it is sealed, and looks like the keys that all programs among strangers exchange. The server sees who writes to whom, by their temporary ids, but not what. So it can guess that two people form a squad or become friends.
-- **Both need a version after 0.9.0.** Older ones do not compare a number, so they get no code. If one of them asks you, a message says that they have to update first. If you ask one of them, they do not
+- **Both need 0.10.0 or newer.** Older ones do not compare a number, so they get no code. If one of them asks you, a message says that they have to update first. If you ask one of them, they do not
   notice. In the terminal it does not work.
 
 ## Squads
@@ -176,7 +176,7 @@ a squad with others in it, the sheet says so.
 - **When the one who leads goes,** the role passes to whoever has been in the squad the longest of those who can assign others, see below. If nobody else can, it is who has been
   there the longest of all. They are told. It passes on at once when the leader leaves, and after 5 minutes when they stop the uplink or lose the connection.
 - **Handing over the lead.** Open the wing manager, it is behind *Split up*. Tick one person, then *Make leader* twice. It works at once and only with somebody who is connected. You can
-  not take it back, only get it back. The server has to be newer than 0.9.0. On an older one, the lead always passes to who has been there the longest.
+  not take it back, only get it back. The server needs 0.10.0 or newer. On an older one, the lead always passes to who has been there the longest.
 - **Lost signal.** A contact turns grey as soon as the server says that the connection is gone, or after 35 seconds
   without a word. After 5 minutes it is gone. Stopping removes it at once. With nothing new to say, a
   program is silent for 15 seconds, so up to that is normal: see [MESSAGES.md](MESSAGES.md).
@@ -210,7 +210,7 @@ A big squad can be split up. It is then a *wing*, and still has one code, one le
   - Everybody else sees the same list there, and can click a squad to go into it.
 - **An icon for each squad** says what it does, such as light fighters, on foot, mining or medical. Click the sign beside a name in the same menu, and choose from the round one.
   Who leads can set all of them, also of squads that are still empty, everybody else only that of their own. There are no texts or pictures of your own, on purpose.
-- **An invite right into a squad:** the sheet with the code has *The invite leads into*. It then needs a version after 0.9.0. The short code always leads into none.
+- **An invite right into a squad:** the sheet with the code has *The invite leads into*. It then needs 0.10.0 or newer. The short code always leads into none.
 - **Players with 0.9.0** can be in it and see everybody as before. For you they are under *No squad*, and nobody can move them.
 - If you leave the wing, you leave your squad. A stopped uplink or a restarted server changes nothing. After a restart of Verseband, you pick again.
 
@@ -227,7 +227,7 @@ other's voice.
 **From the strangers:** it is the same, but they do not know your in-game name yet. So you hold *Hold to ask*, and they see it then, even if
 they decline. They get *Answer friend request* under your callsign, and hold too, because you see theirs with the yes. Then both compare the number, by
 voice or in the game's chat. You are not told if they decline, and what else is under "A squad with a stranger" about asking again counts here too.
-Both need a version after 0.9.0. Older ones do not notice the question.
+Both need 0.10.0 or newer. Older ones do not notice the question.
 
 ***Add friend*** below the friends lists everybody whom you can ask right now, from your squad and from the strangers. Codes are gone from the window.
 

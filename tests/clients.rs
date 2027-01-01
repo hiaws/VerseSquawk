@@ -1319,8 +1319,10 @@ fn everybody_in_a_wing_picks_a_squad_and_only_who_leads_moves_others() {
     until("all three again", || squad(&ada, "Bob") == "bravo" && squad(&ada, "Cleo") == "alpha" && ada.names() == "Bob Cleo" && bob.names() == "Ada Cleo");
     b.orders.send_modify(|orders| orders.squad = None);
     until("Bob in none", || squad(&cleo, "Bob").is_null() && cleo.names() == "Ada Bob");
-    // So she leads once Ada is gone, and then it is Bob.
-    sleep(Duration::from_millis(1500));
+    until("Ada is back, too", || squad(&ada, "Bob").is_null() && ada.names() == "Bob Cleo");
+    // If the server went before it heard who is next, Ada tells it again a second later, when her program looks around the next time.
+    sleep(Duration::from_secs(4));
+    // So Cleo leads once Ada is gone, and then it is Bob.
     a.disconnect().0.unwrap();
     until("Cleo leads", || leads(&cleo) && !leads(&bob));
     c.disconnect().0.unwrap();

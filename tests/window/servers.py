@@ -72,7 +72,7 @@ def dist():
     of = lambda name, d: f"inColumn('stations').some(m=>m.name==='{name}'&&distance(m)==='{d}')"
     ok("31.9 Gm", a.until(of("Bob", "31.9 Gm"), 14), see(a))
     ok("shown", a.js("document.querySelector('.person .at b')?.textContent==='31.9 Gm'"))
-    ok("not on another shard", a.js(of("Eve", "")), see(a))
+    ok("not on another shard", a.until(of("Eve", ""), 14), see(a))
     ok("Ada shares no place, so Bob has none", b.js(of("Ada", "")), see(b))
     sleep(0.3)
     a.shot("dist-1-far")
@@ -152,6 +152,8 @@ def sites():
     sleep(0.8)
     hold(b)
     b.until("cols.tacnet.state==='live'", 8)
+    one = "(l=>l.length===1&&l[0].name==='Bob'&&l[0].nets.length===2)(sites[1].own.contacts)"
+    ok("the stranger and the one in the squad are one Bob", a.until(one, 14), a.js("JSON.stringify(sites[1].own.contacts.map(m=>[m.name,m.nets]))"))
     go(b, 0)
     b.click("#new-squad")
     b.until("cols.tacnet.terms!==null", 4)
@@ -374,7 +376,7 @@ def versions():
     ok("it has the same code after a restart", code == SC)
     ok(
         "back by itself, in the same squad",
-        a.until("cols.tacnet.state==='live'&&!cols.tacnet.down&&!cols.stations.down", 40) and a.js("s.door.code") == before,
+        a.until("cols.tacnet.state==='live'&&Object.values(cols).every(c=>!c.down)", 40) and a.js("s.door.code") == before,
         words(a),
     )
     sleep(0.3)
@@ -388,7 +390,7 @@ def versions():
     a.js("receive({is:'met',site:front.at,net:'stations',terms:1,version:'0.9.0',fit:'app'})")
     a.js("receive({is:'update',text:'Verseband 9.9.9 is out.',yes:'Update now',no:'Download page',watch:true,note:'',mine:'0.7.0'})")
     sleep(0.3)
-    ok("the update is the next step", a.js("$('news-yes').classList.contains('need')"))
+    ok("the update is the next step", a.js("$('news-yes').classList.contains('need')"), a.js("JSON.stringify([s.met,$('news-yes').hidden])"))
     a.shot("vers-2")
     a.js("receive({is:'met',site:front.at,net:'stations',terms:1,version:'0.9.0',fit:'good'})")
     ok("and not any more", not a.js("$('news-yes').classList.contains('need')"))

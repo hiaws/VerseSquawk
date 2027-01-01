@@ -11,7 +11,7 @@ Verseband reads Star Citizen's own telemetry and shows your friends and your squ
 >
 > This project is unofficial and independent. It is neither endorsed nor supported by Roberts Space Industries or Cloud Imperium Games.
 
-![The Verseband window while the uplink is on: a table with what friends, squad and strangers get, and below it who is there in three columns. One squad member needs help and is marked red.](docs/images/window.png)
+![The Verseband window while the uplink is on. At the top, what friends, the squad and everybody else get. Below it, who is there in three columns, and what has just happened. One squad member needs help and is marked red.](docs/images/window.png)
 
 *The window on air, with invented players.*
 
@@ -21,6 +21,7 @@ Verseband reads Star Citizen's own telemetry and shows your friends and your squ
 - **See who is there.** Ship, health, hull, shields, alerts and the place, as far as they share it. Who needs help is red and comes first. Who is on another shard is greyed and marked *Different shard*.
 - **See how far they are.** For who shares the place, is on your shard and in your system: *31.9 Gm*, *69 Mm*, or *Near* below 1 Mm (1,000 km). It is the distance between the two places, so not exact. Your own program works it out, and apps get it too.
 - **Join a squad with a short code.** Read out something like `K7M2Q-83TF`, and they are in. They need the server's code too, but only once.
+- **Split up a large squad.** Up to 100 people with one code can go into squads of their own, Alpha to Juliett. Yours is open with everything, the others are one line each. Who leads, and whoever they let, can put people into a squad.
 - **Find your friends.** Friends see each other on any server they share, without a squad code. For each one you can choose something else, up to everything the game says about you.
 - **Know what you send.** Green means that somebody can see it now. *Read all* has the exact list.
 - **Say what you are up to.** *Looking for group: Mining*, *Can help: Medical*. You choose from a list, and who sees it. Nobody can write texts with it.
@@ -171,7 +172,7 @@ Client and server need not have the same version. They tell each other theirs, a
 
 ## Not tested yet
 
-Clients on two separate computers, the clients on Linux, and sharing from the running game. The server was tested on Linux behind Cloudflare, with two clients on one computer and recorded telemetry.
+What is new in 0.10.0 was tested with an imitation of the game, not yet in the running game. Sharing from the running game itself worked with 0.9.0. Nobody has tried the clients on Linux with the game, real Stream Deck software, or a server under heavy load.
 
 ## Licence and credits
 
