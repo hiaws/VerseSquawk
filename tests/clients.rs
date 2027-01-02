@@ -10,7 +10,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, watch, Notify};
 use verseband::api::Board;
 use verseband::codes::{read_short, Code, Key, Name, Server};
-use verseband::comms::{self, Act, Controls, Den, Event};
+use verseband::comms::{self, Act, Controls, Den, Event, Who};
 use verseband::crypto::{nothing_for_friends, Message, Session, State};
 use verseband::drawers::{self, Set, ITEMS, PLACE};
 use verseband::fit::{About, Part};
@@ -19,8 +19,9 @@ use verseband::hands::{Right, Rights};
 use verseband::knock::{Knocking, Place, Secret};
 use verseband::link::{Failure, Link};
 use verseband::wing::Kind;
-use verseband::model::{Activity, Beacon, Call, Choice, Intent, Net, Team};
+use verseband::model::{Activity, Beacon, Call, Choice, Intent, Needs, Net, Team};
 use verseband::overture::{Step, Wish};
+use verseband::places;
 use verseband::relay::{kind, serve, Certificate, Rules};
 use verseband::share::{Entry, Orders, Plan};
 use verseband::sighting::{Ending, Game, Sighting};
@@ -154,10 +155,19 @@ impl Player {
         self.start_with(net, server, entry, den, true)
     }
 
+    /// Into a squad that requires this, or a new one that does.
+    fn start_needing(&self, server: &Server, entry: Entry, needs: Needs) -> Module {
+        self.start_all(Net::Tacnet, server, entry, None, true, needs)
+    }
+
     /// `hands`: whether this program may have to do with presses at all.
     fn start_with(&self, net: Net, server: &Server, entry: Entry, den: Option<Den>, hands: bool) -> Module {
+        self.start_all(net, server, entry, den, hands, Needs::default())
+    }
+
+    fn start_all(&self, net: Net, server: &Server, entry: Entry, den: Option<Den>, hands: bool, needs: Needs) -> Module {
         let choice = Choice { handle: net == Net::Iff, ship: net == Net::Tacnet, condition: net == Net::Tacnet, place: true, ..Choice::default() };
-        let plan = Plan::new(net, server.clone(), entry, self.name.into(), choice, &self.profile).unwrap();
+        let plan = Plan::new(net, server.clone(), entry, self.name.into(), choice, &self.profile).unwrap().requiring(needs);
         let (orders, hear) = watch::channel(Orders::default());
         let (acts, inbox) = mpsc::unbounded_channel();
         let (friends, news) = watch::channel(self.profile.friends.clone());
@@ -209,14 +219,29 @@ impl Module {
         self.wait("note", |event| if let Event::Note(note) = event { Some(note.clone()) } else { None })
     }
 
+    fn all<T>(&mut self, pick: impl Fn(&Event) -> Option<T>) -> Vec<T> {
+        self.seen.extend(self.events.try_iter());
+        self.seen.iter().filter_map(pick).collect()
+    }
+
     fn count(&mut self, pick: impl Fn(&Event) -> bool) -> usize {
         self.seen.extend(self.events.try_iter());
         self.seen.iter().filter(|event| pick(event)).count()
     }
 
+    /// Not for ever, or one that never ends would keep all tests waiting.
+    fn ends(self) -> (Result<String, String>, Option<Den>) {
+        let start = Instant::now();
+        while !self.end.is_finished() {
+            assert!(start.elapsed() < 3 * PATIENCE, "the module does not end: {:?}", self.events.try_iter().filter(|e| !matches!(e, Event::Group(_) | Event::Sent { .. })).collect::<Vec<_>>());
+            sleep(Duration::from_millis(25));
+        }
+        self.end.join().unwrap()
+    }
+
     fn disconnect(self) -> (Result<String, String>, Option<Den>) {
         self.orders.send_modify(|orders| orders.disconnect(1));
-        self.end.join().unwrap()
+        self.ends()
     }
 }
 
@@ -285,13 +310,13 @@ fn who_goes_or_is_taken_out_cannot_come_back_with_the_old_code() {
     a.acts.send(Act::Remove(id)).unwrap();
     assert_eq!(b.note(), "Ada removed Cleo from the squad.");
     assert_eq!(a.note(), "You removed Cleo from the squad.");
-    let (end, den) = c.end.join().unwrap();
+    let (end, den) = c.ends();
     assert!(end.unwrap_err().starts_with("Ada removed you") && den.is_none());
     until("two", || ada.names() == "Bob" && bob.names() == "Ada");
     let (new, _) = a.door();
     assert!(new != old && b.door().0 == new, "both have the same new code, and nobody sent it");
     let late = cleo.start(Net::Tacnet, &at.server, by_code(&old), None);
-    assert!(late.end.join().unwrap().0.unwrap_err().starts_with("Wrong or outdated code"));
+    assert!(late.ends().0.unwrap_err().starts_with("Wrong or outdated code"));
     sleep(Duration::from_secs(4)); // the server lets only so many knock from one address
     // The new one works. When Bob goes by himself, there is another one again.
     let mut c = cleo.start(Net::Tacnet, &at.server, by_code(&new), None);
@@ -300,6 +325,115 @@ fn who_goes_or_is_taken_out_cannot_come_back_with_the_old_code() {
     let after = a.door().0;
     assert!(after != new && c.door().0 == after);
     assert_eq!(a.count(|event| matches!(event, Event::Note(_))), 1, "who goes by themselves was not taken out");
+}
+
+/// The choice of these players has no status.
+#[test]
+fn nobody_gets_into_a_squad_without_a_yes_to_what_it_requires() {
+    let at = server();
+    let (ada, bob, cleo) = (Player::new("Ada"), Player::new("Bob"), Player::new("Cleo"));
+    let needs = Needs::of(Choice { place: true, intent: true, ..Choice::default() });
+    let mut a = ada.start_needing(&at.server, Entry::New, needs);
+    let (code, invite) = a.door();
+    a.transmit();
+    // With the code, the door says it. Bob stays out, and the squad hears nothing of him.
+    for known in [Needs::default(), Needs::of(Choice { place: true, ship: true, ..Choice::default() })] {
+        let b = bob.start_needing(&at.server, by_code(&code), known);
+        let why = b.end.join().unwrap().0.unwrap_err();
+        assert_eq!(why, "This squad requires every member to share: your location, your status. Nothing was sent.");
+        let said: Vec<Event> = b.events.try_iter().collect();
+        assert!(said.iter().any(|event| matches!(event, Event::Needs(all) if *all == needs)) && !said.iter().any(|event| matches!(event, Event::Ready | Event::Sent { .. })), "{said:?}");
+    }
+    assert_eq!(a.count(|event| matches!(event, Event::Entered | Event::Wrong)), 0);
+    // The invite has it inside, so its player has read it before.
+    let Ok(Code::Invite(server, squad, secret, None, inside)) = Code::read(&invite) else { panic!() };
+    assert!(inside == needs && invite.starts_with("tpi7."));
+    let mut b = bob.start_needing(&server, Entry::Code { squad, secret: Secret::Long(secret) }, inside);
+    assert_eq!(b.door(), (code.clone(), invite), "his invite says the same");
+    b.transmit();
+    until("both", || ada.names() == "Bob" && bob.names() == "Ada");
+    let requires = |of: &Player| of.board.snapshot()["nets"]["tacnet"]["requires"].clone();
+    assert!([&ada, &bob].iter().all(|player| requires(player) == serde_json::json!(["place", "intent"])));
+    // Also at somebody else's door, and whoever has agreed to more gets in as well.
+    a.disconnect().0.unwrap();
+    let code = b.door().0;
+    sleep(Duration::from_secs(4)); // the server lets only so many knock from one address
+    let mut c = cleo.start_needing(&at.server, by_code(&code), Needs::read(15).unwrap());
+    c.door();
+    assert_eq!(c.count(|event| matches!(event, Event::Needs(_))), 0);
+}
+
+#[test]
+fn officers_set_the_rally_point_and_only_who_leads_closes_the_squad() {
+    let at = server();
+    let (ada, bob, cleo) = (Player::new("Ada"), Player::new("Bob"), Player::new("Cleo"));
+    let mut a = ada.start(Net::Tacnet, &at.server, Entry::New, None);
+    let (code, _) = a.door();
+    let (mut b, mut c) = (bob.start(Net::Tacnet, &at.server, by_code(&code), None), cleo.start(Net::Tacnet, &at.server, by_code(&code), None));
+    (b.door(), c.door());
+    [&a, &b].iter().for_each(|module| module.transmit());
+    until("Ada and Bob", || ada.names() == "Bob" && bob.names() == "Ada");
+    let rally = |of: &Player| of.board.snapshot()["nets"]["tacnet"]["rally"]["name"].as_str().unwrap_or_default().to_string();
+    let (yela, orison) = (places::spot("stanton,Yela"), places::spot("stanton,Orison"));
+    // Bob is no officer yet, and cannot close anything either.
+    b.acts.send(Act::Rally(yela)).unwrap();
+    b.acts.send(Act::Close).unwrap();
+    sleep(Duration::from_secs(1));
+    assert!([&ada, &bob, &cleo].iter().all(|player| rally(player).is_empty()));
+    a.acts.send(Act::Allow(id_of(&ada, "Bob"), true)).unwrap();
+    b.wait("officer", |event| matches!(event, Event::Note(note) if note.starts_with("You are an officer")).then_some(()));
+    b.acts.send(Act::Rally(yela)).unwrap();
+    until("Yela", || [&ada, &bob, &cleo].iter().all(|player| rally(player) == "Yela"));
+    a.wait("note", |event| matches!(event, Event::Note(note) if note == "Bob set the rally point: Yela.").then_some(()));
+    a.acts.send(Act::Rally(orison)).unwrap();
+    until("Orison", || [&ada, &bob, &cleo].iter().all(|player| rally(player) == "Orison"));
+    // Who comes later hears of it from Ada.
+    let eve = Player::new("Eve");
+    let mut e = eve.start(Net::Tacnet, &at.server, by_code(&code), None);
+    e.door();
+    e.transmit();
+    until("Eve knows it", || rally(&eve) == "Orison");
+    a.acts.send(Act::Rally(None)).unwrap();
+    until("none", || [&ada, &bob, &cleo, &eve].iter().all(|player| rally(player).is_empty()));
+    // Ada closes it. Cleo does not transmit, so she never learned who leads.
+    until("Eve knows Ada", || eve.names().contains("Ada"));
+    a.acts.send(Act::Close).unwrap();
+    for (module, who) in [(b, "Ada"), (c, "The leader"), (e, "Ada")] { assert_eq!(module.ends().0, Err(format!("{who} closed the squad for everybody."))) }
+    let (end, den) = a.ends();
+    assert!(end == Err(comms::CLOSED.into()) && den.is_none());
+    let late = bob.start(Net::Tacnet, &at.server, by_code(&code), None);
+    assert!(late.ends().0.unwrap_err().contains("was not found"), "it is gone");
+}
+
+/// A connection can end at any moment, also between the order and the server.
+#[test]
+fn a_squad_closes_even_if_the_line_is_cut_or_nobody_else_is_there() {
+    let at = server();
+    let (ada, bob) = (Player::new("Ada"), Player::new("Bob"));
+    // First before the order, then after it.
+    for before in [true, false] {
+        let mut a = ada.start(Net::Tacnet, &at.server, Entry::New, None);
+        let (code, _) = a.door();
+        let mut b = bob.start(Net::Tacnet, &at.server, by_code(&code), None);
+        b.door();
+        (a.transmit(), b.transmit());
+        until("both", || ada.names() == "Bob" && bob.names() == "Ada");
+        if before {
+            at.cut.notify_waiters();
+            a.wait("lost", |event| (*event == Event::Lost).then_some(()));
+        }
+        a.acts.send(Act::Close).unwrap();
+        if !before { at.cut.notify_waiters() }
+        let (end, den) = a.ends();
+        assert!(end == Err(comms::CLOSED.into()) && den.is_none());
+        assert!(b.ends().0.is_err());
+        let late = bob.start(Net::Tacnet, &at.server, by_code(&code), None);
+        assert!(late.ends().0.unwrap_err().contains("was not found"), "it is gone");
+    }
+    let mut a = ada.start(Net::Tacnet, &at.server, Entry::New, None);
+    a.door();
+    a.acts.send(Act::Close).unwrap();
+    assert_eq!(a.ends().0, Err(comms::CLOSED.into()));
 }
 
 #[test]
@@ -313,7 +447,7 @@ fn another_choice_keeps_the_place_in_the_squad() {
     (a.transmit(), b.transmit());
     until("both", || ada.names() == "Bob" && bob.names() == "Ada");
     b.orders.send_modify(|orders| orders.change(1));
-    let (end, den) = b.end.join().unwrap();
+    let (end, den) = b.ends();
     assert!(end.is_ok());
     until("Bob is silent", || ada.names().is_empty());
     let mut b = bob.start(Net::Tacnet, &at.server, Entry::Back(den.as_ref().unwrap().name()), den);
@@ -323,7 +457,7 @@ fn another_choice_keeps_the_place_in_the_squad() {
     assert_eq!(a.count(|event| matches!(event, Event::Entered)), 1, "he never left");
     // A place that is kept and then not wanted is given up at once.
     b.orders.send_modify(|orders| orders.change(1));
-    let den = b.end.join().unwrap().1.unwrap();
+    let den = b.ends().1.unwrap();
     comms::give_up(&at.server, den);
     assert_ne!(a.door().0, code);
 }
@@ -456,7 +590,7 @@ fn a_place_is_given_up_every_time() {
             let mut b = bob.start(Net::Tacnet, &at.server, by_code(&code), None);
             b.door();
             b.orders.send_modify(|orders| orders.change(1));
-            comms::give_up(&at.server, b.end.join().unwrap().1.unwrap());
+            comms::give_up(&at.server, b.ends().1.unwrap());
             let new = a.door().0;
             assert_ne!(new, code);
             code = new;
@@ -597,8 +731,8 @@ fn number(module: &mut Module) -> String {
     number
 }
 
-/// Who asks says their in-game name first, and only to the one they ask. The code comes last, and only after both have
-/// confirmed the number.
+/// Who asks says their in-game name first, and only to the one they ask. The code comes last, and only after both
+/// have said yes. Nobody has to confirm the number.
 #[test]
 fn two_strangers_form_a_squad_and_nobody_else_learns_their_names() {
     let at = server();
@@ -617,20 +751,15 @@ fn two_strangers_form_a_squad_and_nobody_else_learns_their_names() {
     let (bobs, adas) = (id_of(ada, "Bob"), id_of(bob, "Ada"));
     // Nothing but a question gets an answer.
     wish(&all[1], adas, Wish::Yes);
-    wish(&all[0], bobs, Wish::Ask);
-    assert_eq!(step(&mut all[1], "question", |step| matches!(step, Step::Wants(_))), (adas, Step::Wants("Ada_L".into())));
+    wish(&all[0], bobs, Wish::Ask(Needs::default()));
+    assert_eq!(step(&mut all[1], "question", |step| matches!(step, Step::Wants(..))), (adas, Step::Wants("Ada_L".into(), Needs::default())));
     wish(&all[0], bobs, Wish::Code(*b"K7M2Q", *b"83TF")); // too early, so it goes nowhere
     wish(&all[1], adas, Wish::Yes);
     let (same, theirs) = (number(&mut all[0]), number(&mut all[1]));
     assert_eq!(same, theirs);
     let mut a = ada.start(Net::Tacnet, &at.server, Entry::New, None);
     let (squad, secret) = read_short(&a.door().0).unwrap();
-    wish(&all[0], bobs, Wish::Same(same.clone()));
-    wish(&all[0], bobs, Wish::Code(squad, secret)); // Bob has not confirmed it yet
-    step(&mut all[0], "wait", |step| *step == Step::Waiting);
-    sleep(Duration::from_millis(500));
     assert_eq!(all[1].count(|event| matches!(event, Event::Overture { step: Step::Code(..), .. })), 0);
-    wish(&all[1], adas, Wish::Same(same));
     assert_eq!(step(&mut all[0], "yes", |step| matches!(step, Step::Agreed(_))), (bobs, Step::Agreed("Bob_B".into())));
     wish(&all[0], bobs, Wish::Code(squad, secret));
     let (_, code) = step(&mut all[1], "code", |step| matches!(step, Step::Code(..)));
@@ -640,69 +769,37 @@ fn two_strangers_form_a_squad_and_nobody_else_learns_their_names() {
     (a.transmit(), b.transmit());
     let handle = |of: &Player, name: &str| of.board.snapshot()["contacts"].as_array().unwrap().iter().find(|c| c["callsign"] == name).map(|c| c["handle"].clone());
     until("both names in the squad", || handle(ada, "Bob") == Some("Bob_B".into()) && handle(bob, "Ada") == Some("Ada_L".into()));
+    // Only Ada's program knows that she has given Bob the code. Both logs say it.
+    let named = |who: &Who| match who { Who::You => "you".to_string(), Who::Somebody => "somebody".into(), Who::One(_, name) => name.clone() };
+    let joins = |module: &mut Module| module.all(|event| if let Event::Joined { who, by } = event { Some((named(who), by.as_ref().map(&named))) } else { None });
+    until("who came without anybody", || joins(&mut b).iter().any(|(who, by)| who == "you" && by.is_none()) && joins(&mut a).iter().any(|(who, _)| who == "Bob"));
+    assert!(a.count(|event| matches!(event, Event::Joined { by: Some(_), .. })) == 0, "nobody has said that they brought him");
+    a.acts.send(Act::Brings(bobs)).unwrap();
+    until("who has invited him", || joins(&mut a).contains(&("Bob".into(), Some("you".into()))) && joins(&mut b).contains(&("you".into(), Some("Ada".into()))));
     // Cleo was there all the time.
     assert_eq!(all[2].count(|event| matches!(event, Event::Overture { .. })), 0);
     assert!(["Ada", "Bob"].iter().all(|name| handle(cleo, name) == Some(serde_json::Value::Null)));
     // Cleo asks Bob, who is in the squad and wants Cleo in it, too. Cleo has to say yes to that first.
     let (cleos, bobs) = (id_of(bob, "Cleo"), id_of(cleo, "Bob"));
-    wish(&all[2], bobs, Wish::Ask);
-    step(&mut all[1], "question", |step| matches!(step, Step::Wants(_)));
-    wish(&all[1], cleos, Wish::Bring);
-    assert_eq!(step(&mut all[2], "invitation", |step| matches!(step, Step::Invites(_))), (bobs, Step::Invites("Bob_B".into())));
+    wish(&all[2], bobs, Wish::Ask(Needs::default()));
+    step(&mut all[1], "question", |step| matches!(step, Step::Wants(..)));
+    wish(&all[1], cleos, Wish::Bring(Needs::default()));
+    assert_eq!(step(&mut all[2], "invitation", |step| matches!(step, Step::Invites(..))), (bobs, Step::Invites("Bob_B".into(), Needs::default())));
     wish(&all[1], cleos, Wish::Code(squad, secret)); // too early
     wish(&all[2], bobs, Wish::Yes);
-    let (one, two) = (number(&mut all[1]), number(&mut all[2]));
-    assert_eq!(one, two);
-    wish(&all[2], bobs, Wish::Same(two));
-    wish(&all[1], cleos, Wish::Same(one));
+    assert_eq!(number(&mut all[1]), number(&mut all[2]));
     step(&mut all[1], "yes", |step| matches!(step, Step::Agreed(_)));
     wish(&all[1], cleos, Wish::Code(squad, secret));
     assert_eq!(step(&mut all[2], "code", |step| matches!(step, Step::Code(..))).1, Step::Code(squad, secret));
     // Who is muted asks in vain. And the end of a transmission is the end of what was asked there.
     ada.board.mute(id_of(ada, "Cleo"));
-    wish(&all[2], id_of(cleo, "Ada"), Wish::Ask);
-    wish(&all[2], id_of(cleo, "Bob"), Wish::Ask); // one at a time
+    wish(&all[2], id_of(cleo, "Ada"), Wish::Ask(Needs::default()));
+    wish(&all[2], id_of(cleo, "Bob"), Wish::Ask(Needs::default())); // one at a time
     step(&mut all[2], "asked", |step| *step == Step::Asked);
     sleep(Duration::from_millis(800));
     all[2].orders.send_modify(|orders| orders.disconnect(1));
     step(&mut all[2], "end", |step| matches!(step, Step::Over(_)));
-    assert_eq!([0, 1].map(|at| all[at].count(|event| matches!(event, Event::Overture { step: Step::Wants(_), .. }))), [0, 2]);
-}
-
-/// A dishonest server shows each of two strangers a world of its own, with a copy of the other one in it. Both copies are
-/// unchanged clients. The numbers differ then, and without a yes to the number the server gets no code.
-#[test]
-fn a_dishonest_server_gets_no_code_of_two_strangers() {
-    let one = server();
-    // The second world: the same certificate, so for the client it is the same server.
-    let (to, _two) = run(&one.certificate, Rules::default());
-    let other = Server { address: format!("http://{to}"), fingerprint: one.server.fingerprint, pass: None };
-    let player = |name, handle: &str| { let p = Player::new(name); *p.says.lock().unwrap() = [frame(70.0, "made_up_1"), part(6, &part(2, &part(9, handle.as_bytes())))].concat(); p };
-    // The last two belong to the server. They already say the names that they would learn on the way.
-    let (ada, bob, bob_copy, ada_copy) = (player("Ada", "Ada_L"), player("Bob", "Bob_B"), player("Bob", "Bob_B"), player("Ada", "Ada_L"));
-    let mut wide: Vec<Module> = [(&ada, &one.server), (&bob_copy, &one.server), (&bob, &other), (&ada_copy, &other)].map(|(p, s)| p.start(Net::Stations, s, Entry::New, None)).into();
-    for module in &mut wide { module.wait("ready", |event| (*event == Event::Ready).then_some(())); module.transmit() }
-    until("each sees just one other", || [(&ada, "Bob"), (&bob, "Ada"), (&bob_copy, "Ada"), (&ada_copy, "Bob")].iter().all(|(p, name)| p.names() == *name));
-    let ids = [id_of(&ada, "Bob"), id_of(&bob_copy, "Ada"), id_of(&bob, "Ada"), id_of(&ada_copy, "Bob")];
-    wish(&wide[0], ids[0], Wish::Ask);
-    step(&mut wide[1], "question", |s| matches!(s, Step::Wants(_)));
-    wish(&wide[3], ids[3], Wish::Ask);
-    step(&mut wide[2], "question", |s| matches!(s, Step::Wants(_)));
-    wish(&wide[2], ids[2], Wish::Yes);
-    wish(&wide[1], ids[1], Wish::Yes);
-    let numbers: Vec<String> = wide.iter_mut().map(number).collect();
-    assert!(numbers[0] == numbers[1] && numbers[2] == numbers[3]);
-    assert_ne!(numbers[0], numbers[2], "what Ada and Bob read to each other");
-    // The server confirms everything that it can. Ada sees that it is not the same.
-    wish(&wide[1], ids[1], Wish::Same(numbers[1].clone()));
-    wish(&wide[0], ids[0], Wish::Code(*b"K7M2Q", *b"83TF"));
-    sleep(Duration::from_millis(500));
-    wish(&wide[0], ids[0], Wish::CallOff);
-    step(&mut wide[0], "end", |s| matches!(s, Step::Over(why) if why.contains("do not match")));
-    step(&mut wide[1], "end", |s| matches!(s, Step::Over(_)));
-    wish(&wide[0], ids[0], Wish::Code(*b"K7M2Q", *b"83TF"));
-    sleep(Duration::from_millis(500));
-    for module in &mut wide { assert_eq!(module.count(|event| matches!(event, Event::Overture { step: Step::Code(..) | Step::Agreed(_), .. })), 0) }
+    assert_eq!([0, 1].map(|at| all[at].count(|event| matches!(event, Event::Overture { step: Step::Wants(..), .. }))), [0, 2]);
 }
 
 /// If the game is back in time, everything goes on by itself. But nothing does that the player did not start.
@@ -920,7 +1017,7 @@ async fn next(link: &mut Link, wanted: u8) -> Vec<u8> {
 
 /// Comes in with the invite, as a member who then does what they want.
 async fn intruder(server: &Server, invite: &str) -> (Link, Squad, u64) {
-    let Ok(Code::Invite(_, squad, long, None)) = Code::read(invite) else { panic!() };
+    let Ok(Code::Invite(_, squad, long, None, _)) = Code::read(invite) else { panic!() };
     let me = Session::new();
     let mut link = Link::open(server).await.unwrap();
     let (knocking, first) = Knocking::start(Place { server: server.fingerprint, squad }, me.id(), &Secret::Long(long));
@@ -1047,7 +1144,7 @@ fn a_server_that_needs_a_newer_client_says_so_and_nothing_is_sent() {
     ada.game(100.0, "made_up_1");
     let mut a = ada.start(Net::Tacnet, &at.server, Entry::New, None);
     assert_eq!(a.wait("the version", |event| match event { Event::Met(about) => Some(*about), _ => None }), Some(about));
-    let why = a.end.join().unwrap().0.unwrap_or_else(|why| why);
+    let why = a.ends().0.unwrap_or_else(|why| why);
     assert!(why.contains("needs Verseband 99.1.0 or newer") && why.contains("Nothing was sent"), "{why}");
 }
 
@@ -1084,11 +1181,11 @@ fn a_private_server_tells_the_player_what_is_missing() {
     let at = server_with(Rules { pass: Some([7; 16]), ..Rules::default() });
     let ada = Player::new("Ada");
     let old = ada.start(Net::Tacnet, &Server { pass: Some([8; 16]), ..at.server.clone() }, Entry::New, None);
-    let end = old.end.join().unwrap().0.unwrap_err();
+    let end = old.ends().0.unwrap_err();
     assert!(end.starts_with("This server is private") && end.ends_with("Nothing was sent."), "{end}");
     let mut a = ada.start(Net::Tacnet, &at.server, Entry::New, None);
     let (_, invite) = a.door();
-    let Ok(Code::Invite(server, squad, secret, None)) = Code::read(&invite) else { panic!() };
+    let Ok(Code::Invite(server, squad, secret, None, _)) = Code::read(&invite) else { panic!() };
     let mut b = Player::new("Bob").start(Net::Tacnet, &server, Entry::Code { squad, secret: Secret::Long(secret) }, None);
     b.door();
 }
@@ -1217,7 +1314,7 @@ fn a_squad_outlives_a_restart_of_the_server_and_only_who_leads_takes_others_out(
     assert!(all_there());
     a.acts.send(Act::Remove(id_of(&ada, "Cleo"))).unwrap();
     assert_eq!(b.note(), "Ada removed Cleo from the squad.");
-    assert!(c.end.join().unwrap().0.unwrap_err().starts_with("Ada removed you"));
+    assert!(c.ends().0.unwrap_err().starts_with("Ada removed you"));
     let new = a.door().0;
     assert!(new != code && b.door().0 == new);
     // The door still works, and when Ada goes, Bob leads.
@@ -1229,7 +1326,7 @@ fn a_squad_outlives_a_restart_of_the_server_and_only_who_leads_takes_others_out(
     c.transmit();
     until("Bob and Cleo", || bob.names() == "Cleo" && leads(&bob));
     b.acts.send(Act::Remove(id_of(&bob, "Cleo"))).unwrap();
-    assert!(c.end.join().unwrap().0.unwrap_err().starts_with("Bob removed you"));
+    assert!(c.ends().0.unwrap_err().starts_with("Bob removed you"));
 }
 
 #[test]
@@ -1262,9 +1359,11 @@ fn everybody_in_a_wing_picks_a_squad_and_only_who_leads_moves_others() {
     // Ada lets Bob do it, too. Then he can move several at once, also Ada.
     let assigns = |of: &Player, name: &str| of.board.snapshot()["contacts"].as_array().unwrap().iter().find(|c| c["callsign"] == name).map(|c| c["assigns"].clone()).unwrap_or_default();
     assert!(assigns(&cleo, "Ada") == true && assigns(&cleo, "Bob") == false && bob.board.snapshot()["nets"]["tacnet"]["assigns"] == false);
+    assert!(ada.board.may_invite() && !bob.board.may_invite());
     a.acts.send(Act::Allow(id_of(&ada, "Bob"), true)).unwrap();
     until("Bob may", || assigns(&ada, "Bob") == true && assigns(&cleo, "Bob") == true && bob.board.snapshot()["nets"]["tacnet"]["assigns"] == true);
-    assert_eq!(b.note(), "You can assign others to squads now.");
+    assert_eq!(b.note(), "You are an officer now. You can invite strangers, assign others to squads and set the rally point.");
+    assert!(bob.board.may_invite() && !cleo.board.may_invite()); // it goes with inviting
     b.acts.send(Act::Move(vec![id_of(&bob, "Ada"), id_of(&bob, "Cleo")], Some(Team::Echo))).unwrap();
     for module in [&mut a, &mut c] {
         let (to, by) = module.wait("move by Bob", |event| if let Event::Moved { squad, by } = event { Some((*squad, by.clone())) } else { None });

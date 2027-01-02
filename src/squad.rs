@@ -6,7 +6,7 @@
 use data_encoding::BASE64URL_NOPAD;
 use crate::codes::{letters_from, Key, Name, Short};
 use crate::crypto::{Message, Session, MARKS, STATE};
-use crate::model::Team;
+use crate::model::{Needs, Team};
 use openmls::prelude::{tls_codec::Deserialize as _, *};
 use openmls_rust_crypto::OpenMlsRustCrypto;
 use openmls_traits::signatures::{Signer, SignerError};
@@ -18,6 +18,10 @@ const SUITE: Ciphersuite = Ciphersuite::MLS_128_DHKEMX25519_CHACHA20POLY1305_SHA
 const PAST: usize = 2;
 /// The last byte says what it is. 0 and 1 are those of `Message`.
 const TALK: u8 = 2;
+/// What the squad requires of its members. It is part of the group's own context, which every member signs and checks, so
+/// neither the server nor a member can say something else, and `fits` lets no change touch it. Every program from this
+/// version on says that it knows it. Up to 0.10.2 they do not, so they cannot be let into a squad that requires something.
+const REQUIRES: u16 = 0xf5a1;
 /// How far the number of a new code may be ahead. Else somebody could send the highest one, and
 /// nobody could make a newer code any more.
 const JUMP: u32 = 100;
@@ -77,6 +81,14 @@ pub enum Talk {
     Move { to: Vec<String>, squad: Option<Team> },
     /// Who may move others apart from who leads: all of them, with their whole ids. Only who leads is believed.
     Movers { of: Vec<String> },
+    /// This member is here because of whoever says it: a stranger whom they have asked, and with whom they have compared
+    /// the number. Nobody can say it for somebody else. Up to 0.10.2 they do not know this.
+    Brought { who: Key },
+    /// Where everybody is to meet, by who leads or an officer, as one of the known places or none. See `wing::Rally`.
+    /// Up to 0.10.2 they do not know this, nor the next one.
+    Rally { version: u8, at: Option<String> },
+    /// Who leads closes the squad for everybody. Right after it they take all others out.
+    Closing,
 }
 
 pub enum Heard {
@@ -143,6 +155,10 @@ fn fits(change: &StagedCommit, from: &Key, about: About, member: impl Fn(LeafNod
         && change.update_path_leaf_node().is_none_or(|leaf| shown(leaf) == Some(*from))
 }
 
+fn able() -> Capabilities {
+    Capabilities::new(None, Some(&[SUITE]), Some(&[ExtensionType::Unknown(REQUIRES)]), None, Some(&[CredentialType::Basic]))
+}
+
 fn join_config() -> MlsGroupJoinConfig {
     MlsGroupJoinConfig::builder().wire_format_policy(PURE_CIPHERTEXT_WIRE_FORMAT_POLICY).max_past_epochs(PAST).use_ratchet_tree_extension(true).build()
 }
@@ -150,7 +166,7 @@ fn join_config() -> MlsGroupJoinConfig {
 impl Newcomer {
     pub fn new(me: Session) -> Option<Newcomer> {
         let provider = OpenMlsRustCrypto::default();
-        let bundle = KeyPackage::builder().build(SUITE, &provider, &me, credential(&me.id())).ok()?;
+        let bundle = KeyPackage::builder().leaf_node_capabilities(able()).build(SUITE, &provider, &me, credential(&me.id())).ok()?;
         let package = MlsMessageOut::from(bundle.key_package().clone()).to_bytes().ok()?;
         Some(Newcomer { provider, me, package })
     }
@@ -170,9 +186,16 @@ impl Newcomer {
 }
 
 impl Squad {
+    /// One that requires nothing.
     pub fn found(me: Session) -> Option<Squad> {
+        Squad::requiring(me, Needs::default())
+    }
+
+    /// What it requires is there from the start, and nobody can change it later.
+    pub fn requiring(me: Session, needs: Needs) -> Option<Squad> {
         let provider = OpenMlsRustCrypto::default();
-        let config = MlsGroupCreateConfig::builder().ciphersuite(SUITE).wire_format_policy(PURE_CIPHERTEXT_WIRE_FORMAT_POLICY).max_past_epochs(PAST).use_ratchet_tree_extension(true).build();
+        let config = MlsGroupCreateConfig::builder().ciphersuite(SUITE).wire_format_policy(PURE_CIPHERTEXT_WIRE_FORMAT_POLICY).max_past_epochs(PAST).use_ratchet_tree_extension(true).capabilities(able());
+        let config = if needs.any() { config.with_group_context_extensions(Extensions::single(Extension::Unknown(REQUIRES, UnknownExtension(vec![needs.byte()]))).ok()?) } else { config }.build();
         let group = MlsGroup::new(&provider, &me, &config, credential(&me.id())).ok()?;
         Some(Squad { provider, group, me })
     }
@@ -180,6 +203,14 @@ impl Squad {
     /// Every member has an id that can be shown, and only one.
     fn sound(&self) -> bool {
         self.group.members().all(|m| id_of(&m.credential, &m.signature_key).is_some())
+    }
+
+    /// None if it requires something that this version does not know.
+    pub fn needs(&self) -> Option<Needs> {
+        match self.group.extensions().unknown(REQUIRES) {
+            None => Some(Needs::default()),
+            Some(UnknownExtension(said)) => match said[..] { [byte] => Needs::read(byte), _ => None },
+        }
     }
 
     pub fn epoch(&self) -> u64 {
@@ -350,6 +381,47 @@ mod tests {
         new.enter(&welcome, &host.me.id()).unwrap()
     }
 
+    /// As a version up to 0.10.2 comes: it does not say that it knows what a squad can require.
+    fn older() -> Newcomer {
+        let (provider, me) = (OpenMlsRustCrypto::default(), Session::new());
+        let bundle = KeyPackage::builder().build(SUITE, &provider, &me, credential(&me.id())).unwrap();
+        let package = MlsMessageOut::from(bundle.key_package().clone()).to_bytes().unwrap();
+        Newcomer { provider, me, package }
+    }
+
+    #[test]
+    fn what_a_squad_requires_is_known_to_all_and_stays_as_it_is() {
+        let all = Needs::read(15).unwrap();
+        let mut ada = Squad::requiring(Session::new(), all).unwrap();
+        let mut bob = let_in(&mut ada, &mut []);
+        let eve = let_in(&mut bob, &mut [&mut ada]);
+        let (from, change) = (bob.me.id(), bob.renew().unwrap());
+        bob.accepted().unwrap();
+        ada.follow(&from, &change, About::default()).unwrap();
+        assert_eq!([ada.needs(), bob.needs(), eve.needs()], [Some(all); 3]);
+        // Nobody can say something else later, not even who has started it.
+        for other in [Some(1), None] {
+            let with = other.map_or_else(Extensions::empty, |byte| Extensions::from_vec(vec![Extension::RequiredCapabilities(RequiredCapabilitiesExtension::new(&[ExtensionType::Unknown(REQUIRES)], &[], &[])), Extension::Unknown(REQUIRES, UnknownExtension(vec![byte]))]).unwrap());
+            let (change, ..) = ada.group.update_group_context_extensions(&ada.provider, with, &ada.me).unwrap();
+            let change = change.to_bytes().unwrap();
+            assert!(bob.follow(&ada.me.id(), &change, About::default()).is_none());
+            ada.withdraw();
+            assert_eq!(bob.needs(), Some(all));
+        }
+        // An older program could not show it to its player, so it does not get in. Where nothing is required, it does.
+        let old = older();
+        assert!(bob.add(&old.me.id(), &old.package).is_none());
+        let mut plain = Squad::found(Session::new()).unwrap();
+        let (_, welcome) = plain.add(&old.me.id(), &old.package).unwrap();
+        plain.accepted().unwrap();
+        assert_eq!(old.enter(&welcome, &plain.me.id()).unwrap().needs(), Some(Needs::default()));
+        // What only a newer version knows is not taken for nothing.
+        let config = MlsGroupCreateConfig::builder().ciphersuite(SUITE).capabilities(able()).with_group_context_extensions(Extensions::single(Extension::Unknown(REQUIRES, UnknownExtension(vec![16]))).unwrap()).build();
+        let (provider, me) = (OpenMlsRustCrypto::default(), Session::new());
+        let group = MlsGroup::new(&provider, &me, &config, credential(&me.id())).unwrap();
+        assert_eq!(Squad { provider, group, me }.needs(), None);
+    }
+
     #[test]
     fn who_comes_reads_nothing_from_before_and_who_goes_nothing_after() {
         let mut ada = Squad::found(Session::new()).unwrap();
@@ -400,6 +472,8 @@ mod tests {
         let moves = Talk::Move { to: vec![short(&[255; 32]); BATCH], squad: Some(Team::Juliett) };
         let movers = Talk::Movers { of: vec![BASE64URL_NOPAD.encode(&[255; 32]); MOVERS] };
         assert_eq!((ada.talk(&moves).unwrap().len(), ada.talk(&movers).unwrap().len()), (lengths[0], lengths[0]), "as many as there can be");
+        let rally = Talk::Rally { version: 255, at: Some("x".repeat(100)) };
+        assert_eq!(ada.talk(&rally).unwrap().len(), lengths[0]);
         let marks = Message::Marks(Box::new(Marks { number: u64::MAX, time_ms: 2, salt: random(), slots: random() }));
         assert!(ada.seal(&marks).unwrap().len() <= crate::relay::MAX_MESSAGE);
         let mut bob = let_in(&mut ada, &mut []);

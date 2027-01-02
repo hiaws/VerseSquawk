@@ -56,6 +56,9 @@ pub struct Profile {
     /// The window shows one line for each player.
     #[serde(default)]
     pub less: bool,
+    /// The language of the window, such as "de". Without one, it is that of Windows.
+    #[serde(default)]
+    pub lang: Option<String>,
     /// The nets as they were when the player last went on air, to offer them once at the next start.
     /// Never the code of a squad: it is a new one after everybody who leaves. Up to 0.7.0 it was "recall", and
     /// those versions could not read this one.
@@ -144,7 +147,7 @@ impl Drop for Profile {
 
 impl Default for Profile {
     fn default() -> Profile {
-        Profile { secret: crate::FRIENDS.then(random), friends: Vec::new(), own: None, seen: Vec::new(), servers: BTreeMap::new(), passes: BTreeMap::new(), last: None, api: ApiChoice::default(), control: ControlChoice::default(), mirror: MirrorChoice::default(), callsign: None, choices: BTreeMap::new(), names: BTreeMap::new(), sound: quiet(), muted: false, less: false, recall: Vec::new(), risk: false, risk_later: false }
+        Profile { secret: crate::FRIENDS.then(random), friends: Vec::new(), own: None, seen: Vec::new(), servers: BTreeMap::new(), passes: BTreeMap::new(), last: None, api: ApiChoice::default(), control: ControlChoice::default(), mirror: MirrorChoice::default(), callsign: None, choices: BTreeMap::new(), names: BTreeMap::new(), sound: quiet(), muted: false, less: false, lang: None, recall: Vec::new(), risk: false, risk_later: false }
     }
 }
 

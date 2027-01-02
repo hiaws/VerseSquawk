@@ -21,6 +21,17 @@ static PLACES: LazyLock<HashMap<(&str, String), Point>> = LazyLock::new(|| {
     include_str!("places.csv").lines().filter_map(row).collect()
 });
 
+/// The places as the table has them, with the system: `stanton,Seraphim Station`.
+static SPOTS: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
+    let named = |line: &'static str| line.match_indices(',').nth(1).map(|(end, _)| &line[..end]);
+    include_str!("places.csv").lines().filter(|line| !line.starts_with('#')).filter_map(named).collect()
+});
+
+/// One of the places in the table, and nothing else. So nobody can send a text of their own with it.
+pub fn spot(text: &str) -> Option<&'static str> {
+    SPOTS.iter().find(|spot| **spot == text).copied()
+}
+
 /// The game is not strict with capital letters and hyphens.
 fn fold(name: &str) -> String {
     name.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
@@ -53,7 +64,8 @@ mod tests {
     #[test]
     fn every_line_of_the_table_is_a_place_with_a_name_of_its_own() {
         let lines: Vec<&str> = include_str!("places.csv").lines().filter(|line| !line.starts_with('#')).collect();
-        assert_eq!(lines.len(), PLACES.len());
+        assert_eq!((lines.len(), lines.len()), (PLACES.len(), SPOTS.len()));
+        assert_eq!((spot("stanton,Seraphim Station"), spot("stanton,seraphim station"), spot("stanton"), spot("")), (Some("stanton,Seraphim Station"), None, None, None));
         assert!(lines.iter().all(|line| line.split(',').count() == 5 && SYSTEMS.iter().any(|system| line.starts_with(&format!("{system},")))));
     }
 

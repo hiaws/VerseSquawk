@@ -5,19 +5,24 @@
 <title>Verseband</title><!-- The only place for the name: the header takes it from here. -->
 <link rel="stylesheet" href="/window.css">
 <script src="/themes.js"></script>
+<script src="/lang.js" defer></script>
+<script src="/lang/de.js" defer></script>
 <script src="/sound.js" defer></script>
 <script src="/window.js" defer></script>
 <script src="/status.js" defer></script>
 <script src="/wing.js" defer></script>
+<script src="/operation.js" defer></script>
 <script src="/hands.js" defer></script>
 <script src="/people.js" defer></script>
 <script src="/settings.js" defer></script>
+<script src="/guide.js" defer></script>
 </head>
 <body data-screen="wait">
 <header id="top">
   <div id="bar">
     <svg id="lamp" aria-hidden="true" width="26" height="18" viewBox="0 0 26 18"><path d="M13 5L17 9L13 13L9 9Z"/><path d="M7.5 3.5a8 8 0 0 0 0 11"/><path d="M18.5 3.5a8 8 0 0 1 0 11"/><path class="wave left" d="M7.5 3.5a8 8 0 0 0 0 11"/><path class="wave" d="M18.5 3.5a8 8 0 0 1 0 11"/></svg><h1 id="name" class="cap"></h1><span id="who"></span>
-    <nav id="tabs" aria-label="Pages"><button type="button" id="to-home" class="key" data-draw="home">Home</button><button type="button" id="gear" class="key" data-draw="gear">Settings</button></nav>
+    <nav id="tabs" aria-label="Pages"><button type="button" id="to-home" class="key" data-draw="home">Home</button><button type="button" id="to-operation" class="key" data-draw="command" hidden>Operation<i></i></button><button type="button" id="gear" class="key" data-draw="gear">Settings</button></nav>
+    <button type="button" id="tongue" class="key" aria-haspopup="menu" aria-expanded="false" aria-label="Language" title="Language"><span>EN</span></button>
     <button type="button" id="sound" class="key" aria-expanded="false"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 12 12"><path d="M1 4.2V7.8H3L6 10.3V1.7L3 4.2Z" fill="currentColor"/></svg><span id="levels" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span id="level"></span></button>
     <button type="button" id="dock" class="bare" data-draw="dock" aria-label="Dock: only the uplink, small beside the game" title="Dock: only the uplink, small beside the game"></button>
     <button type="button" id="minimize" class="bare" aria-label="Minimize"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12"><path d="M1 9.5H11"/></svg></button>
@@ -27,6 +32,7 @@
   <div id="links" hidden><label for="site">Server</label><select id="site"></select><button type="button" id="site-edit" class="key">Name</button><div id="ups" role="group" aria-label="Uplinks that are on"></div><button type="button" id="halt" class="key" hidden><span>Stop uplink</span></button></div>
   <div id="trim" aria-hidden="true"></div>
   <div id="loud" class="loud" hidden><label for="volume" class="cap">Volume</label><div class="row"><input id="volume" type="range" min="0" max="100" step="5"><button type="button" class="key mute"></button></div></div>
+  <div id="tongues" role="menu" aria-label="Language" hidden></div>
 </header>
 <div id="news" class="line" hidden role="status"><div class="grow"><h2 id="news-title" class="cap"></h2><p id="news-text"></p></div><button type="button" id="news-yes" class="key"></button><button type="button" id="news-no" class="key"></button></div>
 <div id="demo-line" class="line" hidden role="status"><span>Made-up players. The real ones are hidden, and nothing of this is sent.</span><button type="button" id="demo-off" class="key">Hide them</button></div>
@@ -58,8 +64,8 @@
     <div id="aside"><div id="needs" role="status"></div><div id="wants"></div><div id="help" role="status"></div><div id="recent" role="log" aria-live="off" aria-label="What has just changed" tabindex="0" hidden></div><div class="two"><button type="button" id="advanced" class="key">Advanced</button></div></div>
     <section aria-label="Friends" data-net="iff"><div class="list" tabindex="0"></div><div class="empty" id="no-friends"><p>Friends see you on every shard.</p></div><p class="extra"></p><button type="button" id="add" class="key wide">Add friend</button></section>
     <section aria-label="Squad" data-net="tacnet"><div class="list" tabindex="0"></div>
-      <div class="empty" id="no-squad"><p id="squad-says"></p><form id="join"><input id="squad-code" spellcheck="false" autocomplete="off" placeholder="K7M2Q-83TF" aria-label="Squad code or invite"><div class="two"><button type="submit" class="key">Join</button><button type="button" id="new-squad" class="key">New squad</button></div></form></div>
-      <p class="extra"></p><div class="two" id="squad-keys"><button type="button" id="manage" class="key">Wing manager</button><button type="button" id="team" class="key" aria-haspopup="dialog" aria-expanded="false"><i></i><span></span></button><button type="button" id="squad" class="key"></button></div></section>
+      <div class="empty" id="no-squad"><p id="squad-says"></p><div id="require" role="group" aria-labelledby="require-says" hidden><p id="require-says">All must share, you too. Fixed once started:</p><div class="four"></div></div><form id="join"><input id="squad-code" spellcheck="false" autocomplete="off" placeholder="K7M2Q-83TF" aria-label="Squad code or invite"><div class="two"><button type="submit" class="key">Join</button><button type="button" id="new-squad" class="key">New squad</button></div></form></div>
+      <p class="extra"></p><div class="two" id="squad-keys"><button type="button" id="manage" class="key">Operation</button><button type="button" id="team" class="key" aria-haspopup="dialog" aria-expanded="false"><i></i><span></span></button><button type="button" id="squad" class="key"></button></div></section>
     <section aria-label="Strangers" data-net="stations"><div class="list" tabindex="0"></div><div class="empty" id="no-strangers"><p></p></div><p class="extra"></p><button type="button" id="unmute" class="key wide" hidden>Show muted</button></section>
   </div>
   <section id="api" aria-label="API">
@@ -68,10 +74,12 @@
   </section>
 </main>
 
+<main id="operation" class="screen" data-net="tacnet"></main>
+
 <main id="people" class="screen"></main>
 
 <main id="settings" class="screen">
-  <nav aria-label="Settings"><button type="button" class="key" data-page="you">You</button><button type="button" class="key" data-page="programs">Apps</button><button type="button" class="key" data-page="dev">For developers</button><button type="button" id="startup" class="key" role="switch" aria-checked="false" title="Opens minimized. The uplink still needs your hold." hidden><span>Start with Windows</span><b>Off</b></button><p>Version <span id="mine-version"></span><br>Unofficial. Not made or endorsed by Cloud Imperium.</p></nav>
+  <nav aria-label="Settings"><button type="button" class="key" data-page="you">You||page</button><button type="button" class="key" data-page="programs">API</button><button type="button" class="key part" data-page="guide">API guide</button><button type="button" class="key part" data-page="dev">Demo mode</button><button type="button" id="startup" class="key" role="switch" aria-checked="false" title="Opens minimized. The uplink still needs your hold." hidden><span>Start with Windows</span><b>Off</b></button><p>Version <span id="mine-version"></span><br>Unofficial. Not made or endorsed by Cloud Imperium.</p></nav>
   <div id="pages"></div>
 </main>
 
@@ -79,13 +87,16 @@
 <footer id="foot">
   <div id="status" role="status"><b id="title" class="cap"></b><p id="detail"></p></div>
   <button type="button" id="read" class="key tall">Read all</button><button type="button" id="other" class="key tall" hidden></button><button type="button" id="undo" class="key tall" hidden>Undo</button>
+  <button type="button" id="panel" class="key" data-draw="panel" aria-pressed="false" hidden><span>Panel</span></button>
   <div id="power"><div class="seg" id="charge" aria-hidden="true"><i></i></div><button type="button" id="fire" class="key big"></button></div>
 </footer>
 
 <div id="menu" role="menu" hidden></div>
 <div id="pick" role="dialog" aria-label="Your status" hidden><div class="left"><div id="calls" role="group" aria-label="How you want to play"></div><h3>Goes to</h3><div id="goes" role="group" aria-label="Who gets your status"></div><p id="goes-says" role="status"></p></div><svg id="wheel" viewBox="-200 -200 400 400" role="radiogroup" aria-label="What you do"></svg></div>
 
-<div id="wing" role="dialog" aria-labelledby="wing-title" hidden><div class="left"><h3 id="wing-title"></h3><div id="wing-rows"></div><p id="wing-note"></p><button type="button" id="wing-more" class="key wide">Wing manager</button></div><svg id="wing-wheel" viewBox="-200 -200 400 400" role="radiogroup" aria-label="What this squad does" hidden></svg></div>
+<div id="wing" role="dialog" aria-labelledby="wing-title" hidden><div class="left"><h3 id="wing-title"></h3><div id="wing-rows"></div><p id="wing-note"></p><button type="button" id="wing-more" class="key wide">Assign others</button></div><svg id="wing-wheel" viewBox="-200 -200 400 400" role="radiogroup" aria-label="What this squad does" hidden></svg></div>
+
+<div id="rally" role="dialog" aria-label="Rally point" hidden><input spellcheck="false" autocomplete="off" role="combobox" aria-expanded="true" aria-controls="rally-hits" aria-label="Search a place"><div id="rally-hits" role="listbox" aria-label="Places"></div></div>
 
 <div id="veil" hidden>
   <section class="sheet" id="agree" role="dialog" aria-modal="true" aria-labelledby="agree-title"><div class="head"><h2 id="agree-title" class="cap">What you agree to</h2><button type="button" class="key shut">Close</button></div>
@@ -93,15 +104,15 @@
   <section class="sheet" id="code-sheet" role="dialog" aria-modal="true" aria-labelledby="code-title"><div class="head"><h2 id="code-title" class="cap">Your squad</h2><button type="button" class="key shut">Close</button></div>
     <div class="inside"><button type="button" id="big-code" title="Click to show or hide it. Whoever knows it can join, so keep it out of streams"></button><div class="two"><button type="button" id="copy-code" class="key main tall">Copy code</button><button type="button" id="copy-invite" class="key tall">Copy invite</button></div>
     <label id="into-row" class="row" for="invite-into" hidden><span class="grow">The invite leads into</span><select id="invite-into"></select></label>
-    <p id="code-says"></p><div id="members"></div><div class="row"><p class="grow" id="lead"></p><button type="button" id="new-code" class="key">New code</button><button type="button" id="leave" class="key">Leave squad</button></div></div></section>
-  <section class="sheet" id="wing-sheet" role="dialog" aria-modal="true" aria-labelledby="wing-head"><div class="head"><h2 id="wing-head" class="cap">Wing manager</h2><button type="button" class="key shut">Close</button></div>
-    <div class="inside"><p id="wing-says"></p><div id="wing-people"><div></div></div><div class="row"><h3 id="wing-to-says" class="grow" role="status"></h3><button type="button" id="make-lead" class="key" hidden></button></div><div id="wing-to"></div></div></section>
+    <p id="code-says"></p><p id="code-needs"></p><div id="members"></div><div class="row"><p class="grow" id="lead"></p><button type="button" id="new-code" class="key">New code</button><button type="button" id="leave" class="key">Leave squad</button><button type="button" id="abandon" class="key" title="Closes it for everybody. The code no longer works" hidden>Abandon squad</button></div></div></section>
+  <section class="sheet narrow" id="needs-sheet" role="dialog" aria-modal="true" aria-labelledby="needs-title"><div class="head"><h2 id="needs-title" class="cap">This squad has requirements</h2></div>
+    <div class="inside"><p>Nothing was sent to the squad yet. Join only if you want to share this.</p><div id="needs-lines" class="lines"></div><div class="row"><button type="button" id="needs-go" class="key big hold"><span>Hold to join</span></button><button type="button" id="needs-no" class="key tall">No</button></div></div></section>
   <section class="sheet" id="friend-sheet" role="dialog" aria-modal="true" aria-labelledby="friend-title"><div class="head"><h2 id="friend-title" class="cap">Add friend</h2><button type="button" class="key shut">Close</button></div>
     <div class="inside"><p id="friend-says"></p><div id="askable"></div><p>They have to accept, and then both of you compare a number. Friends get what you share with friends.</p></div></section>
   <section class="sheet narrow" id="number-sheet" role="alertdialog" aria-modal="true" aria-labelledby="number-title"><div class="head"><h2 id="number-title" class="cap"></h2></div>
     <div class="inside"><p id="number-text"></p><strong id="number"></strong><div class="two"><button type="button" id="number-yes" class="key main tall"></button><button type="button" id="number-no" class="key tall"></button></div><p id="number-note">If it differs, the connection may be intercepted. Then nobody is added.</p></div></section>
   <section class="sheet narrow" id="duo" role="dialog" aria-modal="true" aria-labelledby="duo-title"><div class="head"><h2 id="duo-title" class="cap"></h2><button type="button" class="key shut">Close</button></div>
-    <div class="inside"><p id="duo-text"></p><div id="duo-lines" class="lines"></div><p id="duo-note"></p><div id="duo-choice" class="two" role="group" aria-label="Which squad" hidden><button type="button" id="duo-yours" class="key tall">Bring them into yours</button><button type="button" id="duo-theirs" class="key tall">Join theirs</button></div><div class="row"><button type="button" id="duo-go" class="key big hold"><span></span></button><button type="button" id="duo-no" class="key tall"></button></div></div></section>
+    <div class="inside"><div id="duo-picture" data-net="tacnet" role="img" hidden></div><p id="duo-text"></p><div id="duo-lines" class="lines"></div><p id="duo-note"></p><div id="duo-choice" class="two" role="group" aria-label="Which squad" hidden><button type="button" id="duo-yours" class="key tall">Bring them into yours</button><button type="button" id="duo-theirs" class="key tall">Join theirs</button></div><div class="row"><button type="button" id="duo-go" class="key big hold"><span></span></button><button type="button" id="duo-no" class="key tall"></button></div></div></section>
   <section class="sheet" id="last" role="dialog" aria-modal="true" aria-labelledby="last-title"><div class="head"><h2 id="last-title" class="cap">As last time?</h2></div>
     <div class="inside"><p>Your last uplink. Nothing is sent yet.</p><div id="last-rows"></div><div class="row"><button type="button" id="last-go" class="key big hold"><span>Hold to go on air like this</span></button><button type="button" id="last-no" class="key tall">No, start fresh</button></div><div class="row"><p class="grow">Hold to agree to all of it. It waits up to 2 minutes for the game.</p><button type="button" id="last-read" class="key">Read all</button></div></div></section>
   <form class="sheet narrow" id="pass-sheet" role="dialog" aria-modal="true" aria-labelledby="pass-title"><div class="head"><h2 id="pass-title" class="cap">Telemetry passphrase</h2><button type="button" class="key shut">Close</button></div>

@@ -25,6 +25,21 @@ Two tests, `blink` and `calls`, watch the taskbar. They come last, and for less 
 The server is a package of its own in `server`, with its own version. Most of the server's code is in
 `src/relay.rs`, because the tests of the client need it. So a change in `src` can need a release of both.
 
+## Another language
+
+English stands in the code of the window and is the key for all others. Each language is one file, such as `src/window/lang/de.js`: `WORDS` is what the window says,
+`SAYS` is what the program says. How a text is marked in the code is at the top of `src/window/lang.js`.
+
+1. Copy `de.js` to `lang/XX.js` with the two letters of the language, and translate what is on the right of each colon. `{0}` and `{1}` stand for names and numbers and may change places.
+2. Add it to `LANGS` in `src/window/lang.js`, to `src/window/index.html`, and to `FILES` in `src/bin/verseband.rs`.
+3. `python tests/window/words.py XX` says what is missing or left over. `python tests/window/run.py texts tongue` goes through the window in every language.
+
+Use the words that people know from the game and from Windows in that language, and one word for one thing. For German: *du*, whole neutral sentences, buttons as
+infinitives (*Anzeigen*, *Ausblenden*, *Erneut versuchen*), *Ein*/*Aus*, *gedrückt halten*, *Rufzeichen*, *Spielername*, *Standort*, and the game's own *kampfunfähig*, *Köder*,
+*Bergbau*, *Bergung*, *Geschütz*, *Quantenflug*. What people agree to has to say exactly the same as in English.
+
+If you change an English text, its key in every language changes, too. Until somebody has translated it again, it is shown in English, and the test `texts` fails.
+
 ## A release of the client
 
 1. Set the new `version` in `Cargo.toml`, and run `cargo check`.
@@ -61,14 +76,13 @@ Versions that people already have install the new one, so some things must never
 - the files `SHA256SUMS` and `SHA256SUMS.sig` in both, and that the signature has the namespace `versesquawk-release-X.Y.Z` or
   `versesquawk-server-release-X.Y.Z`
 - the file `Verseband-windows.zip` with the client. All its files are in the folder `Verseband`, without folders in
-  it, and among them are `verseband.exe`, `verseband-terminal.exe` and `MANUAL.md`. A folder with the last one, or with the `THIRD-PARTY-LICENCES.txt` of 0.5.2, gets everything, others only
-  what they have
+  it, and among them are `verseband.exe`, `verseband-terminal.exe`, `verseband-panel.exe` and `MANUAL.md`. Every `.exe` answers
+  `--version`, or the update is refused. A folder with `MANUAL.md`, or with the `THIRD-PARTY-LICENCES.txt` of 0.5.2, gets everything,
+  others only what they have
 - the file `verseband-terminal-linux-x86_64` in a release of the client
 - the files `verseband-server.exe` and `verseband-server-linux-x86_64` in a release of the server
 - the same files once more with `VerseSquawk` and `versesquawk` in all these names, also inside the `.zip`: 0.7.0 and older ask for these. `build.ps1` and
   `release.yml` make them. The name of the signature is the old one for everybody
-- the file `Verseband-examples.zip` in a release of the client. The client of the same version gets it from there, so what is in it may change together with
-  `src/apps.rs`
 - at least one of the keys in `release-keys.pub`, until everybody has a version with a newer one
 - that each program answers `--version` with its name and version, and exits
 - that the server, called with `--try` before its other options, says `ready` as its last word and exits, or fails. It changes nothing then

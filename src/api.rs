@@ -19,8 +19,8 @@ use crate::friends::Friend;
 use crate::mcp;
 use crate::mirror::Mirror;
 use crate::drawers::{Set, ITEMS};
-use crate::model::{Beacon, Condition, Craft, Intent, Net, Status, Team};
-use crate::wing::{Kind, Signs};
+use crate::model::{Beacon, Condition, Craft, Intent, Needs, Net, Status, Team};
+use crate::wing::{Kind, Rally, Signs};
 use crate::names::{Likeness, Look, Taken};
 use crate::official::{self, About};
 use crate::places;
@@ -72,8 +72,12 @@ pub struct Group {
     pub place: Option<String>,
     /// The icons of the squads in the wing.
     pub signs: Signs,
-    /// Who may put others into squads apart from who leads, by the temporary ids.
+    /// The officers, who may put others into squads apart from who leads, by the temporary ids.
     pub movers: Vec<Key>,
+    /// Where everybody is to meet.
+    pub rally: Rally,
+    /// What every member has to share, from the squad's own key.
+    pub needs: Needs,
 }
 
 pub type Shared = Arc<Mutex<Group>>;
@@ -409,6 +413,11 @@ struct NetState {
     assigns: bool,
     /// The icons that the squads of the wing have, by their names. Empty on the other nets.
     icons: BTreeMap<Team, Kind>,
+    /// Where the squad or the wing is to meet, such as {"system": "stanton", "name": "Seraphim Station"}, or null. Who
+    /// leads sets it, or an officer.
+    rally: Rally,
+    /// What every member of the squad has to share, such as ["ship", "place"].
+    requires: Needs,
 }
 
 /// What the API says about one server.
@@ -697,7 +706,7 @@ impl Board {
             let mut group = lock(group);
             group.roster.sweep(now);
             let net = group.net;
-            nets.insert(net, Some(NetState { server: group.server.clone(), connected: group.connected, on_air: group.me.is_some(), silent: group.silent, away: group.away, muted: 0, lead: group.lead.is_some() && group.lead == group.me.as_ref().map(|(id, _)| *id), icons: group.signs.all(), assigns: group.me.as_ref().is_some_and(|(id, _)| group.lead == Some(*id) || group.movers.contains(id)) }));
+            nets.insert(net, Some(NetState { server: group.server.clone(), connected: group.connected, on_air: group.me.is_some(), silent: group.silent, away: group.away, muted: 0, lead: group.lead.is_some() && group.lead == group.me.as_ref().map(|(id, _)| *id), icons: group.signs.all(), rally: group.rally, requires: group.needs, assigns: group.me.as_ref().is_some_and(|(id, _)| group.lead == Some(*id) || group.movers.contains(id)) }));
             movers.extend(group.movers.iter().copied().chain(group.lead));
             lead = lead.or(group.lead);
             place = place.or_else(|| group.place.clone());
@@ -802,6 +811,21 @@ impl Board {
         self.called.lock().unwrap_or_else(PoisonError::into_inner).get(id).filter(|name| *name != NO_NAME).cloned()
     }
 
+    /// Whether the player may bring strangers into the squad that they are in: who leads, and who may assign others. Without
+    /// a squad they start one and lead it. It says nothing about the squad's code, which every member has.
+    pub fn may_invite(&self) -> bool {
+        self.nets().iter().all(|group| {
+            let group = lock(group);
+            let Some((me, _)) = group.me.as_ref().filter(|_| group.net == Net::Tacnet && group.lead.is_some()) else { return true };
+            group.lead == Some(*me) || group.movers.contains(me)
+        })
+    }
+
+    /// The person behind this temporary id as the screen shows them: the id of their contact, and the name.
+    pub fn person(&self, id: &Key) -> Option<(Key, String)> {
+        self.answer(Instant::now()).contacts.into_iter().find(|contact| contact.ids.contains(id)).map(|contact| (contact.id, contact.name))
+    }
+
     /// Who is really there on this server.
     pub fn snapshot(&self) -> serde_json::Value {
         serde_json::to_value(self.answer(Instant::now())).unwrap_or_default()
@@ -850,7 +874,7 @@ pub type Door = (u16, TcpListener);
 pub fn open_door(port: Option<u16>) -> Result<Door, String> {
     let port = port.unwrap_or(PORT);
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port));
-    Ok((port, listener.map_err(|e| format!("{}\nTry another one, in the window under Settings > Apps, or with --api-port.", crate::mirror::taken(port, &e)))?))
+    Ok((port, listener.map_err(|e| format!("{}\nTry another one, in the window under Settings > API, or with --api-port.", crate::mirror::taken(port, &e)))?))
 }
 
 /// `hash` is that of the API key. Without one, only the mirror answers, if there is one.
@@ -968,7 +992,7 @@ mod tests {
             let since = Instant::now(); // in the order of the list
             roster.members.insert([id; 32], Member { beacon, friend: friend.map(str::to_string), heard: since - Duration::from_secs(age), late: Duration::ZERO, since, away: false, also: None, gift: None });
         }
-        Group { signs: Default::default(), movers: Vec::new(), net, roster, me: None, server: "x:1".into(), connected: true, silent: 0, away: 0, session: None, lead: None, shard: None, place: None }
+        Group { signs: Default::default(), movers: Vec::new(), rally: Default::default(), needs: Default::default(), net, roster, me: None, server: "x:1".into(), connected: true, silent: 0, away: 0, session: None, lead: None, shard: None, place: None }
     }
 
     fn beacon(callsign: &str, handle: Option<&str>, ship: Option<&str>, status: Option<Status>) -> Beacon {

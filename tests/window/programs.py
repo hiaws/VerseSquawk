@@ -245,9 +245,8 @@ def mirror():
         a.js("JSON.stringify(set.mirror)"),
     )
     ok(
-        "four settings, with the panel first",
-        a.js("Object.keys(programs).join()") == "example,api,mirror,control"
-        and a.js("!programs.example.hidden&&!getExample.hidden&&getExample.textContent==='Download'"),
+        "three settings",
+        a.js("Object.keys(programs).join()") == "api,mirror,control",
     )
     print("  ", a.js("$('pages').querySelector('.page.on').innerText").replace("\n", " | "))
     real, same = call(G, "made-up", "ListTriggerableActions"), call(M, "made-up", "ListTriggerableActions")
@@ -325,6 +324,182 @@ def mirror():
         a.until("set.mirror.on&&set.api.served", 4)
         and call(a.js("set.api.port"), "made-up", "ListTriggerableActions") == call(G, "made-up", "ListTriggerableActions"),
     )
+
+
+def examples_(a, home, key):
+    """The examples of the guide, by chapter, and what runs some of them as a player would: output by example, and errors."""
+    import shutil
+
+    told = T / "told" / "Verseband"
+    told.mkdir(parents=True)
+    for file in T.joinpath(home).glob("*.json"):
+        if file.name in ("api.json", "control.json"):
+            shutil.copy(file, told)
+    env = {**os.environ, "LOCALAPPDATA": str(told.parent), "KEY": key}
+    code = a.js("Object.fromEntries(chapters.map(e=>[e.dataset.of,[...e.querySelectorAll('pre')].map(p=>p.textContent)]))")
+
+    def run(shell, name, parts):
+        file = told.parent / f"{Path(shell).stem}-{name}.ps1"
+        file.write_text("$ErrorActionPreference='Stop'; function Read-Host { $env:KEY }\n" + "\n'--next'\n".join(parts), encoding="utf-8")
+        command = [shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(file)]
+        done = subprocess.run(command, env=env, capture_output=True, text=True, timeout=60, creationflags=subprocess.CREATE_NO_WINDOW)
+        return done.returncode, done.stdout.split("--next"), done.stderr
+
+    return code, run, [shell for shell in (shutil.which("powershell"), shutil.which("pwsh")) if shell]
+
+
+def guide():
+    """The API guide in the settings: every example in it runs as it is, in both kinds of PowerShell."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    no_keys()
+    a = win(0)
+    setup(a, "Ada", SC)
+    a.click("#api-key")
+    a.until("shown.value.length===43&&set.api.open", 5)
+    key = a.js("shown.value")
+    a.js(f"tell('control',{{on:true,port:{free()}}})")
+    ok("control is open", a.until("control.open", 5), a.js("JSON.stringify(control)"))
+    hold(a)
+    ok("the uplink is on", a.until("cols.stations.state==='live'&&cols.stations.grant==='given'", 10), words(a))
+    a.js("tell('demo',{on:true,cast:{friends:3,squad:12,strangers:3,variety:'mixed'}})")
+    a.until("s.demo", 5)
+    a.click("#gear")
+    a.click('[data-page="guide"]')
+    chapters = a.js("chapters.map(e=>e.dataset.of)")
+    for n, one in enumerate(chapters):
+        a.js(f"chips[{n}].click()")
+        sleep(0.1)
+        a.shot(f"guide-{n + 1}-{one}")
+        ok(f"{one} fits", a.js("$('pages').scrollWidth<=$('pages').clientWidth&&chapters.filter(e=>!e.hidden).length===1&&chips.filter(b=>b.ariaPressed==='true').length===1"))
+    a.js("chips[0].click();copy=(b,t)=>{window.copied=t}")
+    a.js("chapters[0].querySelector('.example .key').click()")
+    ok("Copy", "Read-Host" in a.js("copied") and a.js("copied===chapters[0].querySelector('pre').textContent"))
+    code, run, shells = examples_(a, "h0", key)
+    first, expected = code["start"][:2], {"start": "Demo Me: ", "strangers": "Demo ", "squad": "Demo ", "wing": "alpha", "friends": "Demo friend"}
+    with ThreadPoolExecutor(3) as pool:
+        jobs = [(s, n, pool.submit(run, s, n, code[n] if n == "start" else first + code[n])) for s in shells for n in expected]
+    for shell, name, job in jobs:
+        result, out, errors = job.result()
+        ok(f"{Path(shell).stem}: {name}", result == 0 and not errors and expected[name] in out[2] and "Demo " in out[1], f"{result} {out} {errors}")
+    stop, start, rest = code["control"]
+    only = stop.split("\n(Invoke")[0]
+    for shell in shells:
+        name = Path(shell).stem
+        result, out, errors = run(shell, "control", [*first, stop])
+        ok(f"{name}: cut", result == 0 and "on_air" in out[2] and a.until("cols.stations.state==='up'", 4), f"{out} {errors} {words(a)}")
+        result, out, errors = run(shell, "control", [*first, only, start])
+        ok(f"{name}: and back", result == 0 and a.until("cols.stations.state==='live'", 4), f"{out} {errors} {words(a)}")
+        result, out, errors = run(shell, "control", [*first, only, rest])
+        ok(f"{name}: status and squad", result == 0 and out[3].count("True") == 3, f"{out} {errors}")
+    a.click("#gear")
+    a.click('[data-page="guide"]')
+    a.js("guideKey.querySelector('.key').click()")
+    a.click("#gear")
+    a.js("page('you');licences.open=true")
+    ok("the licences", a.until("licence.textContent.includes('MIT')", 5) and a.js("licences.offsetHeight>100"))
+    a.click("#to-home")
+    ok("to Home", a.js("s.screen==='home'"))
+
+
+def guidefriend():
+    """The example in the guide for what a friend shares needs a real one."""
+    a, b, _ = two_games(friends=KNOW)
+    hold(a)
+    hold(b)
+    ok("they see each other", a.until("inColumn('iff').length===1", 14) and b.until("inColumn('iff').length===1", 8))
+    sleep(1.5)
+    code, run, shells = examples_(a, "h0", KEYS[str(T / "h0")])
+    for shell in shells:
+        result, out, errors = run(shell, "friends", code["start"][:2] + code["friends"])
+        ok(f"{Path(shell).stem}: what Bobby shares", result == 0 and "Bobby" in out[2] and "Bobby: allow" in out[3], f"{out} {errors}")
+
+
+def panel():
+    """The panel: the button beside the uplink shows and hides it. Hidden, it goes on, and so does the overlay."""
+    import taskbar
+
+    # Its settings are not in --home. The player's own panel stays as it is.
+    local = T / "local"
+    local.mkdir()
+    env = {"LOCALAPPDATA": str(local), "VERSEBAND_PANEL_KEY_NAME": "Verseband panel test"}
+    a = win(0, env=env)
+    setup(a, "Ada", SC)
+    pressed = lambda yes, secs=6: a.until(f"$('panel').ariaPressed==='{'true' if yes else 'false'}'", secs)
+    here = lambda name="Verseband panel": taskbar.windows(None, name)
+    seen = lambda name="Verseband panel": any(shown and not low for _, shown, low in here(name))
+    fits = "$('foot').scrollWidth<=innerWidth&&$('foot').getBoundingClientRect().bottom<=innerHeight&&$('status').scrollHeight<=$('foot').clientHeight"
+    ok("there, and off", a.js("!$('panel').hidden&&$('panel').offsetHeight===58") and pressed(False) and not here())
+    a.shot("panel-1-off")
+    hold(a)
+    ok("the uplink is on", a.until("cols.stations.state==='live'", 8), words(a))
+    a.click("#panel")
+    ok("it opens", pressed(True) and poll(seen, 20), str(here()))
+    ok("with the uplink as before", a.js("s.mode==='stop'&&!waiting().length"), words(a))
+    window = here()[0][0]
+    pid = taskbar.process(window)
+    told = local / "Verseband panel/EBWebView/DevToolsActivePort"
+    b = Page(a.p, told, T / "window0.txt")
+    ok("without a key of the player", b.until("document.body.innerText.includes('You share only your name')", 10), b.js("document.body.innerText")[:200])
+    ok("a ship's drawing is inside", b.js("new Promise(done=>{const e=document.createElement('script');e.src='ships/aegis-gladius.js';e.onload=()=>done(true);e.onerror=()=>done(false);document.head.append(e)})"))
+    sleep(1)
+    a.shot("panel-2-on")
+    ok("still on", pressed(True, 1))
+    a.click("#panel")
+    ok("hidden", poll(lambda: not seen(), 4) and pressed(False), str(here()))
+    sleep(2.5)
+    ok("it stays hidden, and goes on", not seen() and len(here()) == 1 and pressed(False, 1))
+    a.click("#panel")
+    ok("the same one again", poll(seen, 4) and pressed(True) and [one[0] for one in here()] == [window], str(here()))
+    taskbar.user.ShowWindow(window, 6)
+    ok("minimised is off, too", pressed(False))
+    a.click("#panel")
+    ok("and comes back with one click", poll(seen, 4) and pressed(True), str(here()))
+    a.js("tell('demo',{on:true,cast:cast()})")
+    a.until("s.demo", 5)
+    b.js("overlay({on:true,game:false,show:'all'})")
+    ok("the overlay", poll(lambda: seen("Verseband overlay"), 10), str(here("Verseband overlay")) + b.js("JSON.stringify(mine.over)"))
+    a.click("#panel")
+    ok("stays without the panel", poll(lambda: not seen(), 4) and not poll(lambda: not seen("Verseband overlay"), 3))
+    a.click("#panel")
+    ok("shown again", poll(seen, 4) and pressed(True))
+    b.shot("panel-3-itself")
+    b.js("overlay({on:false})")
+    b.js("tell('close')")
+    ok("closed by itself", pressed(False) and poll(lambda: not here(), 5), str(here()))
+    a.click("#panel")
+    ok("and a new one", pressed(True) and poll(seen, 20) and taskbar.process(here()[0][0]) != pid)
+    a.js("tell('demo',{on:false})")
+    a.until("!s.demo", 5)
+    a.js("docked(true)")
+    for width in (640, 860):
+        size(a, width, 198)
+        sleep(0.3)
+        ok(f"docked, {width} wide", a.js("$('panel').offsetWidth===52&&" + fits), a.js("JSON.stringify($('fire').getBoundingClientRect())"))
+    size(a, 640, 198)
+    a.shot("panel-4-docked")
+    a.click("#fire")
+    a.until("!on()", 5)
+    sleep(0.5)
+    ok("docked and off", a.js(fits), words(a))
+    a.shot("panel-5-docked-off")
+    a.js("docked(false)")
+    size(a, 860, 870)
+    sleep(0.3)
+    a.shot("panel-6-home-off")
+    ok("the row fits", a.js(fits))
+    a.click("#gear")
+    a.click('[data-page="programs"]')
+    ok("nothing of it in the settings", "anel" not in a.js("$('pages').querySelector('.page.on').innerText"))
+    a.click("#close")
+    ok("it closes with Verseband", poll(lambda: not here(), 8), str(here()))
+    a.p.wait(10)
+    next_ports()
+    a = win(0, env=env, more=["--no-api"])
+    a.until("s.screen==='home'", 8)
+    a.js("$('last-no').offsetParent&&$('last-no').click()")
+    a.click("#panel")
+    ok("without the API it says why", a.until("$('detail').textContent.includes('--no-api')", 4) and pressed(False, 1) and not here(), words(a))
 
 
 def calls():
@@ -460,7 +635,7 @@ def startup():
     sleep(0.4)
     r = a.js("[$('startup'),document.querySelector('[data-page=dev]')].map(e=>e.getBoundingClientRect().top)")
     ok(
-        "below For developers, and off",
+        "below Demo mode, and off",
         r[0] > r[1] and a.js("$('startup').innerText.replace(/\\s+/g,' ')") == "Start with Windows Off",
         a.js("$('startup').innerText"),
     )

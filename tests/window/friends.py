@@ -381,55 +381,6 @@ def called():
     ok("still a friend", b.js("s.friends.length") == 1)
 
 
-def differ():
-    """The numbers are not the same: nobody joins, and both are told."""
-    a, b, say = two_games()
-    hold(a)
-    hold(b)
-    both = a.until("inColumn('stations').length===1", 12) and b.until("inColumn('stations').length===1", 8)
-    ok("they see each other", both, words(a) + see(a) + "\n B " + words(b) + see(b))
-    a.js("openDuo(inColumn('stations')[0].id,'Bob')")
-    sleep(0.5)
-    a.shot("differ-0-ask")
-    hold(a, 3.6, "#duo-go")
-    b.until("asking().length===1", 8)
-    b.click(".person .ask")
-    sleep(0.6)
-    b.shot("differ-1-answer")
-    hold(b, 3.6, "#duo-go")
-    ok("a number", a.until("s.ally?.step==='compare'", 8) and b.until("s.ally?.step==='compare'", 8))
-    sleep(0.9)
-    b.shot("differ-2-number")
-    b.js("tell('overture',{id:s.ally.id,wish:'same',number:'000 0000'})")
-    sleep(0.6)
-    ok("another number is no yes", b.js("s.ally.step") == "compare")
-    a.click("#number-yes")
-    a.until("s.ally?.step==='waiting'", 3)
-    a.shot("differ-3-waiting")
-    b.click("#number-no")
-    ok(
-        "Bob is warned",
-        b.until("s.ally?.step==='over'&&$('number-text').textContent.includes('do not match')", 4),
-        b.js("$('number-sheet').innerText"),
-    )
-    b.shot("differ-4-no")
-    ok(
-        "Ada is told",
-        a.until("s.ally?.step==='over'&&$('number-text').textContent.includes('did not confirm')", 4),
-        a.js("$('number-sheet').innerText"),
-    )
-    sleep(0.8)
-    a.click("#number-yes")
-    b.click("#number-yes")
-    sleep(1)
-    ok(
-        "nobody joined",
-        a.js("!inColumn('tacnet').length&&!s.duos.size&&!s.sheets.length&&!s.ally&&!s.joins")
-        and b.js("cols.tacnet.state==='off'&&!s.duos.size&&!s.sheets.length&&!s.ally&&!s.joins"),
-        words(b) + b.js("JSON.stringify([[...s.duos],s.sheets,s.ally,s.joins])"),
-    )
-
-
 def offgame():
     """Friends stay connected without the game."""
     a, b, say = two_games(friends=KNOW)
@@ -601,26 +552,6 @@ def late():
     ok("not for who is lost", not a.js("document.querySelector('#lists').innerText.includes('Delayed')"))
 
 
-def same_(a, b, shot=""):
-    ok(
-        "a number on both",
-        a.until("s.ally?.duo&&s.ally.step==='compare'", 8) and b.until("s.ally?.duo&&s.ally.step==='compare'", 8),
-        a.js("JSON.stringify([s.ally,[...s.duos]])") + b.js("JSON.stringify([s.ally,[...s.duos]])"),
-    )
-    sleep(0.9)
-    ok(
-        "the same one",
-        a.js("$('number').textContent") == b.js("$('number').textContent") != "" and a.js("s.sheets.at(-1)==='number-sheet'"),
-        a.js("$('number-sheet').innerText"),
-    )
-    if shot:
-        a.shot(shot)
-    b.click("#number-yes")
-    sleep(0.8)
-    ok("one yes is not enough", a.js("s.ally?.step") == "compare" and b.js("s.ally?.step") == "waiting", b.js("JSON.stringify(s.ally)"))
-    a.click("#number-yes")
-
-
 def duo():
     """A squad with a stranger, from the menu of the name."""
     a, b, c = win(0), win(1), win(2)
@@ -646,7 +577,7 @@ def duo():
 
     items = lambda w: w.js("[...$('menu').children].map(e=>e.textContent+(e.disabled?' (off)':'')).join(' | ')")
     who(a, "Bob")
-    ok("the menu of a stranger", items(a) == "Form a squad | Add friend | Show what they send | Mute", items(a))
+    ok("the menu of a stranger", items(a) == "Invite to squad | Add friend | Show what they send | Mute", items(a))
     a.shot("duo-1-menu")
     a.call("Input.dispatchKeyEvent", type="keyDown", key="Escape", code="Escape", windowsVirtualKeyCode=27)
     ok("Escape closes it", a.js("$('menu').hidden&&!s.menu"))
@@ -691,16 +622,18 @@ def duo():
     ok("no sheet jumps up", b.js("!s.sheets.length"))
     sleep(0.4)
     b.shot("duo-3-row")
-    ok("the request has a button", b.js("document.querySelector('.person .ask.wait')?.textContent") == "Answer squad request")
+    ok("the request has a button", b.js("document.querySelector('.person .ask.wait')?.textContent") == "Answer invitation")
     who(b, "Ada")
     b.click("#menu .key")
     sleep(0.3)
     b.shot("duo-4-answer")
-    ok("Bob is warned", b.js("$('duo-lines').textContent.includes('in-game name now, and so does')"), b.js("$('duo').textContent"))
+    ok("the picture says who goes where", b.js("!$('duo-picture').hidden&&$('duo-picture').ariaLabel") == "You into Ada's squad", b.js("$('duo-picture').ariaLabel"))
+    ok("Bob is warned", b.js("$('duo-lines').textContent.includes('They and their squad see')"), b.js("$('duo').textContent"))
     hold(b, 0.8, "#duo-go")
     ok("half a hold says nothing", a.js("[...s.duos.values()][0].step") == "asked")
     hold(b, 2.9, "#duo-go")
-    same_(a, b, "duo-4-number")
+    ok("nobody has to compare a number", a.js("!s.ally&&!s.sheets.includes('number-sheet')") and b.js("!s.ally&&!s.sheets.includes('number-sheet')"))
+    b.shot("duo-4-joins")
     ok(
         "they are in one squad",
         a.until("inColumn('tacnet').some(m=>m.name==='Bob')", 12)
@@ -715,6 +648,14 @@ def duo():
     sleep(0.5)
     a.shot("duo-5-squad")
     ok("no sheet is left", b.js("!s.sheets.length"))
+    # Who came, and who has invited them, is in the log of both.
+    log = lambda w: w.js("s.recent.map(one=>one.name+' '+one.text).join(' | ')")
+    ok("the log says whom Ada invited", a.until("s.recent.some(one=>one.name==='Bob'&&one.text==='joined the squad, invited by you')", 8), log(a))
+    ok("and who invited Bob", b.until("s.recent.some(one=>one.name==='You'&&one.text==='joined the squad, invited by Ada')", 8), log(b))
+    ok("both know who asked", "You invited Bob to your squad" in log(a) and "Ada invited you to their squad" in log(b), log(a) + " / " + log(b))
+    ok("who came is there once", a.js("s.recent.filter(one=>one.name==='Bob'&&/is here|joined/.test(one.text)).length===1"), log(a))
+    a.shot("duo-5-log")
+    b.shot("duo-5-log-bob")
     # Eve asks Ada, who is in a squad: a no is not told. Then she asks Bob and calls it off.
     ok("once each", a.until("inColumn('stations').length===1", 6), a.js("JSON.stringify(s.contacts)"))
     sleep(4.2)
@@ -735,11 +676,12 @@ def duo():
     ok(
         "keeping the squad comes first",
         a.js(
-            "!$('duo-choice').hidden&&$('duo-yours').ariaPressed==='true'&&!$('duo-lines').textContent.includes('You leave')&&$('duo-go').textContent==='Hold to invite'"
+            "!$('duo-choice').hidden&&$('duo-yours').ariaPressed==='true'&&!$('duo-lines').textContent.includes('You leave')&&$('duo-go').textContent==='Hold to invite them'"
         ),
         a.js("$('duo').textContent"),
     )
     a.shot("duo-6-choice")
+    ok("the picture follows the choice", a.js("$('duo-picture').ariaLabel") == "Eve into Your squad", a.js("$('duo-picture').ariaLabel"))
     a.click("#duo-theirs")
     sleep(0.7)
     ok("Ada is told that she would leave", a.js("$('duo-lines').textContent.includes('You leave your current squad')"), a.js("$('duo').textContent"))
@@ -752,7 +694,7 @@ def duo():
     sleep(0.2)
     ok(
         "the squad that runs is meant",
-        a.js("$('duo-lines').textContent.includes('join your squad')&&$('duo-go').disabled"),
+        a.js("$('duo-title').textContent==='Invite Nobody to your squad'&&$('duo-go').disabled"),
         a.js("$('duo').textContent"),
     )
     a.click("#duo .shut")
@@ -769,13 +711,22 @@ def duo():
     b.click("#duo-theirs")
     sleep(0.6)
     hold(b, 2.9, "#duo-go")
-    same_(c, b)
     ok(
         "Bob changes to Eve",
         c.until("inColumn('tacnet').some(m=>m.name==='Bob')", 15) and a.until("!inColumn('tacnet').length", 8),
         words(b) + words(c),
     )
     c.shot("duo-7-eve")
+    # Bob is only a member there, so he cannot invite until Eve lets him.
+    ok("Bob may not invite", b.until("s.nets.tacnet?.assigns===false", 6) and b.js("noInvite()") != "", b.js("JSON.stringify(s.nets.tacnet)"))
+    who(b, "Ada")
+    ok("the menu says why", b.js("$('menu').firstElementChild.disabled&&$('menu').textContent.includes('Only the leader')"), items(b))
+    b.shot("duo-7-not-allowed")
+    b.js("closeMenu();tell('overture',{id:inColumn('stations').find(m=>m.name==='Ada').id,wish:'ask'})")
+    sleep(1.2)
+    ok("and the program refuses it, too", a.js("!s.duos.size") and b.js("!s.duos.size"), a.js("JSON.stringify([...s.duos])"))
+    c.js("tell('allow',{id:inColumn('tacnet')[0].id,yes:true})")
+    ok("with the right he may", b.until("noInvite()===''", 6) and "invite strangers" in b.js("document.body.innerText"), b.js("s.said"))
     # Ada asks Eve, who keeps the squad with Bob and invites Ada into it.
     sleep(4.2)
     before = c.js("cols.tacnet.squad+s.door.code")
@@ -800,7 +751,6 @@ def duo():
     )
     ok("nobody is moved yet", c.js("inColumn('tacnet').length") == 1)
     hold(a, 2.9, "#duo-go")
-    same_(c, a)
     ok(
         "three in Eve's squad",
         c.until("inColumn('tacnet').length===2", 15)

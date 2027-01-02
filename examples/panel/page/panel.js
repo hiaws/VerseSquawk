@@ -203,7 +203,7 @@ $('forget').onclick = () => { sheet(); tell('forget'); };
 const hear = {
   people: show,
   closed: () => nobody('Verseband is not running', 'Start it, and the panel connects by itself.'),
-  key: ({ wrong }) => { nobody('Connect the panel', 'The easy way: start it from Verseband, under Settings > Apps. It needs no key then. Or paste your API key here, from the main page of Verseband.', true); $('forget').hidden = true; if (wrong) $('wrong').textContent = 'Verseband does not accept this key. It may have a newer one.'; },
+  key: ({ wrong }) => { nobody('Connect the panel', 'The easy way: open it with the Panel button in Verseband. It needs no key then. Or paste your API key here, from the main page of Verseband.', true); $('forget').hidden = true; if (wrong) $('wrong').textContent = 'Verseband does not accept this key. It may have a newer one.'; },
   kept: ({ kept }) => { $('forget').hidden = !kept; },
   // Whether the other program is there, and how the panel lies: free, beside it, over its edge, or there as a tab.
   snap: ({ name, found, form }) => {

@@ -10,7 +10,7 @@ use crate::comms::Event;
 use crate::crypto::random;
 use crate::drawers::Set;
 use crate::hands::Rights;
-use crate::model::{Choice, Intent, Net, Team};
+use crate::model::{Choice, Intent, Needs, Net, Team};
 use crate::share::{Entry, Orders, Plan};
 use data_encoding::BASE64URL_NOPAD;
 use serde::{Deserialize, Serialize};
@@ -106,6 +106,8 @@ struct Deal {
     certificate: Key,
     callsign: String,
     choice: Choice,
+    /// What the squad requires, so it cannot be switched off.
+    needs: Needs,
     /// What friends get on IFF who have a choice of their own.
     drawers: Vec<(String, Set)>,
     /// And who of them may press something in the game.
@@ -316,7 +318,7 @@ impl Switch {
         let mut state = self.lock();
         state.issued += 1;
         let terms = state.issued;
-        let deal = Deal { server: plan.server.address.clone(), certificate: plan.server.fingerprint, callsign: plan.callsign.clone(), choice: plan.choice, drawers: plan.drawers.clone(), hands: plan.hands.clone() };
+        let deal = Deal { server: plan.server.address.clone(), certificate: plan.server.fingerprint, callsign: plan.callsign.clone(), choice: plan.choice, needs: plan.needs, drawers: plan.drawers.clone(), hands: plan.hands.clone() };
         let line = &mut state.lines[plan.net as usize];
         // A grant belongs to what the player has read then, and does not come back with it.
         if line.grant.as_ref().is_some_and(|granted| *granted != deal) { (line.grant, line.suspended) = (None, false) }
@@ -350,7 +352,7 @@ impl Switch {
         let mut state = self.lock();
         let line = &mut state.lines[net as usize];
         let (terms, deal) = line.agreed.as_mut()?;
-        let (terms, choice, before) = (*terms, choice.on(net), deal.choice);
+        let (terms, choice, before) = (*terms, choice.on(net).with(deal.needs), deal.choice);
         let now = before.and(choice);
         if now != before {
             // Who may put the net on air with more may do it with less.
@@ -368,9 +370,10 @@ impl Switch {
     pub fn refresh(&self, net: Net, terms: u64, choice: Choice) -> bool {
         let mut state = self.lock();
         let line = &mut state.lines[net as usize];
-        let Some((_, deal)) = line.agreed.as_mut().filter(|(agreed, _)| *agreed == terms && line.asked == Some(choice.on(net))) else { return false };
-        deal.choice = choice.on(net);
-        self.order(net, |orders| orders.give(terms, choice.on(net)));
+        let Some((_, deal)) = line.agreed.as_mut().filter(|(agreed, deal)| *agreed == terms && line.asked == Some(choice.on(net).with(deal.needs))) else { return false };
+        let choice = choice.on(net).with(deal.needs);
+        deal.choice = choice;
+        self.order(net, |orders| orders.give(terms, choice));
         line.asked = None;
         self.end_grant(&mut state, net);
         self.done(&mut state);

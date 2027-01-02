@@ -9,7 +9,7 @@ use verseband::api::{self, Board, Place, World};
 use verseband::comms::{self, Controls, Event};
 use verseband::drawers::ITEMS;
 use verseband::friends::{befriend, Identity};
-use verseband::model::{Choice, Net};
+use verseband::model::{Choice, Needs, Net};
 use verseband::knock::Secret;
 use verseband::mcp;
 use verseband::mirror::Mirror;
@@ -494,7 +494,7 @@ fn share_with_group(o: &Options, home: &Path, file: &Path) -> Result<(), String>
             (server, Entry::Code { squad, secret: Secret::Short(secret) })
         }
         None => match Code::read(&typed)? {
-            Code::Invite(server, squad, secret, into) => { wing = into; (server, Entry::Code { squad, secret: Secret::Long(secret) }) }
+            Code::Invite(server, squad, secret, into, _) => { wing = into; (server, Entry::Code { squad, secret: Secret::Long(secret) }) }
             Code::Server(server) => (server, Entry::New),
             Code::Friend(_) => return Err("This is a friend code. Add it with: verseband-terminal friends add NAME CODE".into()),
         },
@@ -503,6 +503,8 @@ fn share_with_group(o: &Options, home: &Path, file: &Path) -> Result<(), String>
     let callsign = ask("\nCallsign, the name to show. It always goes out, and does not have to be your account name: ")?.trim().to_string();
     let choice = ask_choice(net)?;
     let plan = Plan::new(net, server, entry, callsign, choice, &profile)?;
+    // Nothing can be switched off here later, so a squad may require whatever the player shares anyway.
+    let plan = if matches!(plan.entry, Entry::Code { .. }) { let needs = Needs::of(plan.choice); plan.requiring(needs) } else { plan };
     // The place is taken in any case: that takes away what a crashed program has left. Sharing works without the API too.
     let mut door = None;
     match (Place::take(home), profile.control.hash) {
@@ -560,6 +562,7 @@ fn share_with_group(o: &Options, home: &Path, file: &Path) -> Result<(), String>
 fn line(event: &Event, net: Net) -> Option<String> {
     Some(match event {
         Event::Met(about) => format!("The server runs version {}.", about.as_ref()?.number()),
+        Event::Needs(_) => "Start again and share what the squad requires, or join it in the window.".into(),
         Event::Ready => "Connected. Every change that is sent is shown here. Ctrl+C stops.\n".into(),
         Event::Sent { words, changed: true, .. } => format!("sent  {}", words.text(net)),
         Event::Lost => "The connection is lost. Trying again.".into(),
@@ -581,7 +584,7 @@ fn line(event: &Event, net: Net) -> Option<String> {
         Event::Paused => "The game's telemetry has stopped, so nothing is sent. If it is back within 2 minutes, this goes on by itself.".into(),
         Event::Resumed => "The game is back, and you are on air again.".into(),
         Event::NoGame | Event::GameOver => "The game's telemetry is not there, so the transmission is over.".into(),
-        Event::Sent { .. } | Event::Gives(_) | Event::Cut | Event::NotSent | Event::Group(_) | Event::Crew(_) | Event::Ally { .. } | Event::Overture { .. } | Event::Friend(_) | Event::Hand { .. } | Event::Pressed { .. } => return None,
+        Event::Sent { .. } | Event::Gives(_) | Event::Cut | Event::NotSent | Event::Group(_) | Event::Crew(_) | Event::Joined { .. } | Event::Ally { .. } | Event::Overture { .. } | Event::Friend(_) | Event::Hand { .. } | Event::Pressed { .. } => return None,
     })
 }
 

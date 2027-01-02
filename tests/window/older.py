@@ -2,7 +2,7 @@
 
 from driver import *
 from hands import did, give_, openrisk, pair, takerisk
-from squads import heir_
+from squads import PAGE, heir_, key_, manage_
 
 
 def mixed():
@@ -156,7 +156,7 @@ def mute():
     sleep(0.3)
     a.shot("mute-1-menu")
     labels = a.js("[...$('menu').querySelectorAll('button')].map(b=>b.textContent).join()")
-    ok("the menu has it", labels == "Form a squad,Add friend,Show what they send,Mute", labels)
+    ok("the menu has it", labels == "Invite to squad,Add friend,Show what they send,Mute", labels)
     a.js("[...$('menu').querySelectorAll('button')].at(-1).click()")
     ok("gone, and the way back is there", a.until("!inColumn('stations').length&&!$('unmute').hidden", 6), names())
     sleep(0.3)
@@ -234,15 +234,32 @@ def wing9():
     ok("0.9.0 is still in it", b.js("live(cols.tacnet)&&!inColumn('tacnet')[0].lost"), words(b))
     say("a", "Ada_L", "AEGS_Gladius|Gladius|made_up_1")
     ok("and hears what is new", b.until("inColumn('tacnet')[0]?.ship==='Gladius'", 14), see(b) + b.js("inColumn('tacnet')[0]?.ship"))
-    a.js("$('manage').click()")
-    sleep(0.4)
+    manage_(a)
     heir_(a, "Bob")
-    a.click("#make-lead")
+    a.js(PAGE % "heir" + ".click()")
     sleep(0.6)
-    a.click("#make-lead")
+    a.js(PAGE % "heir" + ".click()")
     ok("0.9.0 gets the lead", b.until("document.body.innerText.includes('You are the squad leader now')", 6))
     sleep(3)
     ok("and both stay", b.js("live(cols.tacnet)&&!inColumn('tacnet')[0].lost") and a.js("live(cols.tacnet)&&!!!s.nets.tacnet?.lead"), words(b))
+
+
+def needs9():
+    """Who still has 0.9.0 does not get into a squad that requires something: their window could not show it."""
+    a, b, say = two_games(second=OLD_WINDOW)
+    a.click("#new-squad")
+    a.until("cols.tacnet.terms!==null")
+    press(a, "#require [data-key=place]")
+    a.until("cols.tacnet.terms!==null&&cols.tacnet.needs.length===1", 4)
+    hold(a)
+    a.until("!!s.door", 8)
+    b.write("#squad-code", a.js("s.door.code"))
+    b.click("#join button")
+    b.until("cols.tacnet.terms!==null", 6)
+    hold(b)
+    ok("0.9.0 stays out", b.until("document.body.innerText.includes('Invalid answer from the squad')||!!cols.tacnet.problem", 10) and not b.js("runs(cols.tacnet)"), words(b) + str(b.js("cols.tacnet.problem")))
+    ok("and the squad has nobody new", a.js("live(cols.tacnet)&&!inColumn('tacnet').length"), words(a))
+    ok("the rest of it goes on", b.js("live(cols.stations)"), words(b))
 
 
 def off9():
@@ -280,15 +297,12 @@ def lead9():
     heir_(a, "Bob")
     ok(
         "the key says why",
-        a.js("$('make-lead').disabled&&$('make-lead').textContent==='Make leader: needs a newer server'"),
-        a.js("$('make-lead').textContent"),
+        key_(a, "heir", "disabled") and key_(a, "heir") == "Make leader: needs a newer server",
+        key_(a, "heir"),
     )
     a.shot("lead9-1")
     a.js("tell('lead',{id:inColumn('tacnet')[0].id})")
-    a.js("document.querySelector('.mate:not(:has(.self)) .key')?.click()")
-    a.js("[...document.querySelectorAll('.mate')].find(e=>e.querySelector('b').textContent==='Bob').querySelector('.key').click()") if not b.until(
-        "mayMove()", 3
-    ) else None
+    a.js(PAGE % "may" + ".click()")
     ok("the right works there, too", b.until("mayMove()", 6))
     sleep(4)
     ok(

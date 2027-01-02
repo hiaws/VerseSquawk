@@ -3,10 +3,10 @@
 // the same as in src/model.rs, so nobody can send a text with it.
 const ICONS = {
   home: 'M2 8L8 2.5L14 8M4 7V13.5H12V7', gear: 'M2 4.5H8.5M12.5 4.5H14M2 11.5H3.5M7.5 11.5H14M8.5 4.5a2 2 0 1 0 4 0a2 2 0 1 0-4 0M3.5 11.5a2 2 0 1 0 4 0a2 2 0 1 0-4 0',
-  dock: 'M2 3H14V13H2ZM2 10H14', undock: 'M2 3H14V13H2ZM8 10.5V6M5.8 8.2L8 6L10.2 8.2', full: 'M2.5 6V2.5H6M10 2.5H13.5V6M13.5 10V13.5H10M6 13.5H2.5V10', part: 'M6 2.5V6H2.5M10 2.5V6H13.5M10 13.5V10H13.5M6 13.5V10H2.5',
+  panel: 'M1.5 4.6V1.5H4.6M11.4 1.5H14.5V4.6M14.5 11.4V14.5H11.4M4.6 14.5H1.5V11.4M2.8 8Q8 2.8 13.2 8Q8 13.2 2.8 8ZM6.7 8a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0-2.6 0', dock: 'M2 3H14V13H2ZM2 10H14', undock: 'M2 3H14V13H2ZM8 10.5V6M5.8 8.2L8 6L10.2 8.2', full: 'M2.5 6V2.5H6M10 2.5H13.5V6M13.5 10V13.5H10M6 13.5H2.5V10', part: 'M6 2.5V6H2.5M10 2.5V6H13.5M10 13.5V10H13.5M6 13.5V10H2.5',
   live: 'M7.3 8a.7.7 0 1 0 1.4 0a.7.7 0 1 0-1.4 0M5.2 10.8a4 4 0 0 1 0-5.6M10.8 5.2a4 4 0 0 1 0 5.6M3 13a7 7 0 0 1 0-10M13 3a7 7 0 0 1 0 10', wait: 'M4 2H12M4 14H12M5 2V4.5L8 8L11 4.5V2M5 14V11.5L8 8L11 11.5V14',
   down: 'M2 2L14 14M5.2 10.8a4 4 0 0 1-.6-4.9M10.8 5.2a4 4 0 0 1 .6 4.9M3 13a7 7 0 0 1-.9-8.9M13 3a7 7 0 0 1 .9 8.9', off: 'M8 2V8M4.7 4.2a5 5 0 1 0 6.6 0', help: 'M8 2L14.8 14H1.2ZM8 6.5V10M8 12V12.1',
-  asks: 'M6 8a2.5 2.5 0 1 0 0-5a2.5 2.5 0 0 0 0 5M1.5 14c0-3 2-4.5 4.5-4.5s4.5 1.5 4.5 4.5M13 5V10M10.5 7.5H15.5', check: 'M3 8.5L6.5 12L13 4.5', cross: 'M4 4L12 12M12 4L4 12', none: 'M4 8H12',
+  invite: 'M8 1.5L11 6.5H5ZM4 8.5L7 13.5H1ZM12 8.3V14.1M9.1 11.2H14.9', into: 'M2 8H13.5M9 3.5L13.5 8L9 12.5', asks: 'M6 8a2.5 2.5 0 1 0 0-5a2.5 2.5 0 0 0 0 5M1.5 14c0-3 2-4.5 4.5-4.5s4.5 1.5 4.5 4.5M13 5V10M10.5 7.5H15.5', check: 'M3 8.5L6.5 12L13 4.5', cross: 'M4 4L12 12M12 4L4 12', none: 'M4 8H12',
   friends: 'M8 13.8C4 11 1.8 8.7 1.8 5.9C1.8 4 3.2 2.7 4.9 2.7C6.2 2.7 7.3 3.4 8 4.6C8.7 3.4 9.8 2.7 11.1 2.7C12.8 2.7 14.2 4 14.2 5.9C14.2 8.7 12 11 8 13.8Z', squad: 'M8 1.5L11 6.5H5ZM4 8.5L7 13.5H1ZM12 8.5L15 13.5H9Z', strangers: 'M8 14a6 6 0 1 0 0-12a6 6 0 0 0 0 12M2 8H14M8 2C5.5 4 5.5 12 8 14C10.5 12 10.5 4 8 2',
   solo: 'M8 7.5a2.5 2.5 0 1 0 0-5a2.5 2.5 0 0 0 0 5M3.5 14c0-3.2 2-4.8 4.5-4.8s4.5 1.6 4.5 4.8', lfg: 'M7 11.5a4.5 4.5 0 1 0 0-9a4.5 4.5 0 0 0 0 9M10.3 10.3L14 14',
   lfm: 'M5 7a2 2 0 1 0 0-4a2 2 0 0 0 0 4M11 7a2 2 0 1 0 0-4a2 2 0 0 0 0 4M1.5 12.5c0-2.4 1.5-3.7 3.5-3.7s3.5 1.3 3.5 3.7M12.5 9.5V14.5M10 12H15', can_help: 'M8 1.8L13.5 4V8c0 3.2-2.2 5.2-5.5 6.2C4.7 13.2 2.5 11.2 2.5 8V4ZM5.5 8L7.3 9.8L10.7 6.2',
@@ -26,18 +26,19 @@ const icon = (name) => { const e = shape('svg', { viewBox: '0 0 16 16', class: '
 const mark = (e, name) => { if (e.firstElementChild?.dataset.icon !== name) e.replaceChildren(icon(name)); };
 for (const e of document.querySelectorAll('[data-draw]')) e.prepend(icon(e.dataset.draw));
 
-const CALLS = { solo: 'Solo', lfg: 'Looking for group', lfm: 'Looking for more', can_help: 'Can help', needs_help: 'Needs help', busy: 'Busy' };
-const HINTS = { solo: 'You want to play alone', lfg: 'You want to join others', lfm: 'You have a group with room for more', can_help: 'You offer it', needs_help: 'You ask for it', busy: 'Please do not ask now' };
+// The keys are what is sent. The words are English, and are shown with tr().
+const CALLS = { solo: word('Solo'), lfg: word('Looking for group'), lfm: word('Looking for more'), can_help: word('Can help'), needs_help: word('Needs help'), busy: word('Busy') };
+const HINTS = { solo: word('You want to play alone'), lfg: word('You want to join others'), lfm: word('You have a group with room for more'), can_help: word('You offer it'), needs_help: word('You ask for it'), busy: word('Please do not ask now') };
 const GROUPS = {
-  missions: { missions: 'Missions', bounties: 'Bounties', mercenary: 'Mercenary', heavy_mission: 'Heavy mission', contested_zone: 'Contested zone', pvp: 'PvP' },
-  industry: { industry: 'Industry', mining: 'Mining', salvage: 'Salvage', hauling: 'Hauling', trading: 'Trading', crafting: 'Crafting' },
-  support: { support: 'Support', medical: 'Medical', escort: 'Escort', transport: 'Transport', refuel: 'Refuel, repair', crew: 'Ship crew' },
-  free_time: { free_time: 'Free time', exploring: 'Exploring', racing: 'Racing', event: 'Event', learning: 'Learning', roleplay: 'Roleplay' }
+  missions: { missions: word('Missions'), bounties: word('Bounties'), mercenary: word('Mercenary'), heavy_mission: word('Heavy mission'), contested_zone: word('Contested zone'), pvp: word('PvP') },
+  industry: { industry: word('Industry'), mining: word('Mining'), salvage: word('Salvage'), hauling: word('Hauling'), trading: word('Trading'), crafting: word('Crafting') },
+  support: { support: word('Support'), medical: word('Medical'), escort: word('Escort'), transport: word('Transport'), refuel: word('Refuel, repair'), crew: word('Ship crew') },
+  free_time: { free_time: word('Free time'), exploring: word('Exploring'), racing: word('Racing'), event: word('Event'), learning: word('Learning'), roleplay: word('Roleplay') }
 };
 const DOES = Object.assign({}, ...Object.values(GROUPS)), groupOf = (what) => Object.keys(GROUPS).find((group) => what in GROUPS[group]);
 // A word that only a newer version knows says nothing here.
 const plain = (intent) => { const call = CALLS[intent?.call] && intent.call, activity = DOES[intent?.activity] && intent.activity; return call || activity ? { call: call || null, activity: activity || null } : null; };
-const intentText = (intent) => [CALLS[intent?.call], DOES[intent?.activity]].filter(Boolean).join(': '), intentIcon = (intent) => intent?.activity ?? intent?.call ?? 'none';
+const intentText = (intent) => [CALLS[intent?.call], DOES[intent?.activity]].filter(Boolean).map((text) => tr(text)).join(': '), intentIcon = (intent) => intent?.activity ?? intent?.call ?? 'none';
 
 // ---- the wheel: the four groups inside, and around them what is in the chosen one
 
@@ -46,20 +47,20 @@ const point = (r, a) => `${(r * Math.sin(a)).toFixed(2)} ${(-r * Math.cos(a)).to
 function wedge(from, to, near, far, name, label, yes, act, ring) {
   const gap = 1.6, a = [from + gap / near, to - gap / near], b = [from + gap / far, to - gap / far], big = to - from > Math.PI ? 1 : 0, mid = (from + to) / 2, [x, y] = point((near + far) / 2, mid).split(' ').map(Number);
   const mini = icon(name); for (const [key, value] of Object.entries({ x: x - 11, y: y - 21, width: 22, height: 22 })) mini.setAttribute(key, value);
-  const e = shape('g', { role: 'radio', tabindex: yes ? 0 : -1, 'aria-checked': yes, 'aria-label': label, class: 'wedge', 'data-what': name, 'data-ring': ring }, shape('path', { d: `M${point(far, b[0])}A${far} ${far} 0 ${big} 1 ${point(far, b[1])}L${point(near, a[1])}A${near} ${near} 0 ${big} 0 ${point(near, a[0])}Z` }), mini, shape('text', { x, y: y + 17, 'text-anchor': 'middle' }, ...(ring === 'out' && label.includes(' ') ? label.split(' ').map((word, i) => shape('tspan', { x, dy: i * 15 }, word)) : [label])));
+  const e = shape('g', { role: 'radio', tabindex: yes ? 0 : -1, 'aria-checked': yes, 'aria-label': label, class: 'wedge', 'data-what': name, 'data-ring': ring }, shape('path', { d: `M${point(far, b[0])}A${far} ${far} 0 ${big} 1 ${point(far, b[1])}L${point(near, a[1])}A${near} ${near} 0 ${big} 0 ${point(near, a[0])}Z` }), mini, shape('text', { x, y: y + 17, 'text-anchor': 'middle' }, ...(ring === 'out' && label.includes(' ') ? label.split(' ').map((one, i) => shape('tspan', { x, dy: i * 15 }, one)) : [label])));
   e.onclick = act; return e;
 }
-// `groups` has four parts, and the first word of each is the part itself. `choose` gets a word, or null for none.
+// `groups` has four parts, and the first word of each is the part itself. They are English, `nothing` is not. `choose` gets a word, or null for none.
 function rings(svg, groups, now, group, nothing, choose) {
   const focus = svg.contains(document.activeElement) && document.activeElement.dataset.what, turn = Math.PI / 2, step = Math.PI * 2 / 5, names = Object.entries(groups[group]).slice(1), click = (what) => () => { Sound.play('relay', .45); choose(now === what ? null : what); };
-  const inner = Object.keys(groups).map((name, i) => { const e = wedge((i - .5) * turn, (i + .5) * turn, 40, 106, name, groups[name][name], now === name, click(name), 'in'); if (name === group) e.classList.add('open'); return e; });
-  const outer = names.map(([name, label], i) => wedge((i - .5) * step, (i + .5) * step, 112, 196, name, label, now === name, click(name), 'out'));
-  const none = shape('g', { role: 'radio', tabindex: 0, 'aria-checked': !now, 'aria-label': nothing, class: 'wedge', 'data-what': 'none', 'data-ring': 'mid' }, shape('path', { d: 'M0 -34A34 34 0 1 1 -.01 -34Z' }), shape('text', { x: 0, y: 5, 'text-anchor': 'middle' }, 'None')); none.onclick = () => { Sound.play('relay', .45); choose(null); };
+  const inner = Object.keys(groups).map((name, i) => { const e = wedge((i - .5) * turn, (i + .5) * turn, 40, 106, name, tr(groups[name][name]), now === name, click(name), 'in'); if (name === group) e.classList.add('open'); return e; });
+  const outer = names.map(([name, label], i) => wedge((i - .5) * step, (i + .5) * step, 112, 196, name, tr(label), now === name, click(name), 'out'));
+  const none = shape('g', { role: 'radio', tabindex: 0, 'aria-checked': !now, 'aria-label': nothing, class: 'wedge', 'data-what': 'none', 'data-ring': 'mid' }, shape('path', { d: 'M0 -34A34 34 0 1 1 -.01 -34Z' }), shape('text', { x: 0, y: 5, 'text-anchor': 'middle' }, tr('None'))); none.onclick = () => { Sound.play('relay', .45); choose(null); };
   const all = [...inner, ...outer, none]; if (![...inner, ...outer].some((e) => e.getAttribute('tabindex') === '0')) inner[Object.keys(groups).indexOf(group)].setAttribute('tabindex', 0);
   svg.replaceChildren(...all); if (focus) svg.querySelector(`[data-what="${focus}"]`)?.focus({ preventScroll: true });
 }
 function wheel() {
-  rings($('wheel'), GROUPS, pick.activity, pick.group, 'No status', (what) => { pick.activity = what; if (what) pick.group = groupOf(what); drawPick(); });
+  rings($('wheel'), GROUPS, pick.activity, pick.group, tr('No status'), (what) => { pick.activity = what; if (what) pick.group = groupOf(what); drawPick(); });
   $('wheel').querySelector('[data-what=none]').onclick = () => { Sound.play('relay', .45); pick.call = pick.activity = null; drawPick(); }; $('wheel').querySelector('[data-what=none]').setAttribute('aria-checked', !plain(pick));
 }
 function ringKeys(e) {
@@ -68,19 +69,21 @@ function ringKeys(e) {
   if (to) { e.preventDefault(); to.focus(); } else if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); now.onclick(); }
 }
 $('wheel').onkeydown = ringKeys;
-$('calls').replaceChildren(...Object.entries(CALLS).map(([name, label]) => { const b = make('button', { type: 'button', className: 'key', title: HINTS[name] }, icon(name), label); b.dataset.call = name; b.onclick = () => { Sound.play('relay', .45); pick.call = pick.call === name ? null : name; drawPick(); }; return b; }));
+const calls = () => $('calls').replaceChildren(...Object.entries(CALLS).map(([name, label]) => { const b = make('button', { type: 'button', className: 'key', title: tr(HINTS[name]) }, icon(name), tr(label)); b.dataset.call = name; b.onclick = () => { Sound.play('relay', .45); pick.call = pick.call === name ? null : name; drawPick(); }; return b; }));
+calls(); AFRESH.push(() => { calls(); if (!$('pick').hidden) drawPick(); });
 $('goes').replaceChildren(...['iff', 'tacnet', 'stations'].map((net) => { const b = make('button', { type: 'button', className: 'key' }); b.dataset.net = net; b.onclick = () => flip(net, 'intent'); return b; }));
+const lockedGoes = () => { for (const b of $('goes').children) { b.disabled = locked(b.dataset.net, 'intent'); b.title = b.disabled ? tr('Required by your squad') : ''; } };
 // What is chosen counts. It goes out a moment later, so that nobody sees the steps on the way to it.
 function drawPick() {
-  for (const b of $('calls').children) b.ariaPressed = b.dataset.call === pick.call; wheel(); drawGoes();
+  for (const b of $('calls').children) b.ariaPressed = b.dataset.call === pick.call; wheel(); drawGoes(); lockedGoes();
   if (JSON.stringify(plain(pick)) === JSON.stringify(s.intent)) return; s.intent = plain(pick); clearTimeout(pick.wait); pick.wait = setTimeout(sayIntent, 700); render();
 }
 function sayIntent() { if (!pick.wait) return; clearTimeout(pick.wait); pick.wait = 0; tell('status', { intent: s.intent ?? {} }); }
 // To whom it goes is the same choice as in the table.
 function drawGoes() {
-  for (const b of $('goes').children) { const { net } = b.dataset, yes = !!cols[net].want.intent, out = goesOut(net, 'intent'), wait = yes && !out && late(net).includes('intent'); write(b, WHO[net]); b.className = 'key' + (out ? ' out' : wait ? ' wait' : yes ? ' main' : ''); b.ariaPressed = yes; }
+  for (const b of $('goes').children) { const { net } = b.dataset, yes = !!cols[net].want.intent, out = goesOut(net, 'intent'), wait = yes && !out && late(net).includes('intent'); write(b, tr(WHO[net])); b.className = 'key' + (out ? ' out' : wait ? ' wait' : yes ? ' main' : ''); b.ariaPressed = yes; }
   const some = NETS.filter((net) => cols[net].want.intent), waits = NETS.some((net) => late(net).includes('intent'));
-  write($('goes-says'), !some.length ? 'Nobody gets it yet.' : waits ? 'Yellow gets it after Refresh.' : '');
+  write($('goes-says'), !some.length ? tr('Nobody gets it yet.') : waits ? tr('Yellow gets it after Refresh.') : '');
 }
 function openPick() {
   Sound.play('relay', .5); clearTimeout(pick.wait); pick.wait = 0; Object.assign(pick, { call: null, activity: null }, s.intent); pick.group = groupOf(pick.activity) ?? 'missions'; $('pick').hidden = false; $('mine').ariaExpanded = true; drawPick(); placePick(); $('calls').children[Math.max(0, Object.keys(CALLS).indexOf(pick.call))].focus({ preventScroll: true });

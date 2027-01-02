@@ -43,15 +43,15 @@ def process(window):
     return pid.value
 
 
-def windows(pid):
-    """Of this process: each window called Verseband, whether it is visible, and whether it is minimized."""
+def windows(pid, name="Verseband"):
+    """Of this process, or of all: each window with this name, whether it is visible, and whether it is minimized."""
     found = []
 
     @EACH
     def each(window, _):
         title = ctypes.create_unicode_buffer(40)
         user.GetWindowTextW(window, title, 40)
-        if process(window) == pid and title.value == "Verseband":
+        if pid in (None, process(window)) and title.value == name:
             found.append((window, bool(user.IsWindowVisible(window)), bool(user.IsIconic(window))))
         return True
 

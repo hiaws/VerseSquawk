@@ -561,6 +561,67 @@ pub fn tidy(text: &str, max: usize) -> String {
     kept.chars().take(max).collect::<String>().trim_end().to_string()
 }
 
+/// What every member of a squad has to share, besides the callsign and the handle. Whoever starts the squad picks it once,
+/// and then it stays, see `squad::Squad::found`. The bits are the format.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Needs(u8);
+
+impl Needs {
+    pub const SHIP: u8 = 1;
+    pub const CONDITION: u8 = 2;
+    pub const PLACE: u8 = 4;
+    pub const INTENT: u8 = 8;
+    #[cfg(test)]
+    pub const PLACE_ONLY: Needs = Needs(Needs::PLACE);
+    /// With the names that `Choice` has for them, and how a sentence says them.
+    const ALL: [(u8, &'static str, &'static str); 4] = [(Needs::SHIP, "ship", "your ship"), (Needs::CONDITION, "condition", "your condition"), (Needs::PLACE, "place", "your location"), (Needs::INTENT, "intent", "your status")];
+
+    /// None if a newer version requires something that this one does not know. Nobody can agree to that here.
+    pub fn read(byte: u8) -> Option<Needs> {
+        (byte < 16).then_some(Needs(byte))
+    }
+
+    pub fn byte(self) -> u8 {
+        self.0
+    }
+
+    pub fn has(self, one: u8) -> bool {
+        self.0 & one != 0
+    }
+
+    pub fn any(self) -> bool {
+        self.0 != 0
+    }
+
+    /// All that this choice shares.
+    pub fn of(choice: Choice) -> Needs {
+        Needs([(Needs::SHIP, choice.ship), (Needs::CONDITION, choice.condition), (Needs::PLACE, choice.place), (Needs::INTENT, choice.intent)].into_iter().filter(|(_, on)| *on).map(|(bit, _)| bit).sum())
+    }
+
+    /// Whether whoever has agreed to `more` has agreed to all of this.
+    pub fn within(self, more: Needs) -> bool {
+        self.0 & !more.0 == 0
+    }
+
+    pub fn text(self) -> String {
+        Needs::ALL.iter().filter(|(bit, ..)| self.has(*bit)).map(|(.., text)| *text).collect::<Vec<_>>().join(", ")
+    }
+}
+
+impl Serialize for Needs {
+    fn serialize<S: serde::Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
+        to.collect_seq(Needs::ALL.iter().filter(|(bit, ..)| self.has(*bit)).map(|(_, name, _)| name))
+    }
+}
+
+impl<'de> Deserialize<'de> for Needs {
+    fn deserialize<D: serde::Deserializer<'de>>(from: D) -> Result<Needs, D::Error> {
+        let names = Vec::<String>::deserialize(from)?;
+        let bit = |name: &String| Needs::ALL.iter().find(|(_, known, _)| known == name).map(|(bit, ..)| *bit).ok_or_else(|| serde::de::Error::custom("no such value"));
+        names.iter().try_fold(Needs(0), |all, name| Ok(Needs(all.0 | bit(name)?)))
+    }
+}
+
 /// What the player agreed to share where the net leaves the choice. See `Choice::on`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -591,6 +652,18 @@ impl Choice {
             // Nothing else goes to strangers, whatever was asked for.
             Net::Stations => Choice { callsign: true, place: self.place, intent: self.intent, ..Choice::default() },
         }
+    }
+
+    /// Together with what a squad requires of its members, see `Needs`.
+    pub fn with(self, needs: Needs) -> Choice {
+        let has = |key| needs.has(key);
+        Choice { ship: self.ship || has(Needs::SHIP), condition: self.condition || has(Needs::CONDITION), place: self.place || has(Needs::PLACE), intent: self.intent || has(Needs::INTENT), ..self }
+    }
+
+    /// The same, but what a squad requires is as it was `before`: that is not the player's own wish, and ends with the squad.
+    pub fn own(self, needs: Needs, before: Choice) -> Choice {
+        let pick = |key, now, was| if needs.has(key) { was } else { now };
+        Choice { ship: pick(Needs::SHIP, self.ship, before.ship), condition: pick(Needs::CONDITION, self.condition, before.condition), place: pick(Needs::PLACE, self.place, before.place), intent: pick(Needs::INTENT, self.intent, before.intent), ..self }
     }
 
     /// Where somebody begins who uses the program for the first time.
@@ -681,7 +754,7 @@ mod tests {
         let word = |value: serde_json::Value| value.as_str().unwrap().to_string();
         let all = Call::ALL.iter().map(|call| (word(serde_json::to_value(call).unwrap()), call.name())).chain(Activity::ALL.iter().map(|what| (word(serde_json::to_value(what).unwrap()), what.name())));
         for (word, name) in all {
-            assert!(page.contains(&format!("{word}: '{name}'")) && page.contains(&format!("{word}: 'M")), "{word}");
+            assert!(page.contains(&format!("{word}: word('{name}')")) && page.contains(&format!("{word}: 'M")), "{word}");
         }
     }
 

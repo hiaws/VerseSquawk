@@ -6,7 +6,7 @@ use crate::codes::{fingerprint_text, Address, Name, Server};
 use crate::knock::Secret;
 use crate::drawers::{self, Set, GROUPS, ITEMS};
 use crate::hands::{Right, Rights};
-use crate::model::{Beacon, Choice, Intent, Net, Status, Team, Words};
+use crate::model::{Beacon, Choice, Intent, Needs, Net, Status, Team, Words};
 use crate::sighting::{away, words, Ending, Game, Guard, Source};
 use crate::vault::Profile;
 use crate::{game, names, FRIENDS, REMOTE_SERVERS};
@@ -37,6 +37,9 @@ pub struct Plan {
     /// Only the Tacnet uses it.
     pub entry: Entry,
     pub callsign: String,
+    /// On the Tacnet: what a new squad requires of its members, or what the player has agreed to share with this one
+    /// because it does. It is in the choice as well, for as long as the squad lasts.
+    pub needs: Needs,
     /// Always with what belongs to the net, see `Plan::new`.
     pub choice: Choice,
     /// On IFF, the friends who get something else than the choice says, and what.
@@ -65,9 +68,13 @@ impl Plan {
         if typed && callsign.is_empty() {
             return Err(names::NO_CALLSIGN.into());
         }
-        let mut plan = Plan { net, server, entry, callsign, choice, drawers: Vec::new(), hands: Vec::new(), presses: false };
+        let mut plan = Plan { net, server, entry, callsign, needs: Needs::default(), choice, drawers: Vec::new(), hands: Vec::new(), presses: false };
         plan.choose(net, choice, profile)?;
         Ok(plan)
+    }
+
+    pub fn requiring(self, needs: Needs) -> Plan {
+        Plan { needs, choice: self.choice.with(needs), ..self }
     }
 
     pub fn choose(&mut self, net: Net, choice: Choice, profile: &Profile) -> Result<(), String> {
@@ -78,7 +85,7 @@ impl Plan {
         if self.callsign.is_empty() {
             return Err("You need a callsign. It does not have to be your account name.".into());
         }
-        self.choice = choice.on(net);
+        self.choice = choice.on(net).with(self.needs);
         self.net = net;
         self.drawers = if net == Net::Iff { drawers(profile) } else { Vec::new() };
         Ok(())
@@ -293,7 +300,9 @@ pub fn terms(plan: &Plan, api: Option<u16>, now: &Words, more: &[Term], send: &s
                 sent.push(always("a sign by which only your friends recognise you, also those"));
                 sent.push("        that you add while you are connected".into());
             }
-            (lines(&["The members of the squad: everybody who comes in with its code.", "Every member can pass the code on, or make a new one."]), sent, "")
+            let mut sees = lines(&["The members of the squad: everybody who comes in with its code.", "Every member can pass the code on, or make a new one."]);
+            if plan.needs.any() { sees.push(format!("Every member has to share: {}. That stays so for as long as you are in it.", plan.needs.text())) }
+            (sees, sent, "")
         }
         Net::Iff => (
             lines(&["Only friends that you added and who added you, wherever they are", "on this server. No code is needed."]),

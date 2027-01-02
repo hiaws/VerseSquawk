@@ -22,7 +22,7 @@ use tokio::sync::{mpsc, watch};
 use verseband::ally::Sight;
 use verseband::backup::{self, Backup};
 use verseband::codes::{fingerprint_text, read_short, short_text, Code, Key, Name, Server, Short};
-use verseband::comms::{self, Act, Controls, Den, Event};
+use verseband::comms::{self, Act, Controls, Den, Event, Who};
 use verseband::control::{self, Control};
 use verseband::drawers::{self, Given, Set, GROUPS, ITEMS};
 use verseband::fit::{About, Fit, HAND_OVER};
@@ -30,7 +30,8 @@ use verseband::alias::{self, Named, Own};
 use verseband::friends::{self, Friend, Identity};
 use verseband::hands::{self, Deed, Gate, Outcome, Press, Right, Rights, ACTIONS};
 use verseband::mirror::Mirror;
-use verseband::model::{tidy, Choice, Intent, Net, Team};
+use verseband::model::{tidy, Choice, Intent, Needs, Net, Team};
+use verseband::places;
 use verseband::wing::Kind;
 use verseband::knock::Secret;
 use verseband::once::{self, Claim};
@@ -41,7 +42,7 @@ use verseband::sighting::{attend, Ending, Game, Typed};
 use verseband::startup::{self, Startup};
 use verseband::switch::{By, Said, Switch, What};
 use verseband::vault::{self, ControlChoice, Part, Profile};
-use verseband::apps::{self, Running, Shelf};
+use verseband::apps::{self, Running};
 use verseband::api::{self, Board, Door, Local, Place, Site, World, UPLINKS};
 use verseband::demo::Cast;
 use verseband::{update, FRIENDS};
@@ -54,12 +55,17 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ("/", "text/html; charset=utf-8", include_bytes!("../window/index.html")),
     ("/window.css", "text/css; charset=utf-8", include_bytes!("../window/window.css")),
     ("/themes.js", "text/javascript; charset=utf-8", include_bytes!("../window/themes.js")),
+    ("/lang.js", "text/javascript; charset=utf-8", include_bytes!("../window/lang.js")),
+    ("/lang/de.js", "text/javascript; charset=utf-8", include_bytes!("../window/lang/de.js")),
     ("/sound.js", "text/javascript; charset=utf-8", include_bytes!("../window/sound.js")),
     ("/window.js", "text/javascript; charset=utf-8", include_bytes!("../window/window.js")),
     ("/status.js", "text/javascript; charset=utf-8", include_bytes!("../window/status.js")),
     ("/wing.js", "text/javascript; charset=utf-8", include_bytes!("../window/wing.js")),
+    ("/operation.js", "text/javascript; charset=utf-8", include_bytes!("../window/operation.js")),
+    ("/places.csv", "text/csv; charset=utf-8", include_bytes!("../places.csv")),
     ("/people.js", "text/javascript; charset=utf-8", include_bytes!("../window/people.js")),
     ("/settings.js", "text/javascript; charset=utf-8", include_bytes!("../window/settings.js")),
+    ("/guide.js", "text/javascript; charset=utf-8", include_bytes!("../window/guide.js")),
     ("/hands.js", "text/javascript; charset=utf-8", include_bytes!("../window/hands.js")),
     ("/oxanium.woff2", "font/woff2", include_bytes!("../window/oxanium.woff2")),
     ("/sounds/spinup.mp3", "audio/mpeg", include_bytes!("../window/sounds/spinup.mp3")),
@@ -145,8 +151,9 @@ enum Ask {
     /// The player clicked to send this as well, which the window has named to them.
     Refresh { net: Net, terms: u64, choice: Choice },
     /// The squad for the next agreement: its code, an invite, or nothing for a new one. Whoever is in
-    /// another one leaves it. Without a squad, it is `Leave`.
-    Squad { code: String },
+    /// another one leaves it. Without a squad, it is `Leave`. `needs` is what a new squad requires of its members, or what
+    /// the player has read that this one does.
+    Squad { code: String, #[serde(default)] needs: Needs },
     /// The player agreed to these terms, by the hold that starts everything, or by a click for one net more: the
     /// net connects, and goes on air as soon as it can.
     Agree { net: Net, terms: u64 },
@@ -195,15 +202,19 @@ enum Ask {
     /// A yes to the number has to name it.
     Answer { net: Net, id: String, yes: bool, number: Option<String> },
     /// To a stranger, about forming a squad: "ask", "yes", "no" or "off". The first two came from a hold, and tell
-    /// them the player's in-game handle.
-    Overture { id: String, wish: String, #[serde(default)] number: Option<String> },
+    /// them the player's in-game handle, and what the player's squad requires.
+    Overture { id: String, wish: String, #[serde(default)] needs: Needs },
     /// The player goes into this squad of the wing, or into none.
     Join { squad: Option<Team> },
     /// The same for somebody else. Only who leads can do it.
     Move { ids: Vec<String>, squad: Option<Team> },
     /// The player leads the squad and hands that over.
     Lead { id: String },
-    /// Whether this member may put others into squads, too.
+    /// The player leads the squad and closes it for everybody.
+    Abandon,
+    /// Where everybody is to meet, as the table of places has it, or nowhere. For who leads and the officers.
+    Rally { place: Option<String> },
+    /// Whether this member is an officer, who may put others into squads, too.
     Allow { id: String, yes: bool },
     /// The icon of a squad in the wing.
     Sign { squad: Team, icon: Option<Kind> },
@@ -221,13 +232,15 @@ enum Ask {
     /// Whether other programs here can switch the nets, and a new passphrase for them.
     Control { on: bool, port: u16 },
     Rekey,
-    /// The example app, see `apps`.
-    Example { wish: Example },
+    /// Shows or hides the panel, see `apps`.
+    Panel { on: bool },
     /// The same hold also lets them do it with these terms, until this program closes or the player stops in the
     /// window. Only if they may do such things at all.
     Lend { net: Net, terms: u64 },
     /// One line for each player, also at the next start.
     Less { on: bool },
+    /// The language of the window.
+    Lang { lang: String },
     /// How loud the page is.
     Sound { level: u8, muted: bool },
     /// No, do not bring back what was on air last. It is forgotten then.
@@ -252,14 +265,6 @@ enum Ask {
     /// The window fills the screen, or not any more.
     Full,
     Dock { on: bool },
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum Example {
-    Get,
-    Start,
-    Folder,
 }
 
 /// What the page asks for, and about which server: its place in the list.
@@ -299,6 +304,8 @@ enum Job {
     OnAir,
     /// The player is in the squad on this server now.
     CameIn,
+    /// The squad requires this, and the player has not agreed to it yet.
+    Needs(Needs),
     /// A place in a squad that nobody wanted any more is given up.
     GaveUp,
     /// Another program connects with the terms that are in the window.
@@ -313,9 +320,9 @@ enum Job {
     Over { id: u64 },
     /// IFF is silent, so what friends asked for is void.
     Silent,
-    /// The example app is here, or why not. With the name of the folder that the one before has now.
-    Got(Result<Option<String>, String>),
-    /// The example app has ended, and with it its key.
+    /// Whether the player sees the panel with this key now.
+    Seen(Key, bool),
+    /// The panel has ended, and with it its key.
     Closed(Key),
 }
 
@@ -602,15 +609,20 @@ fn main() {
                 Ask::NewCode => act(site, Act::NewCode),
                 Ask::Ally { net, id } => if let Some(id) = member(&id) { friendship(site, net, Act::Ally(id)) },
                 Ask::Answer { net, id, yes, number } => if let Some(id) = member(&id) { friendship(site, net, Act::Answer(id, yes, number)) },
-                Ask::Overture { id, wish, number } => {
-                    let wish = match wish.as_str() { "ask" => Some(overture::Wish::Ask), "yes" => Some(overture::Wish::Yes), "bring" => Some(overture::Wish::Bring), "no" => Some(overture::Wish::No), "same" => number.map(overture::Wish::Same), "off" => Some(overture::Wish::CallOff), _ => None };
-                    if let (Some(id), Some(wish)) = (member(&id), wish) { overture(site, id, wish) }
+                Ask::Overture { id, wish, needs } => {
+                    let wish = match wish.as_str() { "ask" => Some(overture::Wish::Ask(needs)), "yes" => Some(overture::Wish::Yes), "bring" => Some(overture::Wish::Bring(needs)), "no" => Some(overture::Wish::No), "off" => Some(overture::Wish::CallOff), _ => None };
+                    let may = !matches!(wish, Some(overture::Wish::Ask(_) | overture::Wish::Bring(_))) || world.sites().iter().find(|(at, _)| *at == site).is_none_or(|(_, own)| own.board.may_invite());
+                    if let (Some(id), Some(wish), true) = (member(&id), wish, may) { overture(site, id, wish) }
                 }
                 Ask::Remove { id } => if let Some(id) = member(&id) { act(site, Act::Remove(id)) },
                 Ask::Silent => act(site, Act::RemoveSilent),
                 Ask::Join { squad } => if let Some(switch) = world.switch(site) {
                     if !switch.join(squad) { let _ = page.evaluate_script(&format!("receive({})", json!({ "is": "team", "site": site, "squad": switch.squad(), "by": null }))); }
                 },
+                Ask::Abandon => act(site, Act::Close),
+                // Nothing but a known place goes out.
+                Ask::Rally { place: None } => act(site, Act::Rally(None)),
+                Ask::Rally { place: Some(place) } => if let Some(at) = places::spot(&place) { act(site, Act::Rally(Some(at))) },
                 Ask::Lead { id } => if let Some(id) = member(&id) { act(site, Act::Lead(id)) },
                 Ask::Allow { id, yes } => if let Some(id) = member(&id) { act(site, Act::Allow(id, yes)) },
                 Ask::Sign { squad, icon } => act(site, Act::Sign(squad, icon)),
@@ -637,7 +649,7 @@ fn main() {
                         (Ask::Refresh { net, terms, choice }, Some(switch)) => drop(switch.refresh(*net, *terms, *choice)), // the desk shows what came of it
                         (Ask::Agree { net, terms }, Some(switch)) => switch.start(*net, *terms),
                         // The squad of an invite can be on another server. Then the one here goes on.
-                        (Ask::Squad { code }, Some(switch)) if !world.sites().iter().any(|(at, own)| *at == site && elsewhere(code, &own.address).is_some()) => switch.disconnect(Net::Tacnet, By::Window),
+                        (Ask::Squad { code, .. }, Some(switch)) if !world.sites().iter().any(|(at, own)| *at == site && elsewhere(code, &own.address).is_some()) => switch.disconnect(Net::Tacnet, By::Window),
                         (Ask::Leave { net: None }, _) => for switch in world.switches() { Net::ALL.into_iter().for_each(|net| switch.disconnect(net, By::Window)) },
                         _ => {}
                     }
@@ -849,7 +861,7 @@ fn overture(at: usize, id: Key, wish: overture::Wish) {
     if let Some(acts) = lock(&CALLS).get(&at) { let _ = acts.send(Act::Overture(id, wish)); }
 }
 
-/// Between the strangers and the squad on one server: once both have confirmed the number, the other one gets the code,
+/// Between the strangers and the squad on one server: once both have said yes, the other one gets the code,
 /// as soon as there is one.
 #[derive(Default)]
 struct Bridge {
@@ -874,6 +886,7 @@ impl Bridge {
         }
         if let (Some(id), Some((name, secret))) = (self.waits, self.door) {
             self.waits = None;
+            act(at, Act::Brings(id));
             overture(at, id, overture::Wish::Code(name, secret));
         }
     }
@@ -949,6 +962,10 @@ struct Seat {
     den: Option<(Server, Den)>,
     /// More than what goes out now, until the player confirms it.
     asked: Option<Choice>,
+    /// What the squad requires that the module did not go into, until the player is asked.
+    needs: Option<Needs>,
+    /// The terms on the screen are the second ones, with what the squad requires.
+    asks: bool,
 }
 
 /// What the player has typed. With a callsign it is for everybody, else only the squad is on that server.
@@ -1005,10 +1022,15 @@ struct Desk {
     hands: Hands,
     /// Whether the game is still about the same player.
     own: Own,
-    shelf: Shelf,
-    /// The example app comes just now, or runs.
-    getting: bool,
-    running: Option<Running>,
+    panel: Option<Panel>,
+}
+
+/// The panel while it runs, see `apps`.
+struct Panel {
+    running: Running,
+    key: Key,
+    /// The player may have hidden or minimised it.
+    seen: bool,
 }
 
 impl Desk {
@@ -1031,7 +1053,7 @@ impl Desk {
         let helmet = Arc::new(AtomicBool::new(share::gives_helmet(&profile)));
         let own = Own::default();
         own.is(profile.secret.filter(|_| FRIENDS).map(Identity::new), profile.own);
-        let mut desk = Desk { options, broken, home, profile, page, links: Vec::new(), at: 0, world, jobs, watched, next: None, typed: Arc::default(), helmet, own, local: None, control: None, friends, dev, hands: Hands::default(), shelf: Shelf::new(), getting: false, running: None };
+        let mut desk = Desk { options, broken, home, profile, page, links: Vec::new(), at: 0, world, jobs, watched, next: None, typed: Arc::default(), helmet, own, local: None, control: None, friends, dev, hands: Hands::default(), panel: None };
         let known: Vec<String> = desk.profile.servers.keys().cloned().collect();
         for address in &known { desk.link_to(address); }
         if known.is_empty() { desk.add_link(""); }
@@ -1101,12 +1123,13 @@ impl Desk {
                 Job::Ended { net, end, den, been } => { self.ended(net, end, den, been); continue }
                 Job::OnAir => { self.remember(); continue }
                 Job::CameIn => { self.only_squad(); continue }
+                Job::Needs(needs) => { self.links[self.at].seats[Net::Tacnet as usize].needs = Some(needs); continue }
                 Job::GaveUp => { self.rested(); continue }
                 Job::Connect { net, terms } => { self.agree(net, terms, By::Other); continue }
                 Job::Hand { terms, friend, press, number, at } => { self.hand(terms, friend, press, number, at); continue }
                 Job::Triggered { deed, press, by, outcome } => { self.triggered(&deed, press, by, outcome); continue }
                 Job::Over { id } => { self.over(id); continue }
-                Job::Got(done) => { self.getting = false; self.show_example(done); continue }
+                Job::Seen(key, yes) => { if let Some(panel) = self.panel.as_mut().filter(|panel| panel.key == key) { panel.seen = yes; self.show_panel(None) } continue }
                 Job::Closed(key) => { self.closed(&key); continue }
                 Job::Silent => { self.nobody_asks(|asking| asking.at == at, Outcome::No); continue }
                 Job::Control => { let late = self.open_local().err(); self.show_api(late); let problem = self.start_control().err(); self.show_control(problem); continue }
@@ -1125,13 +1148,14 @@ impl Desk {
                 (_, Ask::Forget) => { self.forget(); Ok(()) }
                 (_, Ask::Mute { id }) => { if let Some(id) = member(&id) { self.links[self.at].board.mute(id) } Ok(()) }
                 (_, Ask::Unmute) => { self.links[self.at].board.unmute(); Ok(()) }
+                (_, Ask::Lang { lang }) => { if lang.len() == 2 && lang.bytes().all(|c| c.is_ascii_lowercase()) { self.profile.lang = Some(lang); self.keep(); } Ok(()) }
                 (_, Ask::Less { on }) => { self.profile.less = on; self.keep(); Ok(()) }
                 (_, Ask::Sound { level, muted }) => { (self.profile.sound, self.profile.muted) = (level.min(100), muted); self.keep(); Ok(()) }
                 (_, Ask::Choose { net: of, choice }) => { net = Some(of); self.choose(of, choice) }
                 (_, Ask::Refresh { net, .. }) => { self.follow(net); Ok(()) }
-                (_, Ask::Squad { code }) => match elsewhere(&code, &self.links[at].address) {
+                (_, Ask::Squad { code, needs }) => match elsewhere(&code, &self.links[at].address) {
                     Some(server) => self.meet(Next { server, callsign: None, squad: code, name: None }),
-                    None => { net = Some(Net::Tacnet); self.squad(&code) }
+                    None => { net = Some(Net::Tacnet); self.squad(&code, needs) }
                 },
                 (_, Ask::Agree { net, terms }) => { self.agree(net, terms, By::Window); Ok(()) }
                 (_, Ask::Leave { net: None }) => { self.everywhere(|desk| desk.leave(None)); Ok(()) }
@@ -1141,7 +1165,7 @@ impl Desk {
                 (_, Ask::Demo { on, cast }) => { self.demo(on.then(|| cast.unwrap_or_default())); Ok(()) }
                 (_, Ask::Control { on, port }) => { self.set_control(on, port); Ok(()) }
                 (_, Ask::Rekey) => { self.rekey(); Ok(()) }
-                (_, Ask::Example { wish }) => { self.example(wish); Ok(()) }
+                (_, Ask::Panel { on }) => { self.switch_panel(on); Ok(()) }
                 (_, Ask::Unfriend { name }) => { self.unfriend(&name); Ok(()) }
                 (_, Ask::Give { name, values, lets, agreed }) => { self.give(&name, values.map(Set::of), lets, agreed); Ok(()) }
                 (_, Ask::Risk { on }) => { self.risk(on); Ok(()) }
@@ -1175,7 +1199,7 @@ impl Desk {
         let callsign = self.profile.callsign.clone().or_else(|| self.profile.recall.first().map(|part| part.callsign.clone())).filter(|callsign| !callsign.is_empty());
         let recall: Vec<Value> = self.profile.recall.iter().filter(|part| part.live).filter_map(|part| Some(json!([self.links.iter().position(|link| link.address == part.server)?, part.net]))).collect();
         let last = self.profile.last.clone().filter(|last| self.profile.servers.contains_key(last));
-        self.say(json!({ "is": "start", "groups": groups, "rows": rows, "server": last, "callsign": callsign, "less": self.profile.less, "sound": self.profile.sound, "muted": self.profile.muted, "problem": self.broken, "recall": recall }));
+        self.say(json!({ "is": "start", "groups": groups, "rows": rows, "server": last, "callsign": callsign, "less": self.profile.less, "lang": self.profile.lang, "sound": self.profile.sound, "muted": self.profile.muted, "problem": self.broken, "recall": recall }));
         self.show_friends(None);
         self.show_mirror(None);
         self.say(json!({ "is": "key", "known": self.profile.control.hash.is_some() }));
@@ -1188,7 +1212,7 @@ impl Desk {
             std::thread::spawn(move || { std::thread::sleep(Duration::from_secs(2)); jobs.send((0, Job::Control)) });
         }
         self.show_control(problem);
-        self.show_example(Ok(None));
+        self.show_panel(None);
         if let (None, Some(last), Some(callsign)) = (&self.broken, last, callsign) {
             // All of them are ready to start, and none connects before the player holds the button.
             let done = self.set_up(&last, &callsign, None);
@@ -1202,7 +1226,7 @@ impl Desk {
         let parts: Vec<Part> = self.links.iter().flat_map(|link| Net::ALL.into_iter().filter_map(|net| {
             let (seat, live) = (&link.seats[net as usize], link.switch.is_sending(net));
             let plan = seat.plan.as_ref().filter(|_| seat.running.is_some())?;
-            Some(Part { net, server: plan.server.address.clone(), callsign: plan.callsign.clone(), choice: plan.choice, live })
+            Some(Part { net, server: plan.server.address.clone(), callsign: plan.callsign.clone(), choice: self.wish(link, net, plan.choice), live })
         })).collect();
         if parts != self.profile.recall { self.recalled(parts) }
     }
@@ -1387,63 +1411,55 @@ impl Desk {
         if old.is_none() { self.offer_all() } // the terms name the port
     }
 
-    fn example(&mut self, wish: Example) {
-        match wish {
-            Example::Get if !self.getting && self.running.is_none() => {
-                self.getting = true;
-                let (shelf, jobs) = (self.shelf.clone(), self.jobs.clone());
-                std::thread::spawn(move || jobs.send((0, Job::Got(shelf.get()))));
-                self.show_example(Ok(None));
-            }
-            Example::Start => match &mut self.running {
-                Some(running) => running.show(),
-                None if self.getting => {}
-                None => { let done = self.start_example(); self.show_example(done.map(|()| None)) }
-            },
-            Example::Folder => {
-                let folder = self.shelf.folder();
-                let _ = std::process::Command::new(if cfg!(windows) { "explorer" } else { "xdg-open" }).arg(folder).spawn();
-            }
-            Example::Get => {}
-        }
+    /// It goes on while it is hidden: the overlay belongs to it.
+    fn switch_panel(&mut self, on: bool) {
+        let problem = match &mut self.panel {
+            // It says itself when that has happened.
+            Some(panel) => return panel.running.show(on),
+            None if on => self.start_panel().err(),
+            None => None,
+        };
+        self.show_panel(problem);
     }
 
     /// With a key of its own that ends with it. The player's key is not even known here.
-    fn start_example(&mut self) -> Result<(), String> {
-        if self.api_port().is_none() { return Err("The API is off until the next start, because of --no-api.".into()) }
+    fn start_panel(&mut self) -> Result<(), String> {
+        if self.api_port().is_none() { return Err("The panel needs the API, which is off until the next start because of --no-api.".into()) }
         let before = self.api_door();
-        let (key, hash) = control::passphrase();
-        self.world.admit(hash);
+        let (secret, key) = control::passphrase();
+        self.world.admit(key);
         let file = std::path::absolute(self.home.join("api.json")).map_err(|why| why.to_string());
-        let started = self.open_local().and(file).and_then(|file| self.shelf.start(&file, &key));
+        let started = self.open_local().and(file).and_then(|file| apps::start(&file, &secret));
         match started {
-            Ok((mut child, running)) => {
-                self.running = Some(running);
+            Ok((mut child, running, seen)) => {
+                self.panel = Some(Panel { running, key, seen: true });
                 let jobs = self.jobs.clone();
-                std::thread::spawn(move || { let _ = child.wait(); jobs.send((0, Job::Closed(hash))) });
+                std::thread::spawn(move || {
+                    seen.follow(|yes| drop(jobs.send((0, Job::Seen(key, yes)))));
+                    let _ = child.wait();
+                    jobs.send((0, Job::Closed(key)))
+                });
                 if before != self.api_door() { self.offer_all() } // the terms name the port
                 Ok(())
             }
-            Err(why) => { self.closed(&hash); Err(why.lines().next().unwrap_or_default().into()) }
+            Err(why) => { self.closed(&key); Err(why.lines().next().unwrap_or_default().into()) }
         }
     }
 
     fn closed(&mut self, key: &Key) {
         let before = self.api_door();
         self.world.dismiss(key);
-        self.running = None;
+        self.panel = None;
         if self.local.is_some() && !self.needs_port() { self.local = None }
         if before != self.api_door() {
             self.show_api(None);
             self.offer_all();
         }
-        self.show_example(Ok(None));
+        self.show_panel(None);
     }
 
-    /// `done` is what has just come of it.
-    fn show_example(&self, done: Result<Option<String>, String>) {
-        let version = self.shelf.version();
-        self.say(json!({ "is": "example", "possible": apps::POSSIBLE, "here": version.is_some(), "new": version.as_deref() == Some(update::MINE), "getting": self.getting, "runs": self.running.is_some(), "kept": done.as_ref().ok().and_then(Option::as_ref), "problem": done.as_ref().err() }));
+    fn show_panel(&self, problem: Option<String>) {
+        self.say(json!({ "is": "panel", "possible": apps::POSSIBLE, "seen": self.panel.as_ref().is_some_and(|panel| panel.seen), "problem": problem }));
     }
 
     fn show_control(&self, problem: Option<String>) {
@@ -1828,7 +1844,7 @@ impl Desk {
         let mut gone = Vec::new();
         for net in Net::ALL.into_iter().filter(|of| net.is_none_or(|net| net == *of)) {
             let seat = &mut self.links[self.at].seats[net as usize];
-            (seat.plan, seat.open, seat.fresh) = (None, None, true);
+            (seat.plan, seat.open, seat.fresh, seat.asks) = (None, None, true, false);
             gone.push(net);
             if let Some((server, den)) = seat.den.take() { give_up(server, den, &self.jobs) }
         }
@@ -1911,7 +1927,7 @@ impl Desk {
         let mut result = Ok(());
         self.everywhere(|desk| if let Err(why) = desk.set_up_link() { if desk.at == at { result = Err(why) } });
         self.at = at;
-        if squad.is_empty() { result.and(named) } else { self.enter(server, &squad) }
+        if squad.is_empty() { result.and(named) } else { self.enter(server, &squad, Needs::default()) }
     }
 
     /// Gets one server ready with the callsign and the code that count now. What is so already goes on.
@@ -2001,12 +2017,12 @@ impl Desk {
     }
 
     /// Another squad: by its code, by an invite, or a new one. The player has to agree to it like to every other one.
-    fn squad(&mut self, code: &str) -> Result<(), String> {
+    fn squad(&mut self, code: &str, needs: Needs) -> Result<(), String> {
         let Some(server) = self.profile.server(&self.links[self.at].address) else { return Ok(()) };
         match Code::read(code.trim()) {
             // With another key it must be trusted anew, and with a new pass it is the same server.
             Ok(Code::Invite(other, ..)) if other != server => self.meet(Next { server: other, callsign: None, squad: code.into(), name: None }),
-            _ => self.enter(server, code),
+            _ => self.enter(server, code, needs),
         }
     }
 
@@ -2016,15 +2032,15 @@ impl Desk {
         self.say(json!({ "is": "team", "squad": squad, "by": null }));
     }
 
-    fn enter(&mut self, server: Server, code: &str) -> Result<(), String> {
+    fn enter(&mut self, server: Server, code: &str, needs: Needs) -> Result<(), String> {
         let code = code.trim();
-        let mut wing = None;
+        let (mut wing, mut needs) = (None, needs);
         let entry = match (read_short(code), code) {
             (_, "") => Ok(Entry::New),
             (Some((squad, secret)), _) => Ok(Entry::Code { squad, secret: Secret::Short(secret) }),
             _ if !code.contains('.') => Err("A squad code has nine letters and digits, such as K7M2Q-83TF.".to_string()),
             _ => match Code::read(code) {
-                Ok(Code::Invite(_, squad, secret, into)) => { wing = into; Ok(Entry::Code { squad, secret: Secret::Long(secret) }) }
+                Ok(Code::Invite(_, squad, secret, into, all)) => { (wing, needs) = (into, all); Ok(Entry::Code { squad, secret: Secret::Long(secret) }) }
                 Ok(_) => Err("This is no invite to a squad.".into()),
                 Err(why) => Err(why),
             },
@@ -2032,7 +2048,7 @@ impl Desk {
         self.leave(Some(Net::Tacnet));
         self.join(wing);
         let Some(callsign) = self.profile.callsign.clone() else { return Ok(()) };
-        self.links[self.at].seats[Net::Tacnet as usize].plan = Some(Plan::new(Net::Tacnet, server, entry?, callsign, self.profile.wants(&self.links[self.at].address, Net::Tacnet), &self.profile)?);
+        self.links[self.at].seats[Net::Tacnet as usize].plan = Some(Plan::new(Net::Tacnet, server, entry?, callsign, self.profile.wants(&self.links[self.at].address, Net::Tacnet), &self.profile)?.requiring(needs));
         self.offer(Net::Tacnet)
     }
 
@@ -2056,8 +2072,14 @@ impl Desk {
         true
     }
 
+    /// The player's own part of it. What a squad requires is only for as long as they are in it.
+    fn wish(&self, link: &Link, net: Net, choice: Choice) -> Choice {
+        let needs = link.seats[net as usize].plan.as_ref().map(|plan| plan.needs).unwrap_or_default();
+        choice.own(needs, self.profile.wants(&link.address, net))
+    }
+
     fn want(&mut self, net: Net, choice: Choice) {
-        let address = self.links[self.at].address.clone();
+        let (address, choice) = (self.links[self.at].address.clone(), self.wish(&self.links[self.at], net, choice));
         if self.profile.want(&address, net, choice) { self.keep() }
     }
 
@@ -2065,7 +2087,8 @@ impl Desk {
     fn remember_choice(&mut self, net: Net) {
         let mut parts = self.profile.recall.clone();
         let Some(plan) = &self.links[self.at].seats[net as usize].plan else { return };
-        parts.iter_mut().filter(|part| part.net == net && part.server == plan.server.address).for_each(|part| part.choice = plan.choice);
+        let choice = self.wish(&self.links[self.at], net, plan.choice);
+        parts.iter_mut().filter(|part| part.net == net && part.server == plan.server.address).for_each(|part| part.choice = choice);
         if parts != self.profile.recall { self.recalled(parts) }
     }
 
@@ -2096,7 +2119,7 @@ impl Desk {
         let squad = match &plan.entry { Entry::Code { squad, .. } | Entry::Back(squad) if net == Net::Tacnet => Some(String::from_utf8_lossy(squad).into_owned()), _ => None };
         let id = switch.offer(plan);
         seat.open = Some(id);
-        let message = json!({ "is": "terms", "id": id, "terms": terms, "net": net, "choice": plan.choice, "server": plan.server.address, "callsign": plan.callsign, "starts": net == Net::Tacnet && matches!(plan.entry, Entry::New), "back": matches!(plan.entry, Entry::Back(_)), "squad": squad });
+        let message = json!({ "is": "terms", "id": id, "terms": terms, "net": net, "choice": plan.choice, "server": plan.server.address, "callsign": plan.callsign, "starts": net == Net::Tacnet && matches!(plan.entry, Entry::New), "back": matches!(plan.entry, Entry::Back(_)), "squad": squad, "needs": plan.needs, "asks": seat.asks });
         self.say(message);
         Ok(())
     }
@@ -2108,7 +2131,7 @@ impl Desk {
         let seat = &mut seats[net as usize];
         if seat.running.is_some() { return }
         let agreed = seat.open.take() == Some(terms) && switch.agree(net, terms, by);
-        (seat.running, seat.fresh) = (Some(terms), false);
+        (seat.running, seat.fresh, seat.asks) = (Some(terms), false, false);
         let plan = seat.plan.clone();
         let den = seat.den.take();
         RUNS.fetch_add(1, Ordering::SeqCst); // first, so that closing the window waits for what comes now
@@ -2160,6 +2183,7 @@ impl Desk {
                 Event::Sent { .. } => if silent.swap(false, Ordering::SeqCst) { drop(jobs.send((at, Job::OnAir))) },
                 Event::Cut | Event::GameOver => { silent.store(true, Ordering::SeqCst); if net == Net::Iff { drop(jobs.send((at, Job::Silent))) } }
                 Event::Away(true) => drop(jobs.send((at, Job::Silent))),
+                Event::Needs(needs) => drop(jobs.send((at, Job::Needs(*needs)))),
                 Event::Door { .. } => if !came_in.swap(true, Ordering::SeqCst) { drop(jobs.send((at, Job::CameIn))) },
                 Event::Hand { friend, press, number, at: when } => drop(jobs.send((at, Job::Hand { terms, friend: *friend, press: *press, number: *number, at: *when }))),
                 Event::Group(all) => {
@@ -2198,8 +2222,12 @@ impl Desk {
         if net == Net::Iff { self.nobody_asks(|asking| asking.at == at, Outcome::No) }
         let seat = &mut self.links[self.at].seats[net as usize];
         seat.running = None;
+        // At its door the squad has said what it requires. The player sees that now, and holds again or stays out.
+        let needs = seat.needs.take().filter(|_| !seat.fresh);
+        if let (Some(needs), Some(plan)) = (needs, &mut seat.plan) { *plan = plan.clone().requiring(needs); }
+        seat.asks = needs.is_some();
         // Whoever connects again agrees to what they wanted last.
-        if let (Some(asked), Some(plan)) = (seat.asked.take(), &mut seat.plan) { plan.choice = asked }
+        if let (Some(asked), Some(plan)) = (seat.asked.take(), &mut seat.plan) { plan.choice = asked.with(plan.needs) }
         // With another choice, the player agrees again, and should not lose the squad by that.
         match (&mut seat.plan, den) {
             (Some(plan), Some(den)) if !seat.fresh => {
@@ -2209,6 +2237,9 @@ impl Desk {
             }
             (Some(plan), None) if !seat.fresh && (been || matches!(plan.entry, Entry::Back(_))) => {
                 plan.entry = Entry::New;
+                plan.needs = Needs::default();
+                let wants = self.profile.wants(&self.links[at].address, net);
+                if let Some(plan) = &mut self.links[at].seats[net as usize].plan { let _ = plan.choose(net, wants, &self.profile); }
                 if net == Net::Tacnet { self.join(None) }
             }
             (plan, Some(den)) => {
@@ -2220,8 +2251,11 @@ impl Desk {
             _ => {}
         }
         self.rest();
-        let (text, failed) = match end { Ok(text) => (text, false), Err(text) => (text, true) };
-        self.say(json!({ "is": "ended", "net": net, "text": text, "failed": failed }));
+        let (text, failed) = match end { Ok(text) => (text, false), Err(text) => (text, needs.is_none()) };
+        // Then there is no squad any more, and the player has not asked for a new one.
+        let closed = net == Net::Tacnet && (text == comms::CLOSED || text.ends_with(comms::CLOSED_BY));
+        if closed { self.leave(Some(net)) }
+        self.say(json!({ "is": "ended", "net": net, "text": text, "failed": failed && text != comms::CLOSED, "closed": closed }));
         if !self.world.has_demo() { self.say(everybody(&self.links[at].board.snapshot())) }
         self.rested();
         if CLOSING.load(Ordering::SeqCst) { return self.leave(None) }
@@ -2311,8 +2345,8 @@ fn friends(profile: &Profile, problem: Option<String>) -> Value {
 
 /// The same invite, but into each squad of the wing.
 fn into(invite: &str) -> Value {
-    let Ok(Code::Invite(server, name, secret, _)) = Code::read(invite) else { return Value::Null };
-    let one = |squad: Team| (json!(squad).as_str().unwrap_or_default().to_string(), json!(Code::Invite(server.clone(), name, secret, Some(squad)).write()));
+    let Ok(Code::Invite(server, name, secret, _, needs)) = Code::read(invite) else { return Value::Null };
+    let one = |squad: Team| (json!(squad).as_str().unwrap_or_default().to_string(), json!(Code::Invite(server.clone(), name, secret, Some(squad), needs).write()));
     Value::Object(Team::ALL.into_iter().map(one).collect())
 }
 
@@ -2321,7 +2355,7 @@ fn waits_for_player(message: &Value) -> bool {
     let step = message["step"].as_str().unwrap_or_default();
     match message["is"].as_str() {
         Some("befriend") => matches!(step, "wants" | "compare"),
-        Some("overture") => matches!(step, "wants" | "invites" | "compare" | "agreed"),
+        Some("overture") => matches!(step, "wants" | "invites" | "agreed"),
         _ => false,
     }
 }
@@ -2337,6 +2371,14 @@ fn message(event: Event) -> Option<Value> {
         Event::Door { code, invite, closed } => json!({ "is": "door", "code": code, "invite": invite, "into": into(&invite), "closed": closed }),
         Event::Crew(others) => json!({ "is": "crew", "others": others }),
         Event::Entered => json!({ "is": "entered" }),
+        Event::Joined { who, by } => {
+            let one = |who: Who| match who {
+                Who::You => json!({ "you": true }),
+                Who::Somebody => json!({ "name": null }),
+                Who::One(id, name) => json!({ "id": data_encoding::BASE64URL_NOPAD.encode(&id), "name": name }),
+            };
+            json!({ "is": "joined", "who": one(who), "by": by.map(one) })
+        }
         Event::Wrong => json!({ "is": "wrong" }),
         Event::Sent { .. } => json!({ "is": "sent" }),
         Event::Gives(choice) => json!({ "is": "heard", "choice": choice }),
@@ -2361,21 +2403,21 @@ fn message(event: Event) -> Option<Value> {
             json!({ "is": "befriend", "id": data_encoding::BASE64URL_NOPAD.encode(&id), "name": name, "handle": handle, "step": step, "number": number, "text": text })
         }
         Event::Overture { id, name, step } => {
-            let mut number = None;
+            let (mut number, mut needs) = (None, None);
             let (step, handle, code, text) = match step {
                 Step::Compare(handle, digits) => { number = Some(digits); ("compare", Some(handle), None, None) }
                 Step::Waiting => ("waiting", None, None, None),
                 Step::Old(handle) => ("old", Some(handle), None, None),
                 Step::Asked => ("asked", None, None, None),
-                Step::Wants(handle) => ("wants", Some(handle), None, None),
-                Step::Invites(handle) => ("invites", Some(handle), None, None),
+                Step::Wants(handle, all) => { needs = Some(all); ("wants", Some(handle), None, None) }
+                Step::Invites(handle, all) => { needs = Some(all); ("invites", Some(handle), None, None) }
                 Step::Said => ("said", None, None, None),
                 Step::Agreed(handle) => ("agreed", Some(handle), None, None),
                 Step::Code(name, secret) => ("code", None, Some(short_text(&name, &secret)), None),
                 Step::Sent => ("sent", None, None, None),
                 Step::Over(why) => ("over", None, None, Some(why)),
             };
-            json!({ "is": "overture", "id": data_encoding::BASE64URL_NOPAD.encode(&id), "name": name, "step": step, "handle": handle, "number": number, "code": code, "text": text })
+            json!({ "is": "overture", "id": data_encoding::BASE64URL_NOPAD.encode(&id), "name": name, "step": step, "handle": handle, "number": number, "code": code, "text": text, "needs": needs })
         }
         Event::Note(text) => json!({ "is": "note", "text": text }),
         Event::Moved { squad, by } => json!({ "is": "team", "squad": squad, "by": by }),
@@ -2385,7 +2427,7 @@ fn message(event: Event) -> Option<Value> {
         Event::Resumed => json!({ "is": "resumed" }),
         Event::GameOver => json!({ "is": "gameover" }),
         Event::Pressed { name, press, number } => json!({ "is": "went", "name": name, "press": press, "number": number }),
-        Event::Friend(_) | Event::Hand { .. } => return None,
+        Event::Friend(_) | Event::Hand { .. } | Event::Needs(_) => return None,
     })
 }
 

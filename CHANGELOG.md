@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.0.0
+
+**The first full version, after two previews.** Client and server are both 1.0.0. It works together with 0.9.0 and newer, so everybody can update when they like. Where everybody needs this version, it says so below.
+
+**What changes without a click of yours:** in a squad, only the leader and officers can invite strangers, and a soft sound tells you when a friend or somebody in your squad goes down. What you send stays as you have set it.
+
+- **The panel comes with Verseband, and has a button beside the uplink.** A click shows it, another one hides it, also while the window is docked. Hidden, it goes on, and so does the overlay.
+  *Download*, *Update* and *Start* under *Settings > Apps* are gone: an update of Verseband brings the panel, too.
+- The panel was in the folder `apps` before. You can delete that folder. If you have changed the panel's look, copy `apps/examples/panel/page` next to `verseband-panel.exe` first.
+- **Inviting a stranger to your squad is one step for each of you.** *Form a squad* is now *Invite to squad*. You hold, they hold, and they are in: there are no six digits to compare any more.
+  A picture shows who goes where. What it costs: a dishonest server could take the squad code on the way and join, so invite strangers only on servers whose owner you trust. Friends still compare a number.
+- **The news say who joined the squad and who invited them,** such as *Bob joined the squad, invited by Ada*. Who came with a code only *joined the squad*. Everybody needs this version for it.
+- **A page for the whole operation.** *Operation*, beside *Home*, is there as soon as your squad is split up. Your own squad stays on top, with everybody's state. Below it, *Overview* shows each squad and who needs help, *Arrivals* who is at the rally point,
+  on the way or elsewhere, and *Manage* assigns people. A click on a squad opens it. This replaces the wing manager.
+- **A rally point for everybody.** The leader or an officer picks one of the 1,000 known places: where people are comes first, and typing searches. Everybody in the squad sees the same one, and how far each of them is.
+- **Officers.** *Promote* on the page *Manage* makes somebody an officer, who can invite strangers, assign people to squads and set the rally point. This is what was called *Can assign*. Only the leader and officers can invite strangers now. Every member still has the squad code and can pass it on.
+- **A squad can require its members to share something:** ship, condition, place, status. Whoever starts the squad chooses that before it starts, shares it too, and nobody can change it later. Whoever joins sees it first and holds to agree. What you share otherwise is as before once you leave.
+  Everybody needs this version for such a squad. Older ones cannot show it, so they do not get in. Squads that require nothing work with older versions as before.
+- **The leader can close a squad or wing for everybody:** *Abandon squad*, behind *Squad code*. *Leave squad* is still for going alone.
+- **The window speaks German, too.** The two letters beside *Settings* change the language at once. At the first start it is that of Windows, or English. More languages can be added as one file each, see `CONTRIBUTING.md`.
+- **Who needs help is in order now:** the most urgent first, then the nearest. These lines pulse, and if not everybody fits, the last one says how many more there are. Who is down and under fire shows as *Down*.
+- **A soft sound when a friend or somebody in your squad goes down.** The mute silences it.
+- **A short API guide in the window,** under *Settings > API guide*: strangers, squad, wing, friends and app control, with examples to copy.
+- In the settings, *Apps* is now *API*, and *For developers* is *Demo mode*. It and the guide belong to *API*. The file with the address of the API is in the guide, and the licences are under *You*.
+- `Verseband-examples.zip` is no longer part of a release. The code is in `examples`, as before.
+
 ## 0.10.2
 
 - **The panel and the overlay show who can still be helped up.** Whoever is down gets a flat line with a blinking *AID*, comes first, and lights up three times when it happens.

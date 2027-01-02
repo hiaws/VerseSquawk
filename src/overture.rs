@@ -1,7 +1,8 @@
 //! Two strangers form a squad. Who asks says their in-game handle first, and the other one says theirs with the yes.
-//! Then both screens show a number of six digits, made as in `ally`. Only when both players say that it is the same does
-//! the squad's code go out, sealed with the key behind that number. On All stations nobody can check whose key it is, so
-//! without the number a dishonest server could stand between the two, take the code and come in as the other one.
+//! Then both programs have a number of six digits, made as in `ally`, and the squad's code goes out, sealed with the key
+//! behind that number. 0.10.0 to 0.10.2 showed it to both players, and the code waited until both had compared it. Since
+//! then the programs say the yes to it themselves, see `overtured` in `comms`: that was too much for a squad. So a
+//! dishonest server can stand between the two, take the code and come in as the other one. Friends still compare.
 //!
 //! What they say to each other has the size of a key on All stations and goes the same way, sealed for the other
 //! one alone. So the server passes it on like a key, and a version that does not know it takes it for a broken
@@ -10,7 +11,7 @@
 //!   ask       a number that is higher than any before, and the handle. Then the promise about a half of the key
 //!   yes       the same number, and the other handle. Then the other half
 //!   open      the first half. Then what shows that it is the promised one
-//!   same      the player has said that both see the same number, with a proof that only the other one can make
+//!   same      the number is the same, as the program or the player says, with a proof that only the other one can make
 //!   code      the squad's short code, sealed
 //!   over      called off
 //!   instead   the other handle, then the other half: yes, but into my squad. From here on the two have changed places,
@@ -20,10 +21,14 @@
 //!   part      the same number, and a piece of a step on the way to become friends
 //!
 //! 0.9.0 has no number. It asks with another byte and does not know the bytes from here, so it never gets a code.
+//! If the squad requires something of its members, that is in the kind of the slip with the promise, or with the half of an
+//! `instead`. So whoever is invited sees it before they say yes. The squad itself says it once more at its door, see
+//! `comms`, so a wrong one here gets nobody to share more than they have seen. Up to 0.10.2 nobody knows these kinds: they
+//! could not show it, and do not hear of the invite.
 //! Who declines is not reported to who asked. A handle cannot be verified.
 use crate::ally::{promise, Half, Shared, SQUAD};
 use crate::codes::{is_name, letters_from, Key, Name, Short};
-use crate::model::{Beacon, MAX_HANDLE};
+use crate::model::{Beacon, Needs, MAX_HANDLE};
 use chacha20poly1305::aead::{Aead, KeyInit};
 use chacha20poly1305::XChaCha20Poly1305;
 use hkdf::Hkdf;
@@ -37,6 +42,9 @@ const MARK: u8 = 0xff;
 /// The kinds from here on are pieces of a step.
 const PARTS: u8 = 8;
 const LAST: u8 = PARTS + 8;
+/// From here on, 16 kinds each: a promise, and a half, with what the squad requires.
+const PROMISES: u8 = 0x20;
+const HALVES: u8 = 0x30;
 /// A squad's code, sealed.
 const SEALED: usize = 5 + 4 + 16;
 
@@ -58,11 +66,12 @@ const DIFFER: &str = "The numbers do not match, so there is no squad. The connec
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Note {
     Ask(String),
-    Promise(Key),
+    /// And what the squad requires.
+    Promise(Key, Needs),
     Yes(String),
     Instead(String),
-    /// The half that comes with a yes.
-    Half(Key),
+    /// The half that comes with a yes, and what their squad requires if it is that one.
+    Half(Key, Needs),
     Open(Key),
     Nonce(Key),
     Same(Key),
@@ -93,10 +102,10 @@ impl Slip {
             Note::Agree(handle) => (7, handle.clone().into_bytes()),
             Note::Part(at, bytes) => (PARTS + at, bytes.to_vec()),
             Note::Ask(handle) => (17, handle.clone().into_bytes()),
-            Note::Promise(promise) => (18, promise.to_vec()),
+            Note::Promise(promise, needs) => (if needs.any() { PROMISES + needs.byte() } else { 18 }, promise.to_vec()),
             Note::Yes(handle) => (19, handle.clone().into_bytes()),
             Note::Instead(handle) => (20, handle.clone().into_bytes()),
-            Note::Half(half) => (21, half.to_vec()),
+            Note::Half(half, needs) => (if needs.any() { HALVES + needs.byte() } else { 21 }, half.to_vec()),
             Note::Open(half) => (22, half.to_vec()),
             Note::Nonce(nonce) => (23, nonce.to_vec()),
             Note::Same(proof) => (24, proof.to_vec()),
@@ -127,10 +136,12 @@ impl Slip {
             7 => Note::Agree(handle()?),
             kind @ PARTS..=LAST => Note::Part(kind - PARTS, key()?),
             17 => Note::Ask(handle()?),
-            18 => Note::Promise(key()?),
+            18 => Note::Promise(key()?, Needs::default()),
+            kind @ PROMISES..HALVES => Note::Promise(key()?, Needs::read(kind - PROMISES)?),
             19 => Note::Yes(handle()?),
             20 => Note::Instead(handle()?),
-            21 => Note::Half(key()?),
+            21 => Note::Half(key()?, Needs::default()),
+            kind @ HALVES.. => Note::Half(key()?, Needs::read(kind - HALVES)?),
             22 => Note::Open(key()?),
             23 => Note::Nonce(key()?),
             24 => Note::Same(key()?),
@@ -151,15 +162,15 @@ pub fn tidy(handle: &str) -> Option<String> {
 pub enum Step {
     /// The player has asked.
     Asked,
-    /// Somebody asks the player, and this is their handle.
-    Wants(String),
-    /// The player has asked, and this one wants them in their own squad instead. This is their handle.
-    Invites(String),
+    /// Somebody asks the player, and this is their handle, and what their squad requires.
+    Wants(String, Needs),
+    /// The player has asked, and this one wants them in their own squad instead. The same about them.
+    Invites(String, Needs),
     /// The player has said yes, and the number is next.
     Said,
     /// Both have said yes. This is the handle of the other one, and the number to compare.
     Compare(String, String),
-    /// The player has said that it is the same, and the other one has not yet, or their squad is not ready.
+    /// We have said that it is the same, and the other one has not yet, or their squad is not ready.
     Waiting,
     /// Both have, and this is their handle. Now they need the code.
     Agreed(String),
@@ -175,10 +186,11 @@ pub enum Step {
 /// What the player wants.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Wish {
-    Ask,
+    /// With what the player's squad requires, as with `Bring`.
+    Ask(Needs),
     Yes,
     /// Yes, but into the player's own squad.
-    Bring,
+    Bring(Needs),
     No,
     /// The number on both screens is the same, and this is it. So a yes to something else cannot count for it.
     Same(String),
@@ -293,12 +305,12 @@ impl Overtures {
     pub fn wish(&mut self, me: &Key, with: Key, wish: Wish, handle: Option<String>, time_ms: u64, now: Instant) -> Done {
         const NO_HANDLE: Step = Step::Over("Your in-game name is not known yet. Nothing was sent.");
         match wish {
-            Wish::Ask => {
+            Wish::Ask(needs) => {
                 if self.mine.is_some() || self.said.is_some() { return NOTHING }
                 let Some(handle) = handle else { return (vec![], Some(NO_HANDLE)) };
                 if let Err(why) = self.start(with, time_ms, now) { return (vec![], Some(Step::Over(why))) }
                 let open = Open::new(with, self.number, now + PATIENCE, String::new(), None);
-                let slips = open.slips(vec![Note::Ask(handle), Note::Promise(promise(&SQUAD, &open.half.open(), &open.half.nonce, me, &with))]);
+                let slips = open.slips(vec![Note::Ask(handle), Note::Promise(promise(&SQUAD, &open.half.open(), &open.half.nonce, me, &with), needs)]);
                 self.mine = Some(open);
                 (slips, Some(Step::Asked))
             }
@@ -318,20 +330,20 @@ impl Overtures {
                     }
                     None => {
                         open.until = now + HANDOVER;
-                        (vec![Note::Yes(handle), Note::Half(open.half.open())], Step::Said)
+                        (vec![Note::Yes(handle), Note::Half(open.half.open(), Needs::default())], Step::Said)
                     }
                 };
                 let slips = open.slips(notes);
                 self.said = Some(open);
                 (slips, Some(step))
             }
-            Wish::Bring => {
+            Wish::Bring(needs) => {
                 if self.said.is_some() || self.mine.as_ref().is_some_and(|open| open.with != with) { return NOTHING }
                 // Not back and forth: who was invited says yes or no.
                 let Some(at) = self.theirs.iter().position(|open| open.with == with && open.theirs.is_none() && now < open.until) else { return NOTHING };
                 let Some(handle) = handle else { return (vec![], Some(NO_HANDLE)) };
                 let open = Open { until: now + PATIENCE, ..self.theirs.remove(at) };
-                let slips = open.slips(vec![Note::Instead(handle), Note::Half(open.half.open())]);
+                let slips = open.slips(vec![Note::Instead(handle), Note::Half(open.half.open(), needs)]);
                 self.mine = Some(open);
                 (slips, Some(Step::Asked))
             }
@@ -385,17 +397,17 @@ impl Overtures {
                 if self.begun.len() < KNOWN { self.begun.insert(from, Slip { number, note }); }
                 NOTHING
             }
-            (Note::Promise(promise), Some(Note::Ask(handle))) => {
+            (Note::Promise(promise, needs), Some(Note::Ask(handle))) => {
                 let before = self.heard.get(&from).copied();
                 let welcome = self.knock(from, number, ears, now);
                 if self.heard.get(&from).copied() == before { return NOTHING }
                 self.theirs.retain(|open| open.with != from);
                 if !welcome || self.theirs.len() >= OPEN { return NOTHING }
                 self.theirs.push(Open::new(from, number, now + ASKED, handle.clone(), Some(promise)));
-                (vec![], Some(Step::Wants(handle)))
+                (vec![], Some(Step::Wants(handle, needs)))
             }
             (Note::Old(handle), _) => (vec![], self.knock(from, number, ears, now).then_some(Step::Old(handle))),
-            (Note::Half(half), Some(Note::Yes(handle))) => match self.mine.take_if(|open| ours(open) && open.promise.is_none()) {
+            (Note::Half(half, _), Some(Note::Yes(handle))) => match self.mine.take_if(|open| ours(open) && open.promise.is_none()) {
                 Some(open) if open.shared.is_some() => { self.mine = Some(open); NOTHING }
                 Some(open) => {
                     let mut open = Open { until: now + PATIENCE, handle, ..open };
@@ -409,11 +421,11 @@ impl Overtures {
                 None => over(None),
             },
             // Only as an answer. The player has to say yes to it, as others get their handle then.
-            (Note::Half(half), Some(Note::Instead(handle))) => match self.mine.take_if(|open| ours(open) && open.promise.is_none() && open.shared.is_none()) {
+            (Note::Half(half, needs), Some(Note::Instead(handle))) => match self.mine.take_if(|open| ours(open) && open.promise.is_none() && open.shared.is_none()) {
                 Some(open) => {
                     self.theirs.retain(|open| open.with != from);
                     self.theirs.push(Open { until: now + ASKED, theirs: Some(half), handle: handle.clone(), ..open });
-                    (vec![], Some(Step::Invites(handle)))
+                    (vec![], Some(Step::Invites(handle, needs)))
                 }
                 None => over(None),
             },
@@ -457,7 +469,7 @@ impl Overtures {
                 (vec![], why.map(Step::Over))
             }
             // Those are for `bond`, or half of something.
-            (Note::Befriend(_) | Note::Agree(_) | Note::Part(..) | Note::Promise(_) | Note::Half(_) | Note::Nonce(_), _) => NOTHING,
+            (Note::Befriend(_) | Note::Agree(_) | Note::Part(..) | Note::Promise(..) | Note::Half(..) | Note::Nonce(_), _) => NOTHING,
         }
     }
 
@@ -497,6 +509,7 @@ mod tests {
     const ADA: Key = [1; 32];
     const BOB: Key = [2; 32];
     const EVE: Key = [3; 32];
+    const NEEDS: Needs = Needs::PLACE_ONLY;
     const CODE: (Name, Short) = (*b"K7M2Q", *b"83TF");
 
     /// One of the players, with everything they got to see.
@@ -530,10 +543,10 @@ mod tests {
 
     /// Ada asks Bob. Returns her slips.
     fn asked(ada: &mut Side, bob: &mut Side) -> Vec<Slip> {
-        let slips = ada.wish(bob.me, Wish::Ask);
+        let slips = ada.wish(bob.me, Wish::Ask(NEEDS));
         assert_eq!(ada.last(), &Step::Asked);
         assert!(bob.hear(ada.me, &slips).is_empty());
-        assert_eq!(bob.last(), &Step::Wants(ada.handle.into()));
+        assert_eq!(bob.last(), &Step::Wants(ada.handle.into(), NEEDS));
         slips
     }
 
@@ -574,7 +587,7 @@ mod tests {
     #[test]
     fn a_slip_is_read_as_it_was_written_and_is_never_a_key() {
         let long = "x".repeat(MAX_HANDLE);
-        for note in [Note::Ask("Ada_L".into()), Note::Promise([7; 32]), Note::Yes(long), Note::Instead("Bob_B".into()), Note::Half([0; 32]), Note::Open([1; 32]), Note::Nonce([2; 32]), Note::Same([3; 32]), Note::Code([4; SEALED]), Note::Over, Note::Old("Ada_L".into())] {
+        for note in [Note::Ask("Ada_L".into()), Note::Promise([7; 32], NEEDS), Note::Yes(long), Note::Instead("Bob_B".into()), Note::Half([0; 32], NEEDS), Note::Half([0; 32], Needs::default()), Note::Open([1; 32]), Note::Nonce([2; 32]), Note::Same([3; 32]), Note::Code([4; SEALED]), Note::Over, Note::Old("Ada_L".into())] {
             let slip = Slip { number: 0xffff_ffff_ffff, note };
             assert_eq!(Slip::read(&slip.write()), Some(slip));
         }
@@ -604,17 +617,17 @@ mod tests {
     #[test]
     fn who_is_asked_can_offer_their_own_squad() {
         let (mut ada, mut bob) = two();
-        assert!(bob.wish(ADA, Wish::Bring).is_empty(), "nobody has asked");
+        assert!(bob.wish(ADA, Wish::Bring(NEEDS)).is_empty(), "nobody has asked");
         asked(&mut ada, &mut bob);
-        let instead = bob.wish(ADA, Wish::Bring);
+        let instead = bob.wish(ADA, Wish::Bring(NEEDS));
         assert_eq!(bob.last(), &Step::Asked);
         let before = ada.seen.len();
         ada.hear(EVE, &instead);
         assert_eq!(ada.seen.len(), before, "somebody else's squad");
         assert!(ada.hear(BOB, &instead).is_empty());
-        assert_eq!(ada.last(), &Step::Invites("Bob_B".into()));
+        assert_eq!(ada.last(), &Step::Invites("Bob_B".into(), NEEDS));
         assert!(matches!(ada.hear(BOB, &instead)[..], [Slip { note: Note::Over, .. }]), "only once");
-        assert!(ada.wish(BOB, Wish::Bring).is_empty(), "not back and forth");
+        assert!(ada.wish(BOB, Wish::Bring(NEEDS)).is_empty(), "not back and forth");
         assert!(bob.code(ADA).is_empty() && ada.code(BOB).is_empty(), "not before her yes, and it is not her squad any more");
         let yes = ada.wish(BOB, Wish::Yes);
         settle(&mut bob, &mut ada, vec![], yes);
@@ -624,7 +637,7 @@ mod tests {
         let (mut ada, mut bob) = two();
         asked(&mut ada, &mut bob);
         ada.wish(BOB, Wish::CallOff);
-        let over = ada.hear(BOB, &bob.wish(ADA, Wish::Bring));
+        let over = ada.hear(BOB, &bob.wish(ADA, Wish::Bring(NEEDS)));
         bob.hear(ADA, &over);
         assert_eq!(bob.last(), &Step::Over("They called it off."));
     }
@@ -681,7 +694,7 @@ mod tests {
     fn nothing_is_said_without_a_question_or_a_handle() {
         let (mut ada, mut bob) = two();
         ada.handle = "";
-        assert!(ada.wish(BOB, Wish::Ask).is_empty() && matches!(ada.last(), Step::Over(_)));
+        assert!(ada.wish(BOB, Wish::Ask(NEEDS)).is_empty() && matches!(ada.last(), Step::Over(_)));
         assert!(bob.wish(ADA, Wish::Yes).is_empty(), "nobody has asked");
         ada.handle = "Ada_L";
         asked(&mut ada, &mut bob);
@@ -697,9 +710,9 @@ mod tests {
         let (mut ada, mut bob) = two();
         assert!(bob.hear(ADA, &[Slip { number: 5, note: Note::Old("Ada_L".into()) }]).is_empty());
         assert_eq!(bob.last(), &Step::Old("Ada_L".into()));
-        assert!(bob.wish(ADA, Wish::Yes).is_empty() && bob.wish(ADA, Wish::Bring).is_empty() && bob.code(ADA).is_empty());
+        assert!(bob.wish(ADA, Wish::Yes).is_empty() && bob.wish(ADA, Wish::Bring(NEEDS)).is_empty() && bob.code(ADA).is_empty());
         let known = 1..=5;
-        assert!(ada.wish(BOB, Wish::Ask).iter().all(|slip| !known.contains(&slip.write()[1])));
+        assert!(ada.wish(BOB, Wish::Ask(NEEDS)).iter().all(|slip| !known.contains(&slip.write()[1])));
         for kind in [2, 3, 5] {
             let mut slip = Slip { number: 1000, note: Note::Old("K7M2Q83TF".into()) }.write();
             slip[1] = kind;
@@ -715,7 +728,7 @@ mod tests {
         ada.now += PATIENCE;
         let swept = ada.all.sweep(ada.now);
         assert!(matches!(&swept[..], [(BOB, (slips, Some(Step::Over(_))))] if slips.is_empty()));
-        let (again, before) = (ada.wish(BOB, Wish::Ask), bob.seen.len());
+        let (again, before) = (ada.wish(BOB, Wish::Ask(NEEDS)), bob.seen.len());
         assert!(again[0].number > first[0].number);
         bob.now = ada.now;
         assert!(bob.hear(ADA, &again).is_empty() && bob.seen.len() == before);
@@ -752,9 +765,9 @@ mod tests {
         let both = || {
             let (mut ada, mut bob) = two();
             asked(&mut ada, &mut bob);
-            let slips = bob.wish(ADA, Wish::Ask);
+            let slips = bob.wish(ADA, Wish::Ask(NEEDS));
             ada.hear(BOB, &slips);
-            assert_eq!(ada.last(), &Step::Wants("Bob_B".into()));
+            assert_eq!(ada.last(), &Step::Wants("Bob_B".into(), NEEDS));
             (ada, bob)
         };
         let (mut ada, mut bob) = both();

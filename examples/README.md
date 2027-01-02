@@ -17,14 +17,13 @@ Who is online, with ship, place, health, hull and shields. Who needs help stands
 - **Dead:** a skull for 15 seconds. After that, it no longer counts as needing help.
 - **Map:** Stanton, Pyro and Nyx from above, with everybody who shares their place.
 
-In Verseband, open *Settings > Apps*, click *Download* and then *Start*. That is all: the panel needs no key then, and closes with
-Verseband. *Folder* shows where it is.
+It comes with Verseband: click *Panel* beside the uplink. Another click hides it, and the overlay stays. The panel needs no key then, and closes with
+Verseband.
 
 **Without that,** for example to start it by itself:
 
-1. Download **Verseband-examples.zip** from the [releases](https://github.com/hiaws/VerseSquawk/releases) and unpack it.
-2. Start Verseband, then `panel\verseband-panel.exe`.
-3. On Verseband's main page, under *API*, click *Make a key* or *New key*, and paste it into the panel. *New key* ends the old
+1. Start Verseband, then `verseband-panel.exe` in the same folder.
+2. On Verseband's main page, under *API*, click *Make a key* or *New key*, and paste it into the panel. *New key* ends the old
    one, so other apps need the new one too.
 
 The panel only reads. It cannot start your uplink or press anything in the game. If you paste a key and want it, Windows remembers the key, in its
@@ -48,7 +47,7 @@ and its size. It has the colours of the panel. *Move it* lets you drag it. At al
 
 - Star Citizen has to run in **Borderless**. In Fullscreen it can cover the overlay.
 - It is an ordinary window that stays on top. It does not touch the game.
-- The panel has to stay open. You can minimise it.
+- The panel has to run. You can hide or minimise it.
 
 ### Beside Spooner Systems
 
@@ -63,9 +62,9 @@ For any other program: `verseband-panel.exe --snap-to Other.exe`
 
 ### Make it yours
 
-The look is a web page in the folder `page`, next to the program. An update in Verseband keeps the folder from before, with your changes,
-under another name, such as `examples-0.9.0`. Change it with any text editor, then press F5 in the panel. F12 shows
-the browser's tools. You need no Rust for it.
+The look is a web page. It is inside the program, but a folder `page` next to `verseband-panel.exe` is taken instead. Copy
+[the one of your version](https://github.com/hiaws/VerseSquawk/tags) there, from `examples/panel` in the source. Change it with any text editor, then press F5 in the panel. F12 shows
+the browser's tools. You need no Rust for it. No update touches your folder, so after one, look whether the new `page` has more. Without the folder, the panel is as it was.
 
 | File | What is in it |
 |---|---|
@@ -82,7 +81,7 @@ the browser's tools. You need no Rust for it.
 | `index.html` | The parts of the window. Open it in a browser to work with sample data |
 | `sample.js` | The sample data, in the form of the API's answer |
 
-- **More people to test with:** switch on *Simulate players* in Verseband, under *Settings > For developers*.
+- **More people to test with:** switch on *Simulate players* in Verseband, under *Settings > Demo mode*.
 - **Names and places come from other players.** Only put them in as text, as `make()` does, and never with `innerHTML`.
 - The page can load only its own files, and it never gets the key. `main.rs` asks the API, and `overlay.rs` is the overlay's window.
 

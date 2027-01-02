@@ -50,8 +50,8 @@ A message always carries the newest state. Changes that came up while waiting go
 
 - Two strangers who form a squad write to each other in the place of a **key**: 40 bytes, sealed with the key that only the two of them have. They
   begin with 255, which no key does, then the kind, a number of 6 bytes that is higher with every question, and 32 bytes. The kinds: 17 ask, with the in-game name, 18 a promise of a key and a
-  number that nobody can guess, 19 yes, with the other name, 20 yes, but into my squad, 21 and 23 the other one's key and number, 22 what was promised, 24 the proof of who has confirmed the six digits,
-  25 the squad code, sealed with the key that those digits confirm, 4 over. The server and programs up to 0.9.0 drop these or take them for a broken key. 0.9.0 asks with 1 and sends the code without
+  number that nobody can guess, 19 yes, with the other name, 20 yes, but into my squad, 21 and 23 the other one's key and number, 22 what was promised, 24 the proof that the number of six digits is the same,
+  25 the squad code, sealed with the key behind those digits, 4 over. Newer programs than 0.10.2 send 24 by themselves. From 0.10.0 to 0.10.2 it waits until the player has compared the number. The server and programs up to 0.9.0 drop these or take them for a broken key. 0.9.0 asks with 1 and sends the code without
   any number: 1 is only read to say that they are too old, 2, 3 and 5 not at all. See `src/overture.rs`.
 - To become friends they do the same, with the kinds 6 (ask, with the in-game name), 7 (yes, with the other one) and 8 to 16: the steps that two in a squad take, too,
   in pieces of 32 bytes. Programs up to 0.9.0 drop these. See `src/bond.rs`.
@@ -64,6 +64,12 @@ A message always carries the newest state. Changes that came up while waiting go
 - **In a wing,** the last 9 bytes of a state on the Tacnet are used. The very last one is the squad of the sender, 1 for Alpha to 10 for Juliett, or 0. The 8 before it are one table for the
   whole wing: a number that goes up with every change, and then the icons of the ten squads with 5 bits each, by their place in the list `Kind` in `src/wing.rs`. Everybody sends the
   newest table they know with their next state, so nobody sends one only for that. The state without them is never longer than 565 of the 576 bytes. 0.9.0 ignores all nine.
+- The rally point is one line of `src/places.csv`, such as `stanton,Seraphim Station`, with a number that goes up with every change. It comes from who leads or an officer, and every member checks both. Who leads says it again when somebody comes. That they close the squad they say right before
+  they take everybody out. Both are messages like the ones for the door, so the server sees neither. Programs up to 0.10.2 drop them.
+- **What a squad requires** is one byte: 1 ship, 2 condition, 4 place, 8 status. It is in the group's context (MLS, an extension with the number 0xf5a1) from the first key on, so all members have the same, and every program refuses a change to it. A program says in its key package that it
+  knows this extension. Without that it cannot get in. Before, at the door, the member adds the byte to their first answer, but only if it is not 0. The server can read it there, and could change it. Then the newcomer finds out with the first key, before they have sent anything, and goes.
+- Long invites for such a squad begin with `tpi7` or `tpi8` and have the byte inside. Between strangers it is in the kind: 32 to 47 instead of 18, and 48 to 63 instead of 21.
+- Who has invited a stranger says so once, when they are in, with their id. It is a message like the ones for the door, and only counts about somebody who came in the last 5 minutes. Programs up to 0.10.2 drop it.
 - Who assigns people sends a message like the ones for the door. It names up to 24 of them by the first 12 bytes of their ids, so 99 people need five. Each one's program checks
   that it is from the leader or from somebody whom the leader lets do it, and its next state says where they are. For that, the leader sends the list of these, up to 10 whole ids: at
   every change, and a second after somebody begins to transmit. A list from anybody else is ignored. 0.9.0 drops both.

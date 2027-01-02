@@ -5,11 +5,13 @@
 //!   tpi3.…  an invite: a server, the name of a squad there, and a secret that opens the door. tpi5 also has the
 //!           squad of the wing that it leads into
 //!   tpi4.…  the same for a private server, with its pass
+//!   tpi7.…  the same if the squad requires its members to share something, with a byte for the squad of the wing and one
+//!           for that. tpi8 is for a private server
 //!   tpf1.…  a friend code: a player's permanent id
 //!
 //! A squad also has a short code to read out, such as K7M2Q-83TF. The first part is from the server
 //! and only finds the squad. The second is a secret of the members, which the server never gets.
-use crate::model::Team;
+use crate::model::{Needs, Team};
 use data_encoding::BASE64URL_NOPAD;
 use sha2::{Digest, Sha256};
 
@@ -62,8 +64,8 @@ pub fn read_short(text: &str) -> Option<(Name, Short)> {
 #[derive(PartialEq, Eq)]
 pub enum Code {
     Server(Server),
-    /// The last one is the squad of the wing that it leads into.
-    Invite(Server, Name, Key, Option<Team>),
+    /// The squad of the wing that it leads into, and what the members have to share.
+    Invite(Server, Name, Key, Option<Team>, Needs),
     Friend(Key),
 }
 
@@ -84,11 +86,16 @@ impl Code {
     pub fn write(&self) -> String {
         match self {
             Code::Server(s) => write(if s.pass.is_some() { "tps3" } else { "tps2" }, &[&s.fingerprint, s.pass.as_ref().map_or(&[], |pass| &pass[..]), s.address.as_bytes()]),
-            Code::Invite(s, name, secret, squad) => {
-                // Up to 0.9.0 a program knows only the first two, and says that it needs a newer version.
-                let kind = match (squad.is_some(), s.pass.is_some()) { (false, false) => "tpi3", (false, true) => "tpi4", (true, false) => "tpi5", (true, true) => "tpi6" };
-                let squad = squad.map(|squad| [squad as u8]);
-                write(kind, &[&s.fingerprint, secret, name, squad.as_ref().map_or(&[], |squad| &squad[..]), s.pass.as_ref().map_or(&[], |pass| &pass[..]), s.address.as_bytes()])
+            Code::Invite(s, name, secret, squad, needs) => {
+                // Up to 0.9.0 a program knows only the first two, and up to 0.10.2 not the last two. It says that it needs a
+                // newer version then.
+                let kind = match (needs.any(), squad.is_some(), s.pass.is_some()) {
+                    (true, _, false) => "tpi7", (true, _, true) => "tpi8",
+                    (_, false, false) => "tpi3", (_, false, true) => "tpi4", (_, true, false) => "tpi5", (_, true, true) => "tpi6",
+                };
+                let more = [Team::byte(*squad), needs.byte()];
+                let more = &more[..if needs.any() { 2 } else { usize::from(squad.is_some()) }];
+                write(kind, &[&s.fingerprint, secret, name, more, s.pass.as_ref().map_or(&[], |pass| &pass[..]), s.address.as_bytes()])
             }
             Code::Friend(id) => write("tpf1", &[id]),
         }
@@ -97,7 +104,7 @@ impl Code {
     pub fn read(text: &str) -> Result<Code, String> {
         let text: String = text.split_whitespace().collect();
         let (kind, rest) = text.split_once('.').ok_or("This is not a Verseband code.")?;
-        if !["tps2", "tps3", "tpi3", "tpi4", "tpi5", "tpi6", "tpf1"].contains(&kind) {
+        if !["tps2", "tps3", "tpi3", "tpi4", "tpi5", "tpi6", "tpi7", "tpi8", "tpf1"].contains(&kind) {
             return Err("This is not a Verseband code, or it needs a newer version.".into());
         }
         let bytes = BASE64URL_NOPAD.decode(rest.as_bytes()).map_err(|_| BROKEN)?;
@@ -108,7 +115,7 @@ impl Code {
         let (first, rest) = body.split_first_chunk::<32>().ok_or(BROKEN)?;
         let server = |rest: &[u8]| -> Result<Server, String> {
             let (pass, address) = match kind {
-                "tps3" | "tpi4" | "tpi6" => rest.split_first_chunk().map(|(pass, address)| (Some(*pass), address)).ok_or(BROKEN)?,
+                "tps3" | "tpi4" | "tpi6" | "tpi8" => rest.split_first_chunk().map(|(pass, address)| (Some(*pass), address)).ok_or(BROKEN)?,
                 _ => (None, rest),
             };
             let address = std::str::from_utf8(address).map_err(|_| BROKEN)?;
@@ -117,14 +124,16 @@ impl Code {
         };
         match kind {
             "tps2" | "tps3" => Ok(Code::Server(server(rest)?)),
-            "tpi3" | "tpi4" | "tpi5" | "tpi6" => {
+            "tpi3" | "tpi4" | "tpi5" | "tpi6" | "tpi7" | "tpi8" => {
                 let (secret, rest) = rest.split_first_chunk::<32>().ok_or(BROKEN)?;
                 let (name, rest) = rest.split_first_chunk::<5>().filter(|(name, _)| is_name(&name[..])).ok_or(BROKEN)?;
-                let (squad, rest) = match kind {
-                    "tpi5" | "tpi6" => rest.split_first().map(|(squad, rest)| (Team::read(*squad), rest)).ok_or(BROKEN)?,
-                    _ => (None, rest),
+                let (squad, needs, rest) = match (kind, rest) {
+                    ("tpi5" | "tpi6", [squad, rest @ ..]) => (Team::read(*squad), Needs::default(), rest),
+                    ("tpi7" | "tpi8", [squad, needs, rest @ ..]) => (Team::read(*squad), Needs::read(*needs).ok_or("This squad requires something that this version of Verseband does not know. Update it first.")?, rest),
+                    ("tpi3" | "tpi4", rest) => (None, Needs::default(), rest),
+                    _ => return Err(BROKEN.into()),
                 };
-                Ok(Code::Invite(server(rest)?, *name, *secret, squad))
+                Ok(Code::Invite(server(rest)?, *name, *secret, squad, needs))
             }
             _ if rest.is_empty() => Ok(Code::Friend(*first)),
             _ => Err(BROKEN.into()),
@@ -188,7 +197,8 @@ mod tests {
     fn codes_survive_the_trip_and_damage_is_noticed() {
         let server = Server { address: "https://example.org".into(), fingerprint: [7; 32], pass: None };
         let private = Server { pass: Some([5; 16]), ..server.clone() };
-        for code in [Code::Server(server.clone()), Code::Invite(server.clone(), *b"K7M2Q", [9; 32], None), Code::Invite(server, *b"K7M2Q", [9; 32], Some(Team::Juliett)), Code::Server(private.clone()), Code::Invite(private.clone(), *b"K7M2Q", [9; 32], None), Code::Invite(private, *b"K7M2Q", [9; 32], Some(Team::Alpha)), Code::Friend([3; 32])] {
+        let plain = server.clone();
+        for code in [Code::Server(server.clone()), Code::Invite(server.clone(), *b"K7M2Q", [9; 32], None, Needs::default()), Code::Invite(server, *b"K7M2Q", [9; 32], Some(Team::Juliett), Needs::default()), Code::Server(private.clone()), Code::Invite(private.clone(), *b"K7M2Q", [9; 32], None, Needs::default()), Code::Invite(private.clone(), *b"K7M2Q", [9; 32], Some(Team::Alpha), Needs::default()), Code::Invite(private, *b"K7M2Q", [9; 32], None, Needs::PLACE_ONLY), Code::Invite(plain, *b"K7M2Q", [9; 32], Some(Team::Alpha), Needs::PLACE_ONLY), Code::Friend([3; 32])] {
             let text = code.write();
             assert!(Code::read(&format!("  {}\n {} ", &text[..20], &text[20..])).ok() == Some(Code::read(&text).ok().unwrap()));
             assert!(Code::read(&text).ok() == Some(code));

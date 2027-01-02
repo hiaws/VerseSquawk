@@ -1,12 +1,12 @@
 'use strict';
 // A wing is everybody who came in with one squad code, split up into squads. The names and the icons come from fixed
 // lists, the same as in src/model.rs and src/wing.rs. Nothing of this hides anything: it only decides what is in front.
-const TEAMS = ['alpha', 'bravo', 'charlie', 'delta', 'echo', 'foxtrot', 'golf', 'hotel', 'india', 'juliett'], teamName = (key) => key ? start(key) : 'No squad';
+const TEAMS = ['alpha', 'bravo', 'charlie', 'delta', 'echo', 'foxtrot', 'golf', 'hotel', 'india', 'juliett'], teamName = (key) => key ? start(key) : tr('No squad');
 const KINDS = {
-  mixed: { mixed: 'Mixed', light_fighters: 'Light fighters', heavy_fighters: 'Heavy fighters', bombers: 'Bombers', gunships: 'Gunships', capital: 'Capital ships' },
-  on_foot: { on_foot: 'On foot', vehicles: 'Vehicles', boarding: 'Boarding', snipers: 'Snipers', dropships: 'Dropships', turrets: 'Turrets' },
-  industry: { industry: 'Industry', mining: 'Mining', salvage: 'Salvage', cargo: 'Cargo', trading: 'Trading', exploring: 'Exploring' },
-  support: { support: 'Support', medical: 'Medical', repair: 'Repair, refuel', scouts: 'Scouts', escort: 'Escort', command: 'Command' }
+  mixed: { mixed: word('Mixed'), light_fighters: word('Light fighters'), heavy_fighters: word('Heavy fighters'), bombers: word('Bombers'), gunships: word('Gunships'), capital: word('Capital ships') },
+  on_foot: { on_foot: word('On foot'), vehicles: word('Vehicles'), boarding: word('Boarding'), snipers: word('Snipers'), dropships: word('Dropships'), turrets: word('Turrets') },
+  industry: { industry: word('Industry'), mining: word('Mining'), salvage: word('Salvage'), cargo: word('Cargo'), trading: word('Trading'), exploring: word('Exploring') },
+  support: { support: word('Support'), medical: word('Medical'), repair: word('Repair, refuel'), scouts: word('Scouts'), escort: word('Escort'), command: word('Command') }
 };
 const KIND = Object.assign({}, ...Object.values(KINDS));
 Object.assign(ICONS, {
@@ -19,10 +19,12 @@ Object.assign(ICONS, {
 
 // ---- who is where
 
-const signs = () => s.nets.tacnet?.icons ?? {}, sign = (key) => KIND[signs()[key]] ? signs()[key] : 'squad';
+const signs = () => s.nets.tacnet?.icons ?? {}, sign = (key) => KIND[signs()[key]] ? signs()[key] : 'squad', kindOf = (key) => sign(key) === 'squad' ? '' : tr(KIND[sign(key)]);
+// A word inside a sentence is small in English. In German it stays as it is.
+const low = (text) => lang === 'de' ? text : text.toLowerCase();
 const inTeam = (m) => m.group && TEAMS.includes(m.squad) ? m.squad : null, myTeam = () => TEAMS.includes(s.team) ? s.team : null;
 // It is a wing as soon as somebody is in a squad. Before that nothing of it shows.
-const wing = () => (runs(cols.tacnet) || s.demo) && (!!myTeam() || s.contacts.some(inTeam)), crew = () => wing() ? 'Wing' : 'Squad';
+const wing = () => (runs(cols.tacnet) || s.demo) && (!!myTeam() || s.contacts.some(inTeam)), crew = () => wing() ? tr('Wing') : tr('Squad');
 // Of those in other squads, the player needs less: who, where, and whether they are down. The condition of their ship is a click away.
 const brief = (m) => m.group && wing() && inTeam(m) !== myTeam();
 // The player's own squad comes first, and those without one last.
@@ -34,15 +36,15 @@ const opened = (g) => s.unfold.get(g.key) ?? g.mine, count = (g) => g.all.filter
 // What at least half of them have set as their status.
 function task(g) {
   const says = g.all.filter((m) => !m.lost).map((m) => plain(m.intent)?.activity).filter(Boolean), all = g.all.filter((m) => !m.lost).length, [what, n] = Object.entries(Object.groupBy(says, (one) => one)).map(([name, list]) => [name, list.length]).sort((a, b) => b[1] - a[1])[0] ?? [];
-  return what && n * 2 >= all ? DOES[what] : '';
+  return what && n * 2 >= all ? tr(DOES[what]) : '';
 }
 // The squads as rows of the list. Of one that is closed, only those who are down show.
 const teamRows = (all) => teams(all).flatMap((g) => [{ id: '#' + (g.key ?? ''), team: g }, ...(opened(g) ? g.all : g.all.filter(trouble))]);
 function drawTeam(r, g) {
-  const open = opened(g), down = g.all.filter(trouble).length, says = down ? `${down} ${down > 1 ? 'need' : 'needs'} help` : task(g) || KIND[signs()[g.key]] || '', key = JSON.stringify([g.key, g.mine, open, down, says, count(g), sign(g.key)]); if (r.key === key) return; r.key = key;
+  const open = opened(g), down = g.all.filter(trouble).length, says = down ? many(down, '{0} needs help', '{0} need help') : task(g) || kindOf(g.key), key = JSON.stringify([lang, g.key, g.mine, open, down, says, count(g), sign(g.key)]); if (r.key === key) return; r.key = key;
   const b = r.b ??= make('button', { type: 'button', className: 'team' }); if (b.parentNode !== r) r.replaceChildren(b); r.className = 'squad' + (g.mine ? ' mine' : '');
   b.ariaExpanded = open; b.onclick = () => { s.unfold.set(g.key, !open); Sound.play('relay', .4); render(); };
-  b.replaceChildren(g.key ? icon(sign(g.key)) : icon('none'), make('b', { textContent: teamName(g.key) }), make('span', { className: down ? 'bad' : '', textContent: says || (g.mine ? 'yours' : '') }), make('i', { textContent: count(g) })); b.title = `${teamName(g.key)}: ${count(g)} here${says ? `, ${says.toLowerCase()}` : ''}`;
+  b.replaceChildren(g.key ? icon(sign(g.key)) : icon('none'), make('b', { textContent: teamName(g.key) }), make('span', { className: down ? 'bad' : '', textContent: says || (g.mine ? tr('yours') : '') }), make('i', { textContent: count(g) })); b.title = says ? tr`${teamName(g.key)}: ${count(g)} here, ${low(says)}` : tr`${teamName(g.key)}: ${count(g)} here`;
 }
 
 // ---- the menu with all squads: to go into one, to put somebody into one, and to give one an icon
@@ -55,8 +57,8 @@ function openWing(from, who = null) {
 }
 function closeWing() { if ($('wing').hidden) return; const inside = $('wing').contains(document.activeElement); $('wing').hidden = true; if (box.from) { box.from.ariaExpanded = false; if (inside && box.from.isConnected) box.from.focus({ preventScroll: true }); } box.from = null; }
 function placeWing() {
-  if (!box.from) return; const e = $('wing'), at = box.from.getBoundingClientRect(), inside = (x, size, all) => Math.max(10, Math.min(x, all - size - 12)), head = $('home').querySelector('.head').getBoundingClientRect().top;
-  e.style.left = inside(at.left + at.width / 2 - e.offsetWidth / 2, e.offsetWidth, innerWidth) + 'px'; e.style.top = inside(Math.max(head, at.top - e.offsetHeight - 8), e.offsetHeight, innerHeight) + 'px';
+  if (!box.from) return; const e = $('wing'), at = box.from.getBoundingClientRect(), inside = (x, size, all) => Math.max(10, Math.min(x, all - size - 12)), home = s.screen === 'home', head = home ? $('home').querySelector('.head').getBoundingClientRect().top : 0;
+  e.style.left = inside(at.left + at.width / 2 - e.offsetWidth / 2, e.offsetWidth, innerWidth) + 'px'; e.style.top = inside(home ? Math.max(head, at.top - e.offsetHeight - 8) : at.bottom + 6, e.offsetHeight, innerHeight) + 'px';
 }
 function goInto(key) {
   Sound.play('relay', .6); const { who } = box; if (who) { assign([who.id], key); return closeWing(); }
@@ -69,25 +71,25 @@ function assign(ids, key) {
   const was = new Map(s.contacts.filter((m) => ids.includes(m.id)).map((m) => [m.id, inTeam(m)])); tell('move', { ids, squad: key }); const one = here, turn = s.turn = (s.turn ?? 0) + 1;
   setTimeout(() => within(one, () => {
     const stay = s.contacts.filter((m) => was.has(m.id) && !m.lost && inTeam(m) !== key && inTeam(m) === was.get(m.id)); if (!stay.length || s.turn !== turn) return;
-    say(`${listed(stay.slice(0, 2).map((m) => m.name).concat(stay.length > 2 ? `${stay.length - 2} more` : []))} did not move. They may have an older version.`, true);
+    say(tr`${listed(stay.slice(0, 2).map((m) => m.name).concat(stay.length > 2 ? tr`${stay.length - 2} more` : []))} did not move. They may have an older version.`, true);
   }), 6000);
 }
 function drawWing() {
   if ($('wing').hidden) return; const tac = cols.tacnet, who = box.who && s.contacts.find((m) => m.id === box.who.id && !m.lost);
-  if (!(live(tac) || s.demo) || s.screen !== 'home' || s.sheets.length || !box.from?.isConnected || box.who && !(who && mayMove())) return closeWing();
+  if (!(live(tac) || s.demo) || !['home', 'operation'].includes(s.screen) || s.sheets.length || !box.from?.isConnected || box.who && !(who && mayMove())) return closeWing();
   box.rows ??= [null, ...TEAMS].map((key) => {
     const mark = make('button', { type: 'button', className: 'key icon-key' }), go = make('button', { type: 'button', className: 'key go' }, make('b', { textContent: teamName(key) }), make('span'), make('i')), row = make('div', {}, mark, go);
     mark.onclick = () => { Sound.play('relay', .45); box.sign = box.sign === key ? null : key; box.group = Object.keys(KINDS).find((group) => signs()[key] in KINDS[group]) ?? 'mixed'; drawWing(); placeWing(); }; go.onclick = () => goInto(key); row.dataset.squad = key ?? 'none'; $('wing-rows').append(row); return { key, row, mark, go };
   });
-  const all = inColumn('tacnet'), now = who ? inTeam(who) : myTeam(); write($('wing-title'), who ? `Move ${who.name} to` : 'Your squad in the wing');
+  const all = inColumn('tacnet'), now = who ? inTeam(who) : myTeam(); write($('wing-title'), who ? tr`Move ${who.name} to` : tr('Your squad in the wing'));
   for (const { key, mark: m, go } of box.rows) {
-    const g = { key, mine: key === myTeam(), all: all.filter((one) => inTeam(one) === key) }, n = count(g); mark(m, key ? sign(key) : 'none'); m.disabled = !key || !!who || !maySign(key); m.ariaPressed = box.sign === key && !!key; m.ariaLabel = key ? `Icon of ${teamName(key)}: ${KIND[signs()[key]] ?? 'none'}` : ''; m.title = !key ? '' : m.disabled ? KIND[signs()[key]] ?? '' : `Choose an icon for ${teamName(key)}`;
-    go.ariaPressed = key === now; go.disabled = s.demo || !who && !!fixed(); write(go.children[1], task(g) || KIND[signs()[key]] || ''); write(go.children[2], n || '');
+    const g = { key, mine: key === myTeam(), all: all.filter((one) => inTeam(one) === key) }, n = count(g); mark(m, key ? sign(key) : 'none'); m.disabled = !key || !!who || !maySign(key); m.ariaPressed = box.sign === key && !!key; m.ariaLabel = key ? tr`Icon of ${teamName(key)}: ${kindOf(key) || tr('none')}` : ''; m.title = !key ? '' : m.disabled ? kindOf(key) : tr`Choose an icon for ${teamName(key)}`;
+    go.ariaPressed = key === now; go.disabled = s.demo || !who && !!fixed(); write(go.children[1], task(g) || kindOf(key)); write(go.children[2], n || '');
   }
   if (box.sign && !maySign(box.sign)) box.sign = null;
-  write($('wing-note'), who ? '' : s.demo ? 'Made-up players. Nobody can be moved.' : !who && fixed() ? 'You were just assigned. You can change it in a moment.' : s.nets.tacnet?.lead ? 'You lead, so you can set every icon.' : 'Everybody picks their own. The leader can assign others.'); $('wing-more').hidden = !!who || s.demo;
+  write($('wing-note'), who ? '' : s.demo ? tr('Made-up players. Nobody can be moved.') : !who && fixed() ? tr('You were just assigned. You can change it in a moment.') : s.nets.tacnet?.lead ? tr('You lead, so you can set every icon.') : tr('Everybody picks their own. The leader and officers can assign others.')); $('wing-more').hidden = !!who || !mayMove() || s.screen !== 'home';
   $('wing-wheel').toggleAttribute('hidden', !box.sign); if (!box.sign) return;
-  rings($('wing-wheel'), KINDS, KIND[signs()[box.sign]] ? signs()[box.sign] : null, box.group, 'No icon', (what) => {
+  rings($('wing-wheel'), KINDS, KIND[signs()[box.sign]] ? signs()[box.sign] : null, box.group, tr('No icon'), (what) => {
     const { icons = {} } = s.nets.tacnet ?? {}; if (what) box.group = Object.keys(KINDS).find((group) => what in KINDS[group]); if (what) icons[box.sign] = what; else delete icons[box.sign];
     tell('sign', { squad: box.sign, icon: what }); render();
   });
@@ -98,46 +100,26 @@ document.addEventListener('pointerdown', (e) => { if (!$('wing').contains(e.targ
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('wing').hidden) { e.preventDefault(); e.stopImmediatePropagation(); closeWing(); } }, true);
 addEventListener('resize', closeWing);
 // The program says it for the player: after an invite into a squad, in a new wing, or if who leads moves them.
-hear.team = (m) => { if (s.team === m.squad) return; s.team = m.squad; s.unfold.clear(); if (m.by) { s.fixed = performance.now() + 3000; const one = here; setTimeout(() => within(one, render), 3050); Sound.play('here', .8); say(m.squad ? `${m.by} assigned you to ${teamName(m.squad)}.` : `${m.by} took you out of your squad. You are still in the wing.`); } };
+hear.team = (m) => { if (s.team === m.squad) return; const by = m.by === 'The leader' ? said(m.by) : m.by; s.team = m.squad; s.unfold.clear(); if (m.by) { s.fixed = performance.now() + 3000; const one = here; setTimeout(() => within(one, render), 3050); Sound.play('here', .8); say(m.squad ? tr`${by} assigned you to ${teamName(m.squad)}.` : tr`${by} took you out of your squad. You are still in the wing.`); } };
 
-// ---- the wing manager: everybody at once. Who may assign ticks some of them and clicks a squad. All others go there themselves.
+// ---- who leads, or is an officer, selects some people and clicks a squad. This is the part that does it, the page is in operation.js
 
-const crowd = { ask: null, picked: new Set(), key: '', to: null, site: null };
-const manager = () => { closeWing(); Sound.play('relay', .5); crowd.picked.clear(); crowd.key = ''; crowd.site = here; sheet('wing-sheet'); };
-$('manage').onclick = $('wing-more').onclick = manager;
+const crowd = { ask: null, picked: new Set(), site: null };
 const tick = (ids, yes) => { for (const id of ids) yes ? crowd.picked.add(id) : crowd.picked.delete(id); Sound.play('relay', .3); render(); };
 function sendTo(key) {
-  Sound.play('relay', .6); if (!mayMove()) { joinTeam(key); return render(); }
-  const ids = [...crowd.picked]; if (ids.includes('me')) joinTeam(key); const others = ids.filter((id) => id !== 'me'); if (others.length) assign(others, key); crowd.picked.clear(); render();
+  Sound.play('relay', .6); const ids = [...crowd.picked]; if (ids.includes('me')) joinTeam(key); const others = ids.filter((id) => id !== 'me'); if (others.length) assign(others, key); crowd.picked.clear(); render();
 }
-// Asks once, about this one person. Another tick, or three seconds, and the question is gone.
+// Asks once, about this one person. Another choice, or three seconds, and the question is gone.
 const heir = () => { const [id, more] = crowd.picked; return id && id !== 'me' && !more ? id : null; };
-$('make-lead').onclick = () => {
+function makeLead() {
   const id = heir(), { ask } = crowd; if (!id) return; Sound.play('relay', .5); const now = performance.now();
   if (ask?.id !== id) { crowd.ask = { id, at: now }; setTimeout(() => { crowd.ask = null; render(); }, 3000); return render(); }
   if (now - ask.at < 400) return; crowd.ask = null; crowd.picked.clear(); tell('lead', { id }); render();
-};
-function drawManager() {
-  if (!s.sheets.includes('wing-sheet')) return; if (!live(cols.tacnet) || s.demo || crowd.site !== here) return shut('wing-sheet');
-  const may = mayMove(), lead = !!s.nets.tacnet?.lead, me = { id: 'me', name: s.callsign, squad: myTeam(), group: true, me: true, lead, assigns: may }, all = [me, ...inColumn('tacnet').filter((m) => !m.lost)], ids = new Set(all.map((m) => m.id)), full = all.filter((m) => m.assigns && !m.lead).length >= 10;
-  for (const id of crowd.picked) if (!may || !ids.has(id)) crowd.picked.delete(id);
-  write($('wing-says'), lead ? 'Tick people, then click a squad. “Can assign” lets others do this, too.' : may ? 'Tick people, then click a squad. The leader lets you do that.' : 'Click a squad to go into it. The leader, and those they allow, can assign others.');
-  const groups = [...TEAMS, null].map((key) => ({ key, all: all.filter((m) => (m.me ? m.squad : inTeam(m)) === key) })).filter((g) => g.all.length), place = (m) => m.me ? 'You' : [m.ship, near(m.place)].filter(Boolean).join(', ') || start(doing(m) || 'Sends only the callsign');
-  const key = JSON.stringify([groups.map((g) => [g.key, sign(g.key), g.all.map((m) => [m.id, m.name, m.lead, m.assigns, place(m)])]), may, lead, full, [...crowd.picked]]);
-  if (key !== crowd.key) {
-    crowd.key = key; const focus = $('wing-people').contains(document.activeElement) && document.activeElement.dataset.id, top = $('wing-people').scrollTop, box = (id, some, label) => { const e = make('input', { type: 'checkbox', checked: some.every((one) => crowd.picked.has(one)), ariaLabel: label }); e.dataset.id = id; e.indeterminate = !e.checked && some.some((one) => crowd.picked.has(one)); e.onchange = () => tick(some, e.checked); return e; };
-    $('wing-people').firstChild.replaceChildren(...groups.map((g) => make('section', {}, make(may ? 'label' : 'div', { className: 'team-head' }, ...(may ? [box(`all-${g.key}`, g.all.map((m) => m.id), `All of ${teamName(g.key)}`)] : []), g.key ? icon(sign(g.key)) : icon('none'), make('b', { textContent: teamName(g.key) }), make('i', { textContent: g.all.length })),
-      ...g.all.map((m) => { const row = make('div', { className: 'mate' }, make(may ? 'label' : 'div', {}, ...(may ? [box(m.id, [m.id], m.name)] : []), make('span', {}, make('b', { textContent: m.name }), make('small', { textContent: place(m) })))); if (m.lead) row.append(make('em', { textContent: 'Leader' })); else if (lead) { const b = make('button', { type: 'button', className: 'key', textContent: 'Can assign', ariaPressed: !!m.assigns, disabled: full && !m.assigns, title: full && !m.assigns ? 'Up to 10 people can have this' : '' }); b.dataset.id = `may-${m.id}`; b.onclick = () => { Sound.play('relay', .45); tell('allow', { id: m.id, yes: !m.assigns }); }; row.append(b); } else if (m.assigns) row.append(make('em', { textContent: 'Can assign' })); return row; }))));
-    $('wing-people').scrollTop = top; if (focus) [...$('wing-people').querySelectorAll('[data-id]')].find((e) => e.dataset.id === focus)?.focus({ preventScroll: true });
-  }
-  crowd.to ??= [...TEAMS, null].map((key) => { const b = make('button', { type: 'button', className: 'key' }, make('i'), make('span', { textContent: teamName(key) })); b.dataset.squad = key ?? 'none'; b.onclick = () => sendTo(key); $('wing-to').append(b); return { key, b }; });
-  const next = heir(), can = !!s.met?.hands_over, make_ = $('make-lead'); make_.hidden = !lead || !next; make_.disabled = !can; write(make_, !can ? 'Make leader: needs a newer server' : crowd.ask?.id === next ? 'Really hand it over?' : 'Make leader');
-  const n = crowd.picked.size, wait = fixed(), only = !may || n === 1 && crowd.picked.has('me');
-  write($('wing-to-says'), may && !n ? 'Nobody is ticked' : only ? wait ? `You were just assigned. You can change it in ${wait} s` : 'Go to' : `Assign ${several(n, 'person', 'people')} to`);
-  for (const { key, b } of crowd.to) { mark(b.firstElementChild, key ? sign(key) : 'none'); b.disabled = may && !n || only && !!wait; b.ariaPressed = !may && key === myTeam(); }
 }
 
 // ---- an invite right into a squad
 
-$('invite-into').replaceChildren(make('option', { value: '', textContent: 'No squad' }), ...TEAMS.map((key) => make('option', { value: key, textContent: teamName(key) })));
+$('invite-into').replaceChildren(make('option', { value: '', textContent: teamName(null) }), ...TEAMS.map((key) => make('option', { value: key, textContent: teamName(key) })));
+// The names of the squads stay, but "No squad" does not.
+AFRESH.push(() => { box.rows = null; $('wing-rows').replaceChildren(); write($('invite-into').firstChild, teamName(null)); });
 const inviteText = () => wing() && s.door?.into?.[$('invite-into').value] || s.door?.invite || '';

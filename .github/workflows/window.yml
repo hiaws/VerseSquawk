@@ -31,6 +31,7 @@ jobs:
           $key = "HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments"
           New-Item -Force $key | Out-Null
           Set-ItemProperty $key "verseband.exe" (python -c "import desktop; print(desktop.BROWSER)")
+          Set-ItemProperty $key "verseband-panel.exe" (python -c "import desktop; print(desktop.BROWSER)")
         env:
           PYTHONPATH: tests/window
       - name: Test

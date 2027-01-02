@@ -16,8 +16,8 @@ use crate::friends::{self, Circle, Friend, Identity};
 use crate::hands::{Lets, Outcome, Press, Right, Rights, Sent, Slip};
 use crate::knock::{self, Entrance, Knocking, Opening, Place, Secret, TRIES};
 use crate::link::{Failure, Link};
-use crate::model::{Beacon, Choice, Net, News, Team, Words};
-use crate::wing::{Kind, Signs};
+use crate::model::{Beacon, Choice, Needs, Net, News, Team, Words};
+use crate::wing::{Kind, Rally, Signs};
 use crate::pace::{Due, Pace, LOOK};
 use crate::relay::kind;
 use crate::overture::{self, Overtures, Wish};
@@ -57,8 +57,16 @@ const GRACE: Duration = Duration::from_secs(90);
 const PAST: Duration = Duration::from_secs(10);
 /// How often we ask again for a change that the server seems to hide from us.
 const BEHIND: Duration = Duration::from_secs(10);
+/// For so long somebody has just come into the squad. And so long their name may take.
+const ARRIVED: Duration = Duration::from_secs(300);
+const NAMELESS: Duration = Duration::from_secs(15);
 /// How long two nets may take to show that they belong to one player.
 const SETTLED: Duration = Duration::from_secs(5);
+/// How long the server has to close a squad before it is asked again.
+const CLOSES: Duration = Duration::from_secs(3);
+/// How it ends for whoever has closed the squad, and for the others.
+pub const CLOSED: &str = "You closed the squad for everybody.";
+pub const CLOSED_BY: &str = " closed the squad for everybody.";
 const OUT: &str = "You were removed from the squad: disconnected for too long, or a key change was missed. Join again with the code.";
 /// After so long without a connection we do not ask to be let back in, whatever happened to the server.
 const TOO_LATE: Duration = Duration::from_secs(900);
@@ -80,12 +88,16 @@ pub enum Event {
     /// What the server says about itself, each time before we are connected, or if one of us is too old for
     /// the other. None from a server that does not say it.
     Met(Option<fit::About>),
+    /// The squad requires something that the player has not agreed to. So we did not go in, and said nothing about them.
+    Needs(Needs),
     /// Connected to the server, whose certificate is the right one, and on the Tacnet in the squad.
     Ready,
     /// How others get into the squad now.
     Door { code: String, invite: String, closed: bool },
     /// Somebody came in with the code.
     Entered,
+    /// The same as soon as it is known who it is, and once more if somebody in the squad says that they have invited them.
+    Joined { who: Who, by: Option<Who> },
     /// Somebody tried a wrong code.
     Wrong,
     /// `id` is the temporary one, which the others and the server see.
@@ -135,6 +147,16 @@ pub enum Event {
     Pressed { name: String, press: Press, number: Option<u64> },
 }
 
+/// Somebody in the squad, for the log in the window.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Who {
+    You,
+    /// They do not transmit, or their name has not come.
+    Somebody,
+    /// The id of their contact, and the name that the screen shows.
+    One(Key, String),
+}
+
 /// What the player wants in between. Unlike `Orders`, it is lost if there is no connection.
 #[derive(Clone, Debug)]
 pub enum Act {
@@ -151,12 +173,18 @@ pub enum Act {
     Allow(Key, bool),
     /// Who leads hands that over to this member.
     Lead(Key),
+    /// Where everybody is to meet, by who leads or an officer: one of the known places, see `places::spot`.
+    Rally(Option<&'static str>),
+    /// Who leads closes the squad for everybody, and leaves it.
+    Close,
     /// The icon of a squad in the wing. Who leads can set all, and the others that of their own squad.
     Sign(Team, Option<Kind>),
     /// Press at the controls of this friend. Only the player's own click in the window makes one.
     Press { name: String, press: Press, at: Instant },
     /// To a stranger on All stations. The player has held a button for whatever tells them something.
     Overture(Key, Wish),
+    /// This stranger gets the squad's code, because the player has asked them. The id is the one on All stations.
+    Brings(Key),
     /// What became of a friend's press, for them to know.
     Handled { friend: Key, number: u64, outcome: Outcome },
 }
@@ -186,7 +214,7 @@ fn runtime() -> Result<tokio::runtime::Runtime, String> {
 pub fn run(plan: Plan, profile: &Profile, game: watch::Receiver<Game>, board: &Board, controls: Controls, tell: Tell) -> (Result<String, String>, Option<Den>) {
     let Controls { orders, acts, friends, terms, hands, den } = controls;
     let runtime = match runtime() { Ok(runtime) => runtime, Err(why) => return (Err(why), den) };
-    let state = api::Group { signs: Default::default(), movers: Vec::new(), net: plan.net, roster: Roster::default(), me: None, server: plan.server.address.clone(), connected: false, silent: 0, away: 0, session: None, lead: None, shard: None, place: None };
+    let state = api::Group { signs: Default::default(), movers: Vec::new(), rally: Rally::default(), needs: Needs::default(), net: plan.net, roster: Roster::default(), me: None, server: plan.server.address.clone(), connected: false, silent: 0, away: 0, session: None, lead: None, shard: None, place: None };
     let seat = board.seat(state);
     let mut off = orders.clone();
     let end = runtime.block_on(async {
@@ -336,6 +364,22 @@ struct Shown {
     package: Vec<u8>,
 }
 
+/// Somebody who has just come into the squad, until the log has all about it.
+struct Arrival {
+    id: Key,
+    at: Instant,
+    /// Who says that they have invited them.
+    by: Option<Key>,
+    told: bool,
+    told_by: bool,
+}
+
+impl Arrival {
+    fn new(id: Key) -> Arrival {
+        Arrival { id, at: Instant::now(), by: None, told: false, told_by: false }
+    }
+}
+
 /// Somebody at the door, whom we answer.
 struct Guest {
     opening: Opening,
@@ -381,9 +425,15 @@ pub struct Den {
     /// The icons of the squads in the wing, and whether the player has just changed one.
     signs: Signs,
     signed: bool,
-    /// Who may move others into squads apart from who leads, and when who leads says it again for those who came.
+    /// The officers: who may invite, move others into squads and set the rally point, apart from who leads.
     movers: Vec<Key>,
+    rally: Rally,
+    /// When who leads says both again for those who came.
     movers_due: Option<Instant>,
+    /// Who leads has said that they close the squad, or the player does.
+    closing: bool,
+    /// If it is the player: when the server is asked the next time.
+    closes: Option<Instant>,
     /// What the server wants to see if it was restarted. It says who is in the squad, and lets us back in.
     paper: Vec<u8>,
     /// Our own number when it came.
@@ -400,6 +450,9 @@ pub struct Den {
     ally: Ally,
     /// Somebody asks to be friends, but nothing they send has come yet, so the player could not see who it is.
     early: Option<(Key, Step, Instant)>,
+    /// Who came in the last minutes, also we ourselves, and the strangers whom we have given the code.
+    arrivals: Vec<Arrival>,
+    brings: Vec<(Key, Instant)>,
 }
 
 /// In three quarters of an hour to five quarters, so that not all do it at once.
@@ -412,7 +465,7 @@ impl Den {
         let now = Instant::now();
         Den {
             squad, name: place.squad, place, secrets, tried, tally: Tally::default(), tallied: now, repeated: now, correct: None, count, number: 0, inside: true, since: now, seats: HashMap::new(), heard: HashMap::new(), said: now,
-            guests: HashMap::new(), knocks: HashMap::new(), welcome: VecDeque::new(), pending: None, strays: HashMap::new(), lead: None, signs: Signs::default(), signed: false, movers: Vec::new(), movers_due: None, paper: Vec::new(), paper_count: 0, left: None, doubts: HashSet::new(), changed: None, renew: next_renewal(), behind: (0, None), ally: Ally::default(), early: None,
+            guests: HashMap::new(), knocks: HashMap::new(), welcome: VecDeque::new(), pending: None, strays: HashMap::new(), lead: None, signs: Signs::default(), signed: false, movers: Vec::new(), rally: Rally::default(), movers_due: None, closing: false, closes: None, paper: Vec::new(), paper_count: 0, left: None, doubts: HashSet::new(), changed: None, renew: next_renewal(), behind: (0, None), ally: Ally::default(), early: None, arrivals: Vec::new(), brings: Vec::new(),
         }
     }
 
@@ -429,7 +482,12 @@ impl Den {
         self.lead == Some(self.squad.me.id())
     }
 
-    /// Whether this member may put others into another squad.
+    /// What whoever leads has to say to those who come. Without it there is nothing to repeat.
+    fn has_news(&self) -> bool {
+        self.is_mine() && (!self.movers.is_empty() || self.rally != Rally::default())
+    }
+
+    /// Whether this member may put others into another squad, and set the rally point.
     fn may_move(&self, id: &Key) -> bool {
         self.lead == Some(*id) || self.movers.contains(id)
     }
@@ -520,7 +578,12 @@ impl Module {
                 return format!("{why} {NOTHING_SENT}");
             }
         }
-        lock(&self.state).connected = true;
+        {
+            let mut state = lock(&self.state);
+            state.connected = true;
+            // Also of a squad that the last module was in already.
+            if let Some(den) = &self.den { (state.signs, state.movers, state.rally, state.needs) = (den.signs, den.movers.clone(), den.rally, den.squad.needs().unwrap_or_default()) }
+        }
         (self.tell)(Event::Ready);
         self.show_door();
         self.tune().await;
@@ -570,6 +633,7 @@ impl Module {
         }
         self.tune().await;
         self.resume(link).await;
+        self.close(link).await?;
         // If it does not work, we try less often, so that a server that has just started is not overrun.
         if link.is_none() && self.opened.elapsed() >= HOUSE * (1 << self.tries.min(if self.full && self.on_air.is_none() { 4 } else { 2 })) {
             self.opened = Instant::now();
@@ -614,6 +678,7 @@ impl Module {
         self.send(link).await?;
         if self.shown.elapsed() >= SHOW {
             self.shown = Instant::now();
+            self.welcome(link).await;
             self.announce();
         }
         Ok(())
@@ -699,7 +764,7 @@ impl Module {
         match next(link).await? {
             (kind::FOUND, name) => {
                 let name: Name = name.try_into().map_err(|_| "The server made no sense.")?;
-                let squad = Squad::found(me).ok_or("The squad's key could not be made.")?;
+                let squad = Squad::requiring(me, self.plan.needs).ok_or("The squad's key could not be made.")?;
                 Ok(Den::new(squad, self.place(name), Secrets { version: 1, short: letters(), long: random() }, 0, 0))
             }
             (kind::FULL, _) => Err("The server is full.".into()),
@@ -721,6 +786,8 @@ impl Module {
                 (kind::NOBODY, _) => return Err(format!("Squad {} was not found on this server, or nobody in it is connected.", String::from_utf8_lossy(&name))),
                 (kind::FULL, _) => return Err("The squad is full, or too many people are joining. Try again in a moment.".into()),
                 (kind::ANSWER, Some((member, [knock::COME, point @ ..]))) if knocking.is_some() => {
+                    let (point, needs) = knock::needs(point);
+                    self.agreed_to(needs)?;
                     let shown = knocking.take().and_then(|knocking| knocking.show(member, point, &new.package));
                     let (keys, second) = shown.ok_or("Invalid answer from the squad.")?;
                     link.write(kind::KNOCK, &[&second]).await.map_err(gone)?;
@@ -734,11 +801,23 @@ impl Module {
                     let entrance = keys.enter(sealed).filter(|_| host == member);
                     let entered = entrance.and_then(|Entrance { welcome, secrets, tried, count }| Some((new.enter(&welcome, member)?, secrets, tried, count)));
                     let (squad, secrets, tried, count) = entered.ok_or("The squad's key did not fit. Try again.")?;
-                    return Ok(Den::new(squad, self.place(name), secrets, tried, count));
+                    // The server could have changed what was said at the door. This comes from the squad's own key.
+                    self.agreed_to(squad.needs())?;
+                    let mut den = Den::new(squad, self.place(name), secrets, tried, count);
+                    den.arrivals.push(Arrival::new(den.squad.me.id()));
+                    return Ok(den);
                 }
                 _ => {}
             }
         }
+    }
+
+    /// Nobody gets into a squad that requires more than they have agreed to. They are asked first, and then come again.
+    fn agreed_to(&self, needs: Option<Needs>) -> Result<(), String> {
+        let needs = needs.ok_or("This squad requires something that this version of Verseband does not know. Update it first.")?;
+        if needs.within(self.plan.needs) { return Ok(()) }
+        (self.tell)(Event::Needs(needs));
+        Err(format!("This squad requires every member to share: {}.", needs.text()))
     }
 
     /// Which room the others on a net for everybody are in, and with which word it is entered.
@@ -1143,7 +1222,7 @@ impl Module {
             let there = lock(&self.state).roster.members.contains_key(id);
             on_air.early.retain(|(from, ..)| from != id || !matches!(slip.note, overture::Note::Over));
             // They have only just come, and the player could not see who asks. The question waits for them.
-            if !there && on_air.early.len() < 16 && matches!(slip.note, overture::Note::Ask(_) | overture::Note::Promise(_) | overture::Note::Old(_) | overture::Note::Befriend(_) | overture::Note::Part(0, _)) {
+            if !there && on_air.early.len() < 16 && matches!(slip.note, overture::Note::Ask(_) | overture::Note::Promise(..) | overture::Note::Old(_) | overture::Note::Befriend(_) | overture::Note::Part(0, _)) {
                 on_air.early.push((*id, slip, Instant::now()));
                 return Ok(());
             }
@@ -1233,7 +1312,7 @@ impl Module {
             kind::LEAD => {
                 let before = den.lead.replace(*id);
                 // The server may have been restarted, or somebody has come. If nothing is new to it, it says nothing.
-                if den.is_mine() && !den.movers.is_empty() { den.movers_due.get_or_insert(Instant::now() + Duration::from_secs(1)); }
+                if den.has_news() { den.movers_due.get_or_insert(Instant::now() + Duration::from_secs(1)); }
                 lock(&self.state).lead = Some(*id);
                 if before.is_some_and(|before| before != *id) {
                     let mine = den.is_mine();
@@ -1254,9 +1333,12 @@ impl Module {
         let Some(den) = &mut self.den else { return Ok(()) };
         let me = den.squad.me.id();
         if whom.contains(&me) {
-            return Err(Trouble::End(format!("{name} removed you from the squad. The old code no longer works.")));
+            // Only who leads can close it, so that much is known even of somebody who did not transmit.
+            let closer = if name == "A member" { "The leader" } else { &name };
+            return Err(Trouble::End(if den.closing { format!("{closer}{CLOSED_BY}") } else { format!("{name} removed you from the squad. The old code no longer works.") }));
         }
         let ours = *who == me;
+        if ours && den.closing { return Err(Trouble::End(CLOSED.into())) }
         let who = if ours { "You".into() } else { name };
         for (id, whom) in whom.iter().zip(names) {
             if let Some(den) = &mut self.den {
@@ -1297,6 +1379,8 @@ impl Module {
         den.changed = Some(now);
         if ours { den.renew = next_renewal() }
         den.heard.extend(came.iter().map(|id| (*id, now)));
+        den.arrivals.retain(|known| !came.contains(&known.id) && !went.contains(&known.id));
+        den.arrivals.extend(came.iter().map(|id| Arrival::new(*id)));
         den.movers.retain(|id| !went.contains(id));
         for id in &went {
             den.strays.remove(id);
@@ -1335,7 +1419,7 @@ impl Module {
 
     fn show_door(&self) {
         let Some(den) = &self.den else { return };
-        let invite = Code::Invite(self.plan.server.clone(), den.name, den.secrets.long, None).write();
+        let invite = Code::Invite(self.plan.server.clone(), den.name, den.secrets.long, None, den.squad.needs().unwrap_or_default()).write();
         (self.tell)(Event::Door { code: short_text(&den.name, &den.secrets.short), invite, closed: den.tried >= TRIES });
     }
 
@@ -1390,6 +1474,7 @@ impl Module {
             let me = den.squad.me.id();
             let Some((opening, point)) = Opening::answer(&den.place, &me, id, &den.secrets, body) else { return self.reply(link, id, knock::WRONG, &[]).await };
             den.guests.insert(*id, Guest { opening, since: Instant::now() });
+            let point = knock::and_needs(point, den.squad.needs().unwrap_or_default());
             if short == Some(true) {
                 // First it counts, so that nobody gets more guesses by trying at many members at once.
                 self.count(1);
@@ -1486,6 +1571,41 @@ impl Module {
         self.change(link).await;
     }
 
+    /// Says who came in, and who has invited them. The squad hears that from whoever did it. Who came with a code that
+    /// somebody passed on has nobody, as no program knows that.
+    async fn welcome(&mut self, link: &mut Line) {
+        let Some(den) = self.den.as_mut().filter(|den| den.inside && link.is_some()) else { return };
+        den.arrivals.retain(|one| one.at.elapsed() < ARRIVED);
+        den.brings.retain(|(_, at)| at.elapsed() < ARRIVED);
+        if self.on_air.is_none() || den.arrivals.iter().all(|one| one.told && (one.told_by || one.by.is_none() && den.brings.is_empty())) { return }
+        let me = den.squad.me.id();
+        let mut brought = Vec::new();
+        {
+            let state = lock(&self.state);
+            for one in den.arrivals.iter_mut().filter(|one| one.by.is_none() && one.id != me) {
+                // Their two ids are theirs for sure: they have signed for it.
+                let also = state.roster.members.get(&one.id).and_then(|member| member.also);
+                let Some(at) = den.brings.iter().position(|(id, _)| also == Some(*id)) else { continue };
+                den.brings.remove(at);
+                one.by = Some(me);
+                brought.push(one.id);
+            }
+        }
+        let person = |id: &Key, since: Instant| if *id == me { Some(Who::You) } else {
+            self.board.person(id).map(|(id, name)| Who::One(id, name)).or_else(|| (since.elapsed() >= NAMELESS).then_some(Who::Somebody))
+        };
+        let mut news = Vec::new();
+        for one in den.arrivals.iter_mut().filter(|one| !one.told || one.by.is_some() && !one.told_by) {
+            let Some(who) = person(&one.id, one.at) else { continue };
+            let by = one.by.and_then(|by| person(&by, one.at));
+            if one.told && by.is_none() { continue }
+            (one.told, one.told_by) = (true, by.is_some());
+            news.push(Event::Joined { who, by });
+        }
+        news.into_iter().for_each(|event| (self.tell)(event));
+        for who in brought { self.talk(link, Talk::Brought { who }).await }
+    }
+
     /// Who may move others now. The player hears of it if it is about them.
     fn movers(&mut self, movers: Vec<Key>) {
         let Some(den) = &mut self.den else { return };
@@ -1494,7 +1614,7 @@ impl Module {
         let (before, now, mine) = (den.movers.contains(&me), movers.contains(&me), den.is_mine());
         den.movers = movers.clone();
         lock(&self.state).movers = movers;
-        if before != now && !mine { (self.tell)(Event::Note(if now { "You can assign others to squads now.".into() } else { "You can no longer assign others to squads.".into() })) }
+        if before != now && !mine { (self.tell)(Event::Note(if now { "You are an officer now. You can invite strangers, assign others to squads and set the rally point.".into() } else { "You are no longer an officer.".into() })) }
         (self.tell)(Event::Group(self.board.snapshot()));
     }
 
@@ -1505,6 +1625,20 @@ impl Module {
         let me = den.squad.me.id();
         self.talk(link, Talk::Movers { of }).await;
         self.line_up(link, me).await;
+        self.tell_rally(link).await;
+    }
+
+    async fn tell_rally(&mut self, link: &mut Line) {
+        let Some(rally) = self.den.as_ref().map(|den| den.rally).filter(|rally| *rally != Rally::default()) else { return };
+        self.talk(link, Talk::Rally { version: rally.version(), at: rally.at().map(str::to_string) }).await;
+    }
+
+    fn rally(&mut self, by: &str) {
+        let Some(den) = &self.den else { return };
+        lock(&self.state).rally = den.rally;
+        let place = den.rally.at().and_then(|at| at.split_once(',')).map(|(_, name)| name);
+        (self.tell)(Event::Note(match place { Some(place) => format!("{by} set the rally point: {place}."), None => format!("{by} removed the rally point.") }));
+        (self.tell)(Event::Group(self.board.snapshot()));
     }
 
     /// Tells the server who leads from now on, and who comes next: those who may put others into squads.
@@ -1531,7 +1665,7 @@ impl Module {
             }
             Talk::Alive => {}
             Talk::Hello => {
-                if den.is_mine() && !den.movers.is_empty() { den.movers_due.get_or_insert(Instant::now() + Duration::from_secs(1)); }
+                if den.has_news() { den.movers_due.get_or_insert(Instant::now() + Duration::from_secs(1)); }
                 if let Some(on_air) = &mut self.on_air { on_air.pace.greet(soon(den.seats.len())) }
             }
             // What was said before the last change is about the code before it.
@@ -1557,9 +1691,22 @@ impl Module {
                 let of = of.iter().take(squad::MOVERS).filter_map(|id| BASE64URL_NOPAD.decode(id.as_bytes()).ok()?.try_into().ok()).collect();
                 self.movers(of);
             },
+            Talk::Rally { version, at } => if den.may_move(from) {
+                let Some(rally) = Rally::read(version, at.as_deref()) else { return };
+                let before = den.rally.at();
+                if den.rally.hear(rally) && before != den.rally.at() {
+                    let by = self.name(from).unwrap_or_else(|| "The leader".into());
+                    self.rally(&by);
+                }
+            },
+            Talk::Closing => if den.lead == Some(*from) { den.closing = true },
             Talk::Move { to, squad } => if den.may_move(from) && to.contains(&squad::short(&den.squad.me.id())) {
                 let by = self.name(from).unwrap_or_else(|| "The leader".into());
                 (self.tell)(Event::Moved { squad, by });
+            },
+            // Only about somebody who has just come, and the first one counts.
+            Talk::Brought { who } => if who != *from {
+                if let Some(one) = den.arrivals.iter_mut().find(|one| one.id == who && one.by.is_none()) { one.by = Some(*from) }
             },
             Talk::Ally { to, step } => {
                 let me = den.squad.me.id();
@@ -1659,6 +1806,8 @@ impl Module {
             _ => {}
         }
         let Some(den) = &mut self.den else { return };
+        // `close` does it, as soon as there is a connection and the server has said who leads.
+        if matches!(act, Act::Close) && (den.is_mine() || den.lead.is_none()) { (den.closing, den.closes) = (true, Some(Instant::now())) }
         if link.is_none() || !den.inside { return }
         match act {
             Act::NewCode => {
@@ -1690,6 +1839,12 @@ impl Module {
                 }
             }
             Act::Lead(id) => self.line_up(link, id).await,
+            Act::Rally(at) => if den.may_move(&den.squad.me.id()) && den.rally.at() != at {
+                den.rally.set(at);
+                self.rally("You");
+                self.tell_rally(link).await;
+            },
+            Act::Brings(id) => den.brings.push((id, Instant::now())),
             Act::Allow(id, yes) => if den.is_mine() && id != den.squad.me.id() && den.squad.members().contains(&id) {
                 let mut movers: Vec<Key> = den.movers.iter().filter(|known| **known != id).copied().collect();
                 if yes && movers.len() < squad::MOVERS { movers.push(id) }
@@ -1706,7 +1861,7 @@ impl Module {
                 let (steps, sight) = den.ally.answer(mine, &id, yes && why.is_none(), number.as_deref());
                 self.said(link, id, (steps, why.map(Sight::Over).or(sight))).await;
             }
-            Act::Press { .. } | Act::Handled { .. } | Act::Overture(..) => {} // see above
+            Act::Press { .. } | Act::Handled { .. } | Act::Overture(..) | Act::Close => {} // see above
         }
     }
 
@@ -1714,6 +1869,25 @@ impl Module {
     async fn take_out(&mut self, link: &mut Line, ids: &[Key]) {
         let Some(open) = link.as_mut().filter(|_| !ids.is_empty() && self.den.as_ref().is_some_and(|den| den.inside && den.is_mine())) else { return };
         if open.write(kind::TAKE, &[ids.as_flattened()]).await.is_err() { self.lost(link) }
+    }
+
+    /// Closes the squad if the player wants that. The connection can end at any moment, and the order with it. So it is
+    /// said again until nobody else has a place any more.
+    async fn close(&mut self, link: &mut Line) -> Result<(), String> {
+        let now = Instant::now();
+        let Some(den) = self.den.as_mut().filter(|den| den.inside && den.lead.is_some() && den.closes.is_some_and(|at| at <= now)) else { return Ok(()) };
+        if !den.is_mine() {
+            (den.closing, den.closes) = (false, None);
+            return Ok(());
+        }
+        let me = den.squad.me.id();
+        // Right after we came in, the server has not told us yet who else is there.
+        if den.since.elapsed() >= Duration::from_secs(1) && den.seats.keys().all(|id| *id == me) { return Err(CLOSED.into()) }
+        den.closes = Some(now + CLOSES);
+        let others: Vec<Key> = den.squad.members().into_iter().chain(den.seats.keys().copied()).filter(|id| *id != me).collect::<HashSet<_>>().into_iter().collect();
+        self.talk(link, Talk::Closing).await;
+        self.take_out(link, &others).await;
+        Ok(())
     }
 
     async fn said(&mut self, link: &mut Line, with: Key, (steps, sight): (Vec<Step>, Option<Sight>)) {
@@ -1851,18 +2025,26 @@ impl Module {
     fn overture(&mut self, id: Key, step: overture::Step) {
         use overture::Step::*;
         self.pending.retain(|one| *one != id);
-        if matches!(step, Asked | Wants(_) | Invites(_) | Said | Compare(..) | Waiting | Agreed(_)) { self.pending.push(id) }
+        if matches!(step, Asked | Wants(..) | Invites(..) | Said | Compare(..) | Waiting | Agreed(_)) { self.pending.push(id) }
         (self.tell)(Event::Overture { id, name: self.name(&id).unwrap_or_default(), step });
     }
 
-    async fn overtured(&mut self, link: &mut Line, id: Key, (slips, step): overture::Done) {
-        for slip in slips {
-            if !self.slip(link, &id, &slip).await {
-                if let Some(on_air) = &mut self.on_air { on_air.overtures.left(&id); }
-                return self.overture(id, overture::Step::Over("They were not reached."));
+    async fn overtured(&mut self, link: &mut Line, id: Key, mut done: overture::Done) {
+        loop {
+            let (slips, step) = done;
+            for slip in slips {
+                if !self.slip(link, &id, &slip).await {
+                    if let Some(on_air) = &mut self.on_air { on_air.overtures.left(&id); }
+                    return self.overture(id, overture::Step::Over("They were not reached."));
+                }
             }
+            let Some(step) = step else { return };
+            // Nobody has to compare it for a squad. 0.10.0 to 0.10.2 still ask for it, so the number is said for us.
+            let number = if let overture::Step::Compare(_, number) = &step { Some(number.clone()) } else { None };
+            self.overture(id, step);
+            let (Some(number), Some(on_air)) = (number, &mut self.on_air) else { return };
+            done = on_air.overtures.wish(&on_air.session.id(), id, overture::Wish::Same(number), None, time_ms(), Instant::now());
         }
-        if let Some(step) = step { self.overture(id, step) }
     }
 
     fn ally_gone(&mut self, id: &Key) {

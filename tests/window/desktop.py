@@ -17,7 +17,7 @@ kernel.CloseHandle.argtypes = [w.HANDLE]
 
 # What the browser part of the window is started with. A window that lies behind others would else rest.
 BROWSER = (
-    "--remote-debugging-port=0 --mute-audio --disable-features=CalculateNativeWinOcclusion "
+    "--remote-debugging-port=0 --mute-audio --lang=en-US --disable-features=CalculateNativeWinOcclusion "
     "--disable-backgrounding-occluded-windows --disable-renderer-backgrounding"
 )
 

@@ -263,7 +263,7 @@ def game_folder(at, log):
     (at / "Game.log").write_bytes(log.encode())
 
 
-def win(n, home=None, line=None, gport=None, program=None, more=()):
+def win(n, home=None, line=None, gport=None, program=None, more=(), env={}):
     """The window of player n, with its size set, so that the screen of this computer does not matter."""
     folder, home = T / f"g{n}", T / (home or f"h{n}")
     if not folder.exists():
@@ -273,8 +273,8 @@ def win(n, home=None, line=None, gport=None, program=None, more=()):
     browser = home / "window/EBWebView"
     poll(lambda: not (browser / "lockfile").exists(), 10)
     (browser / "DevToolsActivePort").unlink(missing_ok=True)
-    env = {**os.environ, "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": desktop.BROWSER}
-    options = ["--no-update-check", "--home", home, "--api-port", api_port(n), "--game", folder, "--game-port", gport or G, *more]
+    env = {**os.environ, "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": desktop.BROWSER, **env}
+    options = ["--no-update-check", "--home", home, *([] if "--no-api" in more else ["--api-port", api_port(n)]), "--game", folder, "--game-port", gport or G, *more]
     says = T / f"window{n}.txt"
     with open(says, "wb") as out:
         p = subprocess.Popen([str(one) for one in (program or WINDOW, *options)], env=env, stderr=out)

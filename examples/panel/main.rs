@@ -1,13 +1,14 @@
-//! A panel with everybody who is online, as an example of an app that uses Verseband's API. It stands alone, or
+//! The panel that comes with Verseband: everybody who is online. It is also an example of an app that uses the API. It stands alone, or
 //! snaps to the window of another program and moves with it. That program is not changed: we only look where its
 //! window is, and it does not notice.
 //!
-//! Verseband can start it, under Settings > Apps. Then it gets a key through its standard input, see `listen`.
+//! Verseband starts it with the button beside the uplink. Then it gets a key through its standard input, see `listen`.
 //!
 //! From here comes the overlay over the game, too, see `overlay`.
 //!
 //! This file does what a web page cannot: it asks the API, keeps the key and places the window. What the panel looks
-//! like is in `page`. Those files lie next to the program, so you can change them without Rust.
+//! like is in `page`. Those files are built in. With a folder `page` next to the program, it takes them from there, so
+//! you can change them without Rust.
 //!
 //!   cargo run --release --example verseband-panel
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -94,12 +95,14 @@ fn main() {
     let mut snap = Snap::new(partner, window.hwnd() as Handle);
     follow(events.create_proxy());
     let (mut over, for_overlay, own) = (None::<Overlay>, events.create_proxy(), window.id());
-    let (mut people, mut awake) = (json!({ "is": "closed" }), true);
+    let (mut people, mut awake, mut told) = (json!({ "is": "closed" }), true, false);
 
     events.run(move |event, here, flow| {
         *flow = ControlFlow::Wait;
         // Minimised or hidden, the page draws nothing.
-        let seen = ask.is_some() || is_shown(window.hwnd() as Handle);
+        let shown = is_shown(window.hwnd() as Handle);
+        if started && shown != std::mem::replace(&mut told, shown) { let _ = writeln!(std::io::stdout(), "{}", if shown { "shown" } else { "hidden" }); }
+        let seen = ask.is_some() || shown;
         if seen != std::mem::replace(&mut awake, seen) { let _ = page.set_visible(seen); }
         let say = |message: Value| drop(page.evaluate_script(&format!("receive({message})")));
         match event {
@@ -123,10 +126,13 @@ fn main() {
                 if let Some(over) = &mut over { over.place() }
             }
             Event::UserEvent(News::Front) => {
-                window.set_minimized(false);
+                if window.is_minimized() { window.set_minimized(false) }
+                snap.come_back();
                 window.set_visible(true);
+                if let Some(state) = snap.update(&window) { say(state) }
                 window.set_focus();
             }
+            Event::UserEvent(News::Away) => snap.go_away(),
             Event::UserEvent(News::End) => *flow = ControlFlow::Exit,
             Event::UserEvent(News::Overlay(wish)) => if let Some(over) = &mut over { over.hear(wish, &people) },
             Event::UserEvent(News::Wish(wish)) => match wish {
@@ -175,6 +181,8 @@ enum News {
     Overlay(overlay::Wish),
     /// Verseband wants the panel in front.
     Front,
+    /// And now hidden. The overlay stays.
+    Away,
     /// Verseband was closed.
     End,
 }
@@ -214,7 +222,7 @@ fn on_a_screen(window: &Window, at: &Place) -> bool {
 const HOME: &str = "http://panel.localhost/";
 /// The page loads its own files and nothing else, so that nothing that other people send can do any harm.
 const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'";
-const FILES: [(&str, &[u8]); 16] = [
+const FILES: [(&str, &[u8]); 15] = [
     ("index.html", include_bytes!("page/index.html")),
     ("panel.css", include_bytes!("page/panel.css")),
     ("panel.js", include_bytes!("page/panel.js")),
@@ -222,7 +230,6 @@ const FILES: [(&str, &[u8]); 16] = [
     ("overlay.css", include_bytes!("page/overlay.css")),
     ("overlay.js", include_bytes!("page/overlay.js")),
     ("ships.js", include_bytes!("page/ships.js")),
-    ("ships/shapes.js", include_bytes!("page/ships/shapes.js")),
     ("stage.js", include_bytes!("page/stage.js")),
     ("map.js", include_bytes!("page/map.js")),
     ("places.js", include_bytes!("page/places.js")),
@@ -233,13 +240,16 @@ const FILES: [(&str, &[u8]); 16] = [
     ("oxanium.woff2", include_bytes!("page/oxanium.woff2")),
 ];
 
-/// From the folder `page` next to the program, where everybody can change them. Else as they were built in.
+/// From `page/ships`, listed by build.rs.
+const SHIPS: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/ships.rs"));
+
+/// From the folder `page` next to the program, if somebody has put one there. Else as they were built in.
 fn serve(request: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
     let name = match request.uri().path().trim_start_matches('/') { "" => "index.html", name => name };
     // Drawings of ships may lie in a folder of their own.
     let plain = !name.strip_prefix("ships/").unwrap_or(name).contains(['/', '\\', ':', '%']) && !name.starts_with('.') && !name.contains("..");
     let own = std::env::current_exe().ok().and_then(|program| Some(program.parent()?.join("page").join(name))).filter(|_| plain);
-    let file = own.and_then(|own| std::fs::read(own).ok()).map(Cow::Owned).or_else(|| FILES.iter().find(|(built_in, _)| *built_in == name).map(|(_, file)| Cow::Borrowed(*file)));
+    let file = own.and_then(|own| std::fs::read(own).ok()).map(Cow::Owned).or_else(|| FILES.iter().chain(SHIPS).find(|(built_in, _)| *built_in == name).map(|(_, file)| Cow::Borrowed(*file)));
     let kind = match name.rsplit('.').next() {
         Some("html") => "text/html; charset=utf-8",
         Some("css") => "text/css; charset=utf-8",
@@ -261,13 +271,18 @@ fn serve(request: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
 // ---- the API
 
 /// Verseband starts an app with `--key-from-stdin`. The first line is a key for as long as the app runs. It can only
-/// read. Then comes `show` whenever the player wants to see the app, and the end when Verseband was closed.
+/// read. Then comes `show` or `hide` whenever the player wants to see the app or not, and the end when Verseband was
+/// closed. The app answers with `shown` and `hidden` whenever that changes, so that the button in Verseband is right.
 fn listen(to: EventLoopProxy<News>) -> Option<String> {
     let mut lines = std::io::BufRead::lines(std::io::BufReader::new(std::io::stdin()));
     let key = lines.next()?.ok().map(|line| line.trim().to_string()).filter(|key| !key.is_empty());
     std::thread::spawn(move || {
         for line in lines.map_while(Result::ok) {
-            if line.trim() == "show" { let _ = to.send_event(News::Front); }
+            match line.trim() {
+                "show" => drop(to.send_event(News::Front)),
+                "hide" => drop(to.send_event(News::Away)),
+                _ => {}
+            }
         }
         let _ = to.send_event(News::End);
     });
@@ -554,13 +569,15 @@ struct Snap {
     said: Option<(bool, &'static str)>,
     /// With the other window, while that is minimised.
     hidden: bool,
+    /// The player has hidden it in Verseband. Until they want it back, it goes nowhere.
+    away: bool,
     /// Where the panel was before.
     before: Option<(PhysicalPosition<i32>, PhysicalSize<u32>)>,
 }
 
 impl Snap {
     fn new((program, name): (String, String), own: Handle) -> Snap {
-        Snap { program, name, own, on: false, side: Side::Auto, pin: false, open: false, found: None, form: "free", said: None, hidden: false, before: None }
+        Snap { program, name, own, on: false, side: Side::Auto, pin: false, open: false, found: None, form: "free", said: None, hidden: false, away: false, before: None }
     }
 
     fn is_free(&self) -> bool {
@@ -573,6 +590,7 @@ impl Snap {
 
     /// Looks where the other window is and goes there. Says so if the page has to know.
     fn update(&mut self, window: &Window) -> Option<Value> {
+        if self.away { return None }
         // The same one for as long as it is there, also while it is minimised.
         if !self.found.is_some_and(|found| unsafe { IsWindow(found) } != 0) { self.found = find(&self.program) }
         match self.found.filter(|_| self.on) {
@@ -581,6 +599,18 @@ impl Snap {
         }
         let now = Some((self.found.is_some(), self.form));
         (std::mem::replace(&mut self.said, now) != now).then(|| self.state())
+    }
+
+    fn go_away(&mut self) {
+        self.away = true;
+        put(self.own, std::ptr::null_mut(), Rect::default(), KEEP_ORDER | KEEP_PLACE | QUIET | HIDE);
+    }
+
+    fn come_back(&mut self) {
+        if !std::mem::take(&mut self.away) { return }
+        // At another window, it may not come back to the taskbar.
+        self.hidden = !self.is_free();
+        put(self.own, std::ptr::null_mut(), Rect::default(), KEEP_ORDER | KEEP_PLACE | QUIET | SHOW);
     }
 
     fn stick(&mut self, window: &Window, other: Handle) {
@@ -692,7 +722,7 @@ mod tests {
     #[test]
     fn the_page_has_only_its_own_files() {
         let get = |path: &str| serve(&Request::builder().uri(format!("http://panel.localhost{path}")).body(Vec::new()).unwrap()).status().as_u16();
-        assert_eq!(["/", "/panel.js", "/oxanium.woff2"].map(get), [200; 3]);
+        assert_eq!(["/", "/panel.js", "/oxanium.woff2", "/ships/shapes.js", "/ships/aegis-gladius.js"].map(get), [200; 5]);
         assert_eq!(["/no.js", "/../main.rs", "/..%5Cmain.rs", "/C:/Windows/win.ini", "/.git", "/ships/no.js", "/ships/../panel.js", "/ships//panel.js", "/ships/C:panel.js"].map(get), [404; 9]);
     }
 }

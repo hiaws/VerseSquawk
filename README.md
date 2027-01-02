@@ -15,23 +15,31 @@ Verseband reads Star Citizen's own telemetry and shows your friends and your squ
 
 *The window on air, with invented players.*
 
+![The page Operation. At the top, everybody in your own squad. Below it, who needs help in the whole wing, and a card for each other squad with where its people are.](docs/images/operation.png)
+
+*A large squad on the page Operation.*
+
 ## What it does
 
 - **Three groups, one window.** Friends, your squad and strangers on the same server. For each you choose what they get, in one table.
 - **See who is there.** Ship, health, hull, shields, alerts and the place, as far as they share it. Who needs help is red and comes first. Who is on another shard is greyed and marked *Different shard*.
 - **See how far they are.** For who shares the place, is on your shard and in your system: *31.9 Gm*, *69 Mm*, or *Near* below 1 Mm (1,000 km). It is the distance between the two places, so not exact. Your own program works it out, and apps get it too.
 - **Join a squad with a short code.** Read out something like `K7M2Q-83TF`, and they are in. They need the server's code too, but only once.
-- **Split up a large squad.** Up to 100 people with one code can go into squads of their own, Alpha to Juliett. Yours is open with everything, the others are one line each. Who leads, and whoever they let, can put people into a squad.
+- **Split up a large squad.** Up to 100 people with one code can go into squads of their own, Alpha to Juliett. Yours is open with everything, the others are one line each.
+- **Run a whole operation.** The page *Operation* keeps your squad on top and shows who needs help, who has arrived at the rally point and who is on the way. The leader and the officers they choose set the rally point and put people into squads.
+- **Agree on what a squad shares.** Whoever starts a squad can require ship, condition, place or status from everybody in it. You see that before you join, and it never changes later.
 - **Find your friends.** Friends see each other on any server they share, without a squad code. For each one you can choose something else, up to everything the game says about you.
 - **Know what you send.** Green means that somebody can see it now. *Read all* has the exact list.
 - **Say what you are up to.** *Looking for group: Mining*, *Can help: Medical*. You choose from a list, and who sees it. Nobody can write texts with it.
 - **Change it while it runs.** What you switch off stops at once. What you switch on waits for one click on *Refresh uplink*.
 - **Pick up where you left off.** At the next start, one hold brings back what you last had on air.
 - **Be on several servers.** Up to 5 at once, such as your org's and a friend's. Each gets a name from you and choices of its own. You are in one squad at a time.
+- **See everybody at a glance.** *Panel*, beside the uplink, opens a [window for your second screen](examples/README.md): ships with hull and shields, who needs help, and a map. It also has a small overlay for the game.
 - **Ask your AI.** "Who in my squad needs help?" An AI app on your computer, such as Claude, can see who is online through a built-in MCP server. It usually sends what it reads to its provider, so connecting one is up to you.
-- **Build on it.** A read-only API, always open on your own computer, offers your contacts in the shape of the game's telemetry. A demo mode fills it with as many made-up players as you like, so you can test an overlay alone. A mirror at the same address passes on your own telemetry and the game's actions unchanged, so tools made for the game work with it as they are. With the game's passphrase they get only that, and nobody else's data. A [panel for your second screen, with an overlay](examples/README.md), shows how: get it with a click under *Settings > Apps*. You can change its look without programming tools.
+- **Build on it.** A read-only API, always open on your own computer, offers your contacts in the shape of the game's telemetry. *Settings > API guide* gets you started with examples to copy. A demo mode fills it with as many made-up players as you like, so you can test an overlay alone. A mirror at the same address passes on your own telemetry and the game's actions unchanged, so tools made for the game work with it as they are. With the game's passphrase they get only that, and nobody else's data. The panel is made with it, and you can [change its look](examples/README.md#make-it-yours) without programming tools.
 - **Switch it from elsewhere.** If you allow it, apps on your computer, such as one for a Stream Deck, can stop your uplink and restart what you started yourself.
-- **Stay up to date.** Client and server tell you about a new version, and install it when you say so.
+- **In English or German.** Two letters at the top switch the language.
+- **Stay up to date.** The client tells you about a new version, and installs it when you say so. A server does it by itself, unless you switch that off.
 
 From the game it reads only the telemetry, the passphrase for it from the game's settings, and the shard from the game's log, and there also whether your helmet is on, but only while you give that to a friend. It never presses anything in the game by itself. Apps on your computer can use the game's actions through the mirror, if you have switched these on in the game.
 
@@ -45,7 +53,7 @@ From the game it reads only the telemetry, the passphrase for it from the game's
 
 All of them also see whether you are on their shard, but not which one it is. Verseband looks it up in the game's log. The ID itself never leaves your computer, only a mark made from it. In the menu you are on no shard.
 
-**A squad with a stranger:** click their name, then *Form a squad*. They see your in-game name first, and you see theirs once they accept. If they have a squad already, they can invite you into it instead. Both of you hold a button for it. Then you compare six digits, by voice or in the game's chat, and the squad code goes over by itself.
+**A squad with a stranger:** click their name, then *Invite to squad*. They see your in-game name first, and you see theirs once they accept. If they have a squad already, they can invite you into it instead. Both of you hold a button for it, and the squad code goes over by itself.
 
 Inside, these are three separate connections: IFF, Tacnet and All stations. The API, the terminal client and the rest of this page call them that.
 
@@ -118,7 +126,7 @@ A CDN or proxy sees internet addresses, times and amounts of data.
 - **Your shard can be guessed.** Whoever sees you and tries out all shard IDs, slowly on purpose, can find out which one you are on. A changed program can also claim to be on another one.
 - A dishonest server could put its own keys in the place of the listeners' on All stations, and read along unseen.
 - **Anybody can take any callsign.** Verseband marks copies of your friends' and your squad's callsigns, but only friends are really recognised.
-- **In-game names cannot be verified,** also when a stranger asks you for a squad. A dishonest server can stand between the two of you and read both names. It gets no squad code if you really compare the number.
+- **In-game names can be spoofed,** also when a stranger asks you for a squad. A dishonest server can stand between the two of you and read both names. It can also take the squad code and join. So invite strangers only on servers whose owner you trust. With friends, a number that you both compare rules that out.
 - **Every member of a squad can let others in,** and pass the code on. Only who leads it can take others out. The server says who that is, so a dishonest one could name somebody else, or shut members out by itself. It still cannot read anything or let anybody in.
 - A dishonest server can hold messages back. If that begins while you are connected, the window says *Delayed*. If it does so from the first message on, news that are up to 2 minutes old look new.
 - A dishonest server can hide that somebody has left, or not take them out. They can then go on reading. The clients notice after about 8 minutes and say so.
@@ -172,7 +180,7 @@ Client and server need not have the same version. They tell each other theirs, a
 
 ## Not tested yet
 
-What is new in 0.10.0 was tested with an imitation of the game, not yet in the running game. Sharing from the running game itself worked with 0.9.0. Nobody has tried the clients on Linux with the game, real Stream Deck software, or a server under heavy load.
+What is new since 0.10.0 was tested with an imitation of the game, not yet in the running game. Sharing from the running game itself worked with 0.9.0. Nobody has tried the clients on Linux with the game, real Stream Deck software, or a server under heavy load.
 
 ## Licence and credits
 
@@ -181,7 +189,7 @@ Verseband is under the [MIT licence](LICENSE). All licences, also those of the l
 - `src/http2.rs`, `src/hpack.rs` and part of `src/game.rs`, and the idea of the updates, come from The Star Parable (MIT, see `LICENSE-star-parable`).
 - `src/telemetry.json` and `src/fields.json` are derived from the Star Citizen SDK and fall under its Developer Terms and Licence.
 - `src/places.csv` has the names and positions of places in the game. They are derived from the game's files, which belong to Cloud Imperium.
-- `examples/panel/page/ships` has drawings of the ships, made from the game's models. The shapes belong to Cloud Imperium and are not under the MIT licence.
+- `examples/panel/page/ships` has drawings of the ships, made from the game's models. They are inside `verseband-panel.exe`, too. The shapes belong to Cloud Imperium and are not under the MIT licence.
 - The font is [Oxanium](https://github.com/sevmeyer/oxanium) (SIL Open Font License, see `src/window/oxanium-licence.txt`).
 - The sounds were made with ElevenLabs and synthesized tones, the header picture with Nano Banana.
 

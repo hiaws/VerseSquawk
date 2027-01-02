@@ -47,6 +47,55 @@ def join(rest=4, known=False, ask=False):
     ok("both see each other within 3 s", len(seen) == 4 and max(seen.values()) < 3, str(seen))
 
 
+def danger():
+    """Who is in trouble: the most urgent first, then the nearest. The lines pulse, and somebody who goes down is heard once."""
+    a = win(0)
+    setup(a, "Ada", SC)
+    a.js(
+        "window.feed=(all)=>{on_(all);render()};window.on_=(all)=>keep_({demo:{},nets:{},contacts:all.map(([name,status,alert,more])=>({id:name,name,friend:false,group:true,friend_name:null,handle:null,"
+        "nets:['tacnet'],age_s:0,lost:false,shard:'same',place:'Stanton > Crusader > Yela',status,condition:{hp:50,alert},...more}))});window.keep_=hear.contacts.bind(hear);hear.contacts=()=>{};1"
+    )
+    lines = lambda every=False: a.js(f"[...$('help').querySelectorAll('b')].filter(e=>{str(every).lower()}||!e.hidden).map(e=>e.textContent.split(':')[0]).join(' ')")
+    calm = ["Ann", "on foot", None, {}]
+    a.js(f"feed({json.dumps([calm, ['Bea', 'on foot', None, {}]])})")
+    ok("nobody is in trouble", lines() == "", lines())
+    everybody = [
+        ["Ann", "dead", None, {"near": True}], ["Bea", "downed", "incoming fire", {"distance_gm": 20}], ["Cid", "downed", None, {"near": True}], ["Dan", "flying", "taking damage", {}],
+        ["Eli", "flying", "incoming fire", {"shard": "different"}], ["Fay", "flying", "incoming fire", {"distance_gm": 3}], ["Gus", "flying", "incoming missile", {"distance_gm": 40}],
+    ]
+    size(a, 1600, 1000)
+    sleep(0.4)
+    a.js(f"feed({json.dumps(everybody)})")
+    sleep(0.3)
+    ok("urgent first, then near, another shard last", lines(True) == "Gus Fay Eli Dan Cid Bea Ann", lines(True))
+    ok("down counts more than the fire", "Bea: Down" in a.js("$('help').textContent"), a.js("$('help').textContent"))
+    ok("two go down, one sound", a.js("Sound.falls") == 1, str(a.js("Sound.falls")))
+    pulse = a.js("[...$('help').querySelectorAll('b')].map(e=>getComputedStyle(e).animationName+getComputedStyle(e).animationDuration).join(' ')")
+    ok("they pulse, a missile faster, the dead do not", pulse == "urgent0.9s" + " urgent1.8s" * 5 + " none0s", pulse)
+    a.shot("danger-1")
+    a.js("window.first=$('help').firstElementChild;1")
+    everybody[-1][3] = {"distance_gm": 30}
+    a.js(f"feed({json.dumps(everybody)})")
+    ok("a line that changes stays the same one", a.js("first===$('help').firstElementChild&&first.textContent.includes('30.0 Gm')"), a.js("$('help').textContent"))
+    size(a, 800, 560)
+    sleep(0.5)
+    a.js("render()")
+    shown = lines().split()
+    ok("what does not fit is counted", f"{7 - len(shown)} more in trouble" in a.js("$('help').textContent") and lines().startswith("Gus"), a.js("$('help').textContent") + str(shown))
+    ok("and the count is to be seen", a.js("(()=>{const p=$('help').lastElementChild.getBoundingClientRect(),q=$('help').getBoundingClientRect();return p.bottom<=q.bottom+1&&p.height>0})()"))
+    a.shot("danger-2-small")
+    sleep(2.8)
+    a.js(f"feed({json.dumps([calm, ['Cid', 'downed', None, {}]])})")
+    ok("who stays down is not heard again", a.js("Sound.falls") == 1)
+    a.js(f"feed({json.dumps([['Ann', 'downed', None, {}], ['Cid', 'downed', None, {}]])})")
+    ok("the next one is", a.js("Sound.falls") == 2)
+    sleep(3.1)
+    a.js(f"feed({json.dumps([calm])});Sound.mute(true);feed({json.dumps([['Ann', 'downed', None, {}]])});Sound.mute(false)")
+    ok("not while it is muted", a.js("Sound.falls") == 2)
+    a.js(f"feed({json.dumps([calm])})")
+    ok("and the lines go with the trouble", a.js("$('help').childElementCount") == 0)
+
+
 def wide():
     """The menu of the status stays inside, in a wide and in a small window."""
     a, b, say = two_games(friends=KNOW)
@@ -201,39 +250,62 @@ def wing():
     ok("who leaves has no squad", b.until("s.team===null&&!wing()", 8), str(b.js("s.team")))
 
 
-def assign():
-    """The wing manager: several people at once, the right to do it, and three seconds in which the assigned stay."""
+PAGE = "document.querySelector('#operation [data-id=\"%s\"]')"
+
+
+def who_(w, name):
+    """Their id in this window. Oneself is `me` there."""
+    return w.js(f"s.callsign==='{name}'?'me':s.contacts.find(m=>m.group&&m.name==='{name}')?.id??''")
+
+
+def heir_(w, name):
+    """Under Manage: selects this person, or no longer."""
+    w.js(f"document.querySelector('#operation .one[data-id=\"{who_(w, name)}\"]:not(.call)').click()")
+    sleep(0.3)
+
+
+def key_(w, id, what="textContent"):
+    return w.js(PAGE % id + f"?.{what}??null")
+
+
+def manage_(w):
+    w.js("Operation.go('manage')")
+    sleep(0.4)
+
+
+def three_():
+    """Ada leads Bob and Eve."""
     a, b, say = two_games()
     ok("together", together_(a, b), words(a) + words(b))
-    inv = a.js("s.door.invite")
     c = win(2)
     setup(c, "Eve", SC)
-    c.write("#squad-code", inv)
+    c.write("#squad-code", a.js("s.door.invite"))
     c.click("#join button")
     c.until("cols.tacnet.terms!==null", 6)
     hold(c)
     ok("three", a.until("inColumn('tacnet').length===2", 14))
-    ok("no manager without a wing", a.js("$('manage').hidden") and b.js("$('manage').hidden"))
+    return a, b, c, say
+
+
+def assign():
+    """The Operation page under Manage: several people at once, officers, and three seconds in which the assigned stay."""
+    a, b, c, say = three_()
+    ok("no page without a wing", a.js("$('manage').hidden&&$('to-operation').hidden") and b.js("$('manage').hidden"))
     a.click("#team")
     sleep(0.3)
     ok("but behind Split up", a.js("!$('wing-more').hidden"))
     a.shot("assign-0-split")
     a.click("#wing-more")
     sleep(0.4)
-    ok("the sheet", a.js("s.sheets.at(-1)==='wing-sheet'&&document.querySelectorAll('.mate').length===3"), a.js("$('wing-sheet').innerText"))
-    ok("nobody is ticked", a.js("[...$('wing-to').children].every(e=>e.disabled)&&$('wing-to-says').textContent==='Nobody is ticked'"))
-    tick = lambda w, name: w.js(
-        f"[...document.querySelectorAll('.mate')].find(e=>e.querySelector('b').textContent==='{name}').querySelector('input').click()"
-    )
-    who = "document.querySelector('#wing-to [data-squad=%s]').click()"
-    tick(a, "Bob")
-    tick(a, "Eve")
-    sleep(0.3)
-    ok("two are ticked", a.js("$('wing-to-says').textContent") == "Assign 2 people to", a.js("$('wing-to-says').textContent"))
-    a.shot("assign-1-ticked")
+    ok("the page", a.js("s.screen==='operation'&&document.querySelectorAll('#operation .one:not(.call)').length===3"), a.js("$('operation').innerText"))
+    ok("nobody is selected", a.js("[...document.querySelectorAll('#operation .to button')].every(e=>e.disabled)&&!document.querySelector('#operation [aria-pressed=true].one')"))
+    heir_(a, "Bob")
+    heir_(a, "Eve")
+    ok("two are selected", "Assign 2 people to" in a.js("$('operation').textContent"), a.js("$('operation').innerText"))
+    a.shot("assign-1-selected")
     b.click("#team")
     sleep(0.2)
-    a.js(who % "charlie")
+    a.js(PAGE % "go-charlie" + ".click()")
     ok("both are in Charlie", b.until("s.team==='charlie'", 5) and c.until("s.team==='charlie'", 5))
     r = b.js("tell('join',{squad:'alpha'});[fixed()>0,[...$('wing-rows').querySelectorAll('.go')].every(e=>e.disabled)].join()")
     ok("they cannot change it at once", r == "true,true", r)
@@ -246,113 +318,283 @@ def assign():
     b.click("#wing-rows [data-squad=alpha] .go")
     ok("Bob went to Alpha", a.until("inTeam(inColumn('tacnet').find(m=>m.name==='Bob'))==='alpha'", 6))
     b.js("closeWing()")
-    ok("a manager for everybody in a wing", b.js("!$('manage').hidden") and a.js("!$('manage').hidden"))
-    b.shot("assign-3-key")
+    ok("a page for everybody in a wing", b.js("!$('manage').hidden&&!$('to-operation').hidden") and a.js("!$('to-operation').hidden"))
     b.click("#manage")
     sleep(0.4)
-    ok(
-        "Bob can only move himself",
-        b.js("!$('wing-people').querySelector('input')&&!$('wing-people').querySelector('.mate .key')&&$('wing-to-says').textContent==='Go to'"),
-        b.js("$('wing-sheet').innerText"),
-    )
-    b.shot("assign-4-bob")
-    a.js("[...document.querySelectorAll('.mate')].find(e=>e.querySelector('b').textContent==='Bob').querySelector('.key').click()")
-    ok("now he can assign", b.until("mayMove()&&!!$('wing-people').querySelector('input')", 6))
-    ok("and is told", "You can assign others to squads now" in b.js("document.body.innerText"), b.js("s.said"))
+    ok("Bob can look, but not assign", b.js("s.screen==='operation'") and key_(b, "view-manage") is None and key_(b, "own") is not None, b.js("$('operation').innerText"))
+    b.shot("assign-3-bob")
+    heir_(a, "Bob")
+    ok("Ada can promote him", key_(a, "may") == "Promote", key_(a, "may"))
+    says = key_(a, "may", "title") or ""
+    ok("and sees what that means", all(one in says for one in ("Invite strangers", "Assign people to squads", "Set the rally point")), says)
+    a.js(PAGE % "may" + ".click()")
+    ok("now he can assign", b.until("mayMove()", 6) and key_(b, "view-manage") is not None)
+    ok("and is told", "You are an officer now" in b.js("document.body.innerText"), b.js("s.said"))
+    ok("the key goes the other way", a.until(PAGE % "may" + "?.textContent==='Demote'", 5), key_(a, "may"))
+    a.shot("assign-4-officer")
+    a.js("speak('de')")
     sleep(0.3)
-    a.shot("assign-5-right")
-    b.shot("assign-5-bob")
-    tick(b, "Ada")
-    tick(b, "Bob")
-    sleep(0.2)
-    b.js(who % "echo")
+    a.shot("assign-4-german")
+    a.js("speak('en')")
+    manage_(b)
+    heir_(b, "Ada")
+    heir_(b, "Bob")
+    ok("an officer promotes nobody", key_(b, "may") is None and key_(b, "heir") is None)
+    b.js(PAGE % "go-echo" + ".click()")
     ok("even the leader is moved", a.until("s.team==='echo'", 5) and b.js("s.team") == "echo", str(a.js("s.team")))
     ok("Bob himself is free", b.js("!fixed()"))
     ok("the leader waits, too", a.js("fixed()>0"))
     ok("Ada still assigns others", a.js("mayMove()"))
     sleep(0.4)
-    a.shot("assign-6-leader")
-    a.js("[...document.querySelectorAll('.mate')].find(e=>e.querySelector('b').textContent==='Bob').querySelector('.key').click()")
-    ok("the right is gone", b.until("!mayMove()&&!$('wing-people').querySelector('input')", 6))
+    a.shot("assign-5-leader")
+    a.js("crowd.picked.clear();render()")
+    heir_(a, "Bob")
+    a.js(PAGE % "may" + ".click()")
+    ok("the right is gone", b.until("!mayMove()", 6) and b.until("!document.querySelector('#operation [data-id=view-manage]')", 3))
+    ok("and is told that too", "You are no longer an officer" in b.js("document.body.innerText"), b.js("s.said"))
     b.js("tell('move',{ids:[inColumn('tacnet').find(m=>m.name==='Eve').id],squad:'golf'})")
     sleep(1.5)
     ok("and nothing gets past that", c.js("s.team") == "charlie")
-    a.js("$('wing-people').querySelectorAll('.team-head input')[0].click()")
+    a.js("crowd.picked.clear();render()")
+    a.js(PAGE % "pick-charlie" + ".click()")
     sleep(0.2)
-    a.shot("assign-7-group")
-    ok("a whole squad at once", a.js("crowd.picked.size") >= 1)
-    a.call("Input.dispatchKeyEvent", type="keyDown", key="Escape", code="Escape", windowsVirtualKeyCode=27)
-    sleep(0.3)
-    ok("Escape closes it", a.js("!s.sheets.length"))
+    a.shot("assign-6-group")
+    ok("a whole squad at once", a.js("crowd.picked.size") == 1, a.js("crowd.picked.size"))
+    for where in ("operation", "home"):
+        a.call("Input.dispatchKeyEvent", type="keyDown", key="Escape", code="Escape", windowsVirtualKeyCode=27)
+        sleep(0.3)
+        ok("Escape goes back to " + where, a.js(f"s.screen==='{where}'&&(s.screen==='home'||Operation.op.view==='all')"), a.js("s.screen+Operation.op.view"))
     sleep(5)
     ok("no complaint", "did not move" not in a.js("document.body.innerText") + b.js("document.body.innerText"))
 
 
-def heir_(w, name):
-    w.js(f"[...document.querySelectorAll('.mate')].find(e=>e.querySelector('b').textContent==='{name}').querySelector('input').click()")
+def rally():
+    """Who leads and the officers set the rally point, and everybody in the squad sees the same one."""
+    a, b, c, say = three_()
+    a.click("#team")
+    a.click("#wing-rows [data-squad=alpha] .go")
+    b.click("#team")
+    b.click("#wing-rows [data-squad=bravo] .go")
+    ok("a wing", a.until("wing()&&inColumn('tacnet').some(inTeam)", 6) and b.until("wing()", 6) and c.until("wing()", 6))
+    for w in (a, b, c):
+        w.js("closeWing();Operation.go('come')")
+    sleep(0.4)
+    ok("only Ada can set it", key_(a, "rally") is not None and key_(b, "rally") is None and "The leader or an officer can set one" in b.js("$('operation').innerText"), b.js("$('operation').innerText"))
+    a.js(PAGE % "rally" + ".click()")
+    sleep(0.2)
+    a.js("$('rally').querySelector('input').value='ori';$('rally').querySelector('input').oninput()")
+    ok("search finds it", a.js("$('rally').querySelector('[role=option] b').textContent") == "Orison", a.js("$('rally').innerText"))
+    a.shot("rally-1-search")
+    a.js("speak('de')")
+    sleep(0.2)
+    a.js(PAGE % "rally" + ".click()")
     sleep(0.3)
+    a.shot("rally-1-german")
+    a.js("speak('en')")
+    sleep(0.2)
+    a.js("$('rally').hidden&&document.querySelector('#operation .rally').click();$('rally').querySelector('input').value='ori';$('rally').querySelector('input').oninput()")
+    a.js("$('rally').querySelector('[role=option]').click()")
+    name = "s.nets.tacnet?.rally?.name"
+    ok("all have it", all(w.until(f"{name}==='Orison'&&document.querySelector('#operation .rally b')?.textContent==='Orison'", 6) for w in (a, b, c)), b.js("JSON.stringify(s.nets.tacnet)"))
+    ok("and are told by whom", "Ada set the rally point: Orison" in b.js("document.body.innerText"), b.js("s.said"))
+    b.shot("rally-2-bob")
+    b.js("tell('rally',{place:'stanton,Yela'})")
+    sleep(1.5)
+    ok("nothing gets past the window", a.js(name) == "Orison" and b.js(name) == "Orison" and c.js(name) == "Orison")
+    a.js("tell('rally',{place:'stanton,My own words'})")
+    sleep(1)
+    ok("only known places", b.js(name) == "Orison")
+    a.js(f"tell('allow',{{id:'{who_(a, 'Bob')}',yes:true}})")
+    ok("as an officer Bob can", b.until("!!document.querySelector('#operation button.rally')", 6))
+    b.js(PAGE % "rally" + ".click()")
+    sleep(0.2)
+    b.shot("rally-3-used")
+    b.js("$('rally').querySelector('input').value='yela';$('rally').querySelector('input').oninput();$('rally').querySelector('[role=option]').click()")
+    ok("all have his", all(w.until(f"{name}==='Yela'", 6) for w in (a, b, c)))
+    a.js(PAGE % "rally" + ".click()")
+    sleep(0.2)
+    ok("the one before is offered again", "Orison" in a.js("$('rally').innerText"), a.js("$('rally').innerText"))
+    a.js("$('rally').querySelector('[data-id=none]').click()")
+    ok("and it can go", all(w.until(f"!{name}", 6) for w in (a, b, c)))
+    far = a.js("Operation.between(Operation.found('Stanton System > Crusader > Yela'),Operation.found('Stanton System > Crusader > Orison'))")
+    ok("distances are in the table", 0.05 < far < 0.15, far)
+
+
+def needs():
+    """What a squad requires: chosen before it starts, shown before anybody joins, and never changed."""
+    a, b, say = two_games()
+    own = "JSON.stringify(cols.tacnet.want)"
+    a.js("cols.tacnet.want.place&&flip('tacnet','place');cols.tacnet.want.ship&&flip('tacnet','ship')")
+    b.js("cols.tacnet.want.place&&flip('tacnet','place')")
+    sleep(0.4)
+    mine, his = a.js(own), b.js(own)
+    a.click("#new-squad")
+    a.until("cols.tacnet.terms!==null")
+    ok("the choice is there", a.js("!$('require').hidden&&$('require').querySelectorAll('button').length===4"))
+    for key in ("place", "ship", "intent", "intent"):
+        press(a, f"#require [data-key={key}]")
+        a.until("cols.tacnet.terms!==null", 4)
+    a.shot("needs-0-choose")
+    a.js("speak('de')")
+    sleep(0.3)
+    a.shot("needs-0-german")
+    a.js("speak('en')")
+    ok("Ada shares it too", a.js("cols.tacnet.needs.join()==='ship,place'&&cols.tacnet.want.place&&cols.tacnet.want.ship"), a.js("JSON.stringify([cols.tacnet.needs,cols.tacnet.want])"))
+    a.js("flip('tacnet','place')")
+    ok("and cannot switch it off", a.js("cols.tacnet.want.place"))
+    a.shot("needs-1-new")
+    hold(a)
+    a.until("!!s.door", 8)
+    ok("once it runs, nothing is left to choose", a.until("$('require').hidden", 3))
+    a.js("tell('choose',{net:'tacnet',choice:{...cols.tacnet.want,place:false}})")
+    sleep(0.6)
+    ok("not even past the window", a.js("cols.tacnet.given.place&&cols.tacnet.want.place"), a.js("JSON.stringify(cols.tacnet.given)"))
+    a.js("sheet('code-sheet')")
+    sleep(0.2)
+    ok("the sheet says it", "Everybody here has to share: ship and place" in a.js("$('code-sheet').innerText"), a.js("$('code-sheet').innerText"))
+    a.shot("needs-2-sheet")
+    a.js("shut()")
+    invite = a.js("s.door.invite")
+    # With the short code Bob learns it at the door.
+    b.write("#squad-code", a.js("s.door.code"))
+    b.click("#join button")
+    b.until("cols.tacnet.terms!==null", 6)
+    hold(b)
+    ok("Bob is asked", b.until("s.sheets.at(-1)==='needs-sheet'", 8), words(b) + str(b.js("s.said")))
+    ok("with all of it", "Ship and place." in b.js("$('needs-lines').innerText"), b.js("$('needs-lines').innerText"))
+    b.shot("needs-3-asked")
+    sleep(1)
+    ok("and is not in it", a.js("inColumn('tacnet').length===0&&!(s.crew>0)") and b.js("!runs(cols.tacnet)&&live(cols.stations)"))
+    b.click("#needs-no")
+    ok("No leaves it", b.until("!cols.tacnet.due&&!s.sheets.length", 4))
+    ok("with what he had before", b.js(own) == his, b.js(own) + his)
+    b.write("#squad-code", a.js("s.door.code"))
+    b.click("#join button")
+    b.until("cols.tacnet.terms!==null", 6)
+    sleep(3.2)
+    hold(b)
+    b.until("s.sheets.at(-1)==='needs-sheet'", 8)
+    hold(b, 2.9, "#needs-go")
+    ok("a hold takes him in", a.until("inColumn('tacnet').length===1", 12) and b.until("inColumn('tacnet').length===1", 8), words(b))
+    ok("with his place", a.until("!!inColumn('tacnet')[0]?.ship", 6) and b.js("cols.tacnet.given.place"))
+    ok("which is locked", b.js("document.querySelector('#rows .locked')?.title") == "Required by your squad" and b.until("document.querySelector('#rows .locked').textContent==='Sending, required'", 8))
+    b.shot("needs-4-in")
+    b.js(LEAVE)
+    ok("after leaving it is as before", b.until("!cols.tacnet.due", 5) and b.js(own) == his, b.js(own) + his)
+    # The invite says it at once.
+    b.until("!runs(cols.tacnet)", 6)
+    b.write("#squad-code", invite)
+    b.click("#join button")
+    b.until("cols.tacnet.terms!==null", 6)
+    ok("an invite says it before the hold", b.js("$('squad-says').textContent").endswith("It requires you to share: ship and place.") or "requires you to share: ship and place" in b.js("$('squad-says').textContent"), b.js("$('squad-says').textContent"))
+    b.shot("needs-5-invite")
+    a.js(LEAVE)
+    ok("Ada has her own choice back", a.until("!cols.tacnet.due", 5) and a.js(own) == mine, a.js(own) + mine)
+
+
+def asked():
+    """A stranger is invited into a squad that requires something: they see it before they say yes, and only once."""
+    a, b, say = two_games()
+    b.js("for(const key of ['ship','place'])cols.tacnet.want[key]&&flip('tacnet',key)")
+    a.click("#new-squad")
+    a.until("cols.tacnet.terms!==null")
+    press(a, "#require [data-key=place]")
+    a.until("cols.tacnet.terms!==null&&cols.tacnet.needs.length===1", 4)
+    hold(a)
+    hold(b)
+    ok("both are on", a.until("!!s.door&&inColumn('stations').length===1", 12) and b.until("inColumn('stations').length===1", 12), words(a))
+    a.js("openDuo(inColumn('stations')[0].id,'Bob')")
+    sleep(0.3)
+    ok("Ada sees what it means for Bob", "Place. They see this before they accept." in a.js("$('duo-lines').textContent"), a.js("$('duo-lines').textContent"))
+    a.shot("asked-1-ada")
+    hold(a, 2.9, "#duo-go")
+    ok("Bob is asked", b.until("[...s.duos.values()].some(d=>d.step==='wants')", 6))
+    b.js("openDuo(inColumn('stations')[0].id,'Ada')")
+    sleep(0.8)
+    says = b.js("$('duo-lines').textContent")
+    ok("and sees it", "Place. You cannot switch this off while you are in their squad." in says and "Your callsign, name, condition, place and status." in says, says)
+    b.shot("asked-2-bob")
+    hold(b, 2.9, "#duo-go")
+    ok("one hold is enough", a.until("inColumn('tacnet').length===1", 14) and b.until("inColumn('tacnet').length===1", 8), words(b) + b.js("JSON.stringify([s.sheets,cols.tacnet.needs])"))
+    ok("with the place, and nothing else more", b.js("cols.tacnet.given.place&&!cols.tacnet.given.ship"), b.js("JSON.stringify(cols.tacnet.given)"))
+    for w, sheet in ((a, "code-sheet"), (b, "agree")):
+        w.js("speak('de')")
+        w.js("readAll()" if sheet == "agree" else f"sheet('{sheet}')")
+        sleep(0.3)
+    b.js("$('show-list').click()")
+    sleep(0.3)
+    ok("the full list says it in German too", "Jedes Mitglied muss Folgendes teilen: Standort." in b.js("$('agree-list').textContent") and b.js("said.missing.size") == 0, b.js("[...said.missing].join(' | ')"))
+    a.shot("asked-3-german")
+    b.shot("asked-4-german")
+
+
+def abandon():
+    """Who leads closes the squad for everybody."""
+    a, b, c, say = three_()
+    b.js("sheet('code-sheet')")
+    a.js("sheet('code-sheet')")
+    sleep(0.3)
+    ok("only Ada can", a.js("!$('abandon').hidden&&$('abandon').textContent==='Abandon squad'") and b.js("$('abandon').hidden"))
+    b.js("shut();tell('abandon')")
+    a.shot("abandon-1")
+    a.click("#abandon")
+    sleep(0.6)
+    ok("it asks first", a.js("$('abandon').textContent") == "Really for everybody?" and a.js("!!s.door"))
+    a.shot("abandon-2-ask")
+    a.click("#abandon")
+    for w, text in ((a, "You closed the squad for everybody."), (b, "Ada closed the squad for everybody."), (c, "Ada closed the squad for everybody.")):
+        ok(text, w.until("!runs(cols.tacnet)&&!cols.tacnet.due", 8) and text in w.js("document.body.innerText"), w.js("s.said") + words(w))
+    ok("the rest goes on", all(w.js("live(cols.stations)") for w in (a, b, c)))
+    b.shot("abandon-3-b")
+    b.click("#new-squad")
+    ok("a new one can start", b.until("cols.tacnet.terms!==null&&cols.tacnet.starts", 5))
 
 
 def lead():
     """Who leads hands that over, and who comes next when they are gone."""
-    a, b, say = two_games()
-    ok("together", together_(a, b), words(a) + words(b))
-    inv = a.js("s.door.invite")
-    c = win(2)
-    setup(c, "Eve", SC)
-    c.write("#squad-code", inv)
-    c.click("#join button")
-    c.until("cols.tacnet.terms!==null", 6)
-    hold(c)
-    ok("three", a.until("inColumn('tacnet').length===2", 14))
+    a, b, c, say = three_()
     ok("the server can do it", a.js("s.met.hands_over"))
     a.click("#team")
     sleep(0.3)
     a.click("#wing-more")
     sleep(0.4)
-    ok("not for nobody", a.js("$('make-lead').hidden"))
+    ok("not for nobody", key_(a, "heir") is None)
     heir_(a, "Bob")
-    ok(
-        "for one",
-        a.js("!$('make-lead').hidden&&!$('make-lead').disabled&&$('make-lead').textContent==='Make leader'"),
-        a.js("$('make-lead').textContent"),
-    )
+    ok("for one", key_(a, "heir") == "Make leader" and not key_(a, "heir", "disabled"), key_(a, "heir"))
     a.shot("lead-1")
     heir_(a, "Eve")
-    ok("not for two", a.js("$('make-lead').hidden"))
+    ok("not for two", key_(a, "heir") is None)
     heir_(a, "Eve")
     heir_(a, "Bob")
     heir_(a, "Ada")
-    ok("not for oneself", a.js("$('make-lead').hidden"))
+    ok("not for oneself", key_(a, "heir") is None)
     heir_(a, "Ada")
     heir_(a, "Bob")
-    a.click("#make-lead")
+    go = PAGE % "heir" + ".click()"
+    a.js(go)
     sleep(0.1)
-    a.click("#make-lead")
+    a.js(go)
     sleep(0.5)
-    ok(
-        "a double click only asks",
-        a.js("$('make-lead').textContent") == "Really hand it over?" and a.js("!!s.nets.tacnet?.lead"),
-        a.js("$('make-lead').textContent"),
-    )
+    ok("a double click only asks", key_(a, "heir") == "Really hand it over?" and a.js("!!s.nets.tacnet?.lead"), key_(a, "heir"))
     a.shot("lead-2-ask")
     sleep(3)
-    ok("and that ends", a.js("$('make-lead').textContent") == "Make leader")
-    a.click("#make-lead")
+    ok("and that ends", key_(a, "heir") == "Make leader")
+    a.js(go)
     sleep(0.6)
-    a.click("#make-lead")
+    a.js(go)
     ok("Bob leads", b.until("!!s.nets.tacnet?.lead", 6) and a.until("!!!s.nets.tacnet?.lead&&!mayMove()", 6))
     ok("and is told", "You are the squad leader now" in b.js("document.body.innerText"))
     sleep(0.3)
     a.shot("lead-3-a")
-    ok("Ada has no such key", a.js("$('make-lead').hidden&&!$('wing-people').querySelector('input')"))
+    ok("Ada has no such key", key_(a, "heir") is None and key_(a, "view-manage") is None)
     b.click("#team")
     sleep(0.3)
     b.click("#wing-more")
     sleep(0.4)
+    heir_(b, "Eve")
     b.shot("lead-3-b")
-    b.js("[...document.querySelectorAll('.mate')].find(e=>e.querySelector('b').textContent==='Eve').querySelector('.key').click()")
-    ok("Eve can assign", c.until("mayMove()", 6))
+    b.js(PAGE % "may" + ".click()")
+    ok("Eve is an officer", c.until("mayMove()", 6))
     sleep(1)
     b.js(LEAVE)
     ok("Eve leads now, not Ada who is older", c.until("!!s.nets.tacnet?.lead", 8) and not a.js("!!s.nets.tacnet?.lead"), words(c))

@@ -30,6 +30,16 @@ const Sound = {
     if (this.on || !this.takes[name]) return this.play(name);
     this.ctx.resume(); const source = this.ctx.createBufferSource(); source.buffer = this.takes[name]; source.connect(this.loud); source.start(); this.forced = (this.forced ?? 0) + 1;
   },
+  // Somebody is down: two soft, low notes that fall. Once for several who go down together.
+  down() {
+    if (!this.on || !this.ctx || this.ctx.currentTime - (this.fell ?? -9) < 3) return;
+    this.ctx.resume(); this.fell = this.ctx.currentTime; this.falls = (this.falls ?? 0) + 1;
+    for (const [after, tone] of [[0, 330], [.2, 220]]) for (const [times, loud] of [[1, .15], [.5, .1]]) {
+      const at = this.ctx.currentTime + after, note = this.ctx.createOscillator(), gain = this.ctx.createGain();
+      note.frequency.value = tone * times; gain.gain.setValueAtTime(0, at); gain.gain.linearRampToValueAtTime(loud, at + .015); gain.gain.exponentialRampToValueAtTime(.001, at + .5);
+      note.connect(gain); gain.connect(this.out); note.start(at); note.stop(at + .52);
+    }
+  },
   // Until somebody has seen it, and also with the sound off.
   alarm(on) {
     clearInterval(this.alarming); this.alarming = 0; if (!on || !this.ctx) return;

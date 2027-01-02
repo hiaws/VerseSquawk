@@ -332,7 +332,7 @@ async fn an_address_has_a_limit_and_strangers_get_nothing() {
 #[tokio::test]
 async fn the_api_answers_only_with_the_passphrase_and_only_to_this_computer() {
     use verseband::api;
-    let group = api::Group { signs: Default::default(), movers: Vec::new(), net: Net::Tacnet, roster: Roster::default(), me: Some(([1; 32], Beacon { callsign: "Ada".into(), ..Beacon::default() })), server: "x:1".into(), connected: true, silent: 0, away: 0, session: None, lead: None, shard: None, place: None };
+    let group = api::Group { signs: Default::default(), movers: Vec::new(), rally: Default::default(), needs: Default::default(), net: Net::Tacnet, roster: Roster::default(), me: Some(([1; 32], Beacon { callsign: "Ada".into(), ..Beacon::default() })), server: "x:1".into(), connected: true, silent: 0, away: 0, session: None, lead: None, shard: None, place: None };
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let board = api::Board::default();
@@ -797,7 +797,7 @@ async fn nobody_gets_into_a_private_server_without_its_pass() {
     }
     let (_a, _, _) = found(&server).await;
     // The way through the code is the same for an invite.
-    let invite = Code::read(&Code::Invite(server.clone(), *b"K7M2Q", random(), None).write()).ok().unwrap();
+    let invite = Code::read(&Code::Invite(server.clone(), *b"K7M2Q", random(), None, Default::default()).write()).ok().unwrap();
     assert!(matches!(invite, Code::Invite(named, ..) if named == server));
     // Whoever leaves the pass out and only waits or knocks gets the same answer. What somebody else has shown is
     // for their connection only.

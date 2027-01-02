@@ -3,11 +3,13 @@
 //! server between them. Each try is good for one guess, and a member counts the wrong ones.
 //!
 //!   newcomer  "short" or "long", and a point          no guess can be checked with it
-//!   member    a point                                  nor with this
+//!   member    a point                                  nor with this. If the squad requires its members to share
+//!                                                      something, one more byte says what, before they come in
 //!   newcomer  proof, and the key package, sealed       here the member sees if the code was right
 //!   member    the way in, sealed
 use crate::codes::{Key, Name, Short};
 use crate::crypto::random;
+use crate::model::Needs;
 use crate::squad::{room_of, Secrets};
 use chacha20poly1305::aead::{Aead, KeyInit};
 use chacha20poly1305::XChaCha20Poly1305;
@@ -27,6 +29,22 @@ pub const COME: u8 = 0;
 pub const WRONG: u8 = 1;
 pub const CLOSED: u8 = 2;
 pub const BUSY: u8 = 3;
+
+/// How long a point is.
+const POINT: usize = 33;
+
+/// The squad's point, and what it requires. A version up to 0.10.2 cannot read the longer one, so it gets no further: it
+/// could not show its player what the squad requires. The server can see that byte. That it is the right one, the
+/// newcomer knows from the squad's key, see `Squad::needs`.
+pub fn and_needs(mut point: Vec<u8>, needs: Needs) -> Vec<u8> {
+    if needs.any() { point.push(needs.byte()) }
+    point
+}
+
+/// And back. None if it requires something that only a newer version knows.
+pub fn needs(answer: &[u8]) -> (&[u8], Option<Needs>) {
+    match answer.split_at_checked(POINT) { Some((point, [byte])) => (point, Needs::read(*byte)), _ => (answer, Some(Needs::default())) }
+}
 
 #[derive(Clone)]
 pub enum Secret {

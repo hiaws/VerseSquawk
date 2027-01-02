@@ -2,6 +2,7 @@
 //! There is one table for the whole wing, and every state that is sent has it. So who comes later knows it at once, and
 //! no message is needed for it.
 use crate::model::Team;
+use crate::places;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -56,6 +57,52 @@ pub struct Signs {
     of: [u8; Team::ALL.len()],
 }
 
+/// Where everybody is to meet: one of the known places, or none. Who leads sets it, or an officer. Nobody else is believed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Rally {
+    /// As in `Signs`.
+    version: u8,
+    at: Option<&'static str>,
+}
+
+impl Rally {
+    /// None if this is not a place from the table.
+    pub fn read(version: u8, at: Option<&str>) -> Option<Rally> {
+        Some(Rally { version, at: match at { Some(at) => Some(places::spot(at)?), None => None } })
+    }
+
+    pub fn set(&mut self, at: Option<&'static str>) {
+        *self = Rally { version: self.version.checked_add(1).unwrap_or(1), at };
+    }
+
+    /// As with the icons. Whoever has just come has none, and takes what there is.
+    pub fn hear(&mut self, other: Rally) -> bool {
+        let newer = match (self.version, other.version) {
+            (_, 0) => false,
+            (0, _) => true,
+            (mine, theirs) if mine == theirs => other.at > self.at,
+            (mine, theirs) => theirs.wrapping_sub(mine) < 128,
+        };
+        if newer { *self = other }
+        newer
+    }
+
+    pub fn version(&self) -> u8 {
+        self.version
+    }
+
+    pub fn at(&self) -> Option<&'static str> {
+        self.at
+    }
+}
+
+/// For the API and the window: the system and the name.
+impl Serialize for Rally {
+    fn serialize<S: serde::Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
+        self.at.and_then(|at| at.split_once(',')).map(|(system, name)| BTreeMap::from([("system", system), ("name", name)])).serialize(to)
+    }
+}
+
 impl Signs {
     pub fn set(&mut self, squad: Team, kind: Option<Kind>) {
         self.of[squad as usize - 1] = kind.map_or(0, |kind| kind as u8);
@@ -98,6 +145,25 @@ impl Signs {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_rally_point_is_a_known_place_and_the_newest_counts() {
+        let (yela, orison) = (Some("stanton,Yela"), Some("stanton,Orison"));
+        assert_eq!((Rally::read(1, Some("stanton,My house")), Rally::read(1, Some("Yela"))), (None, None));
+        let (mut ada, mut bob) = (Rally::default(), Rally::default());
+        assert_eq!(serde_json::to_value(ada).unwrap(), serde_json::Value::Null);
+        ada.set(yela);
+        assert!(bob.hear(Rally::read(ada.version(), ada.at()).unwrap()) && bob == ada && !bob.hear(ada) && !bob.hear(Rally::default()));
+        assert_eq!(serde_json::to_value(bob).unwrap(), serde_json::json!({ "system": "stanton", "name": "Yela" }));
+        // Both at once: all take the same one.
+        (ada.set(orison), bob.set(yela));
+        let (a, b) = (ada, bob);
+        (ada.hear(b), bob.hear(a));
+        assert_eq!((ada, ada.at()), (bob, yela));
+        ada.set(None);
+        assert!(bob.hear(ada) && bob.at().is_none());
+        for _ in 0..600 { ada.set(yela); assert!(bob.hear(ada), "the numbers go round"); }
+    }
+
     /// The window has the same squads and icons with the same words.
     #[test]
     fn the_window_knows_every_squad_and_icon() {
@@ -106,7 +172,7 @@ mod tests {
         for squad in Team::ALL { assert!(page.contains(&format!("'{}'", word(serde_json::to_value(squad).unwrap())))) }
         for kind in Kind::ALL {
             let word = word(serde_json::to_value(kind).unwrap());
-            assert!(page.contains(&format!("{word}: '")) && [page, status].iter().any(|page| page.contains(&format!("{word}: 'M")) || page.contains(&format!("{word}: ICONS."))), "{word}");
+            assert!(page.contains(&format!("{word}: word('")) && [page, status].iter().any(|page| page.contains(&format!("{word}: 'M")) || page.contains(&format!("{word}: ICONS."))), "{word}");
         }
     }
 

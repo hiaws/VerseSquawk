@@ -750,7 +750,7 @@ def demo():
     ok(
         "all greyed while off",
         a.js(
-            "[...Object.values(counts),...moods].every(e=>e.disabled)&&folk.every(e=>e.classList.contains('off'))&&$('pages').querySelector('.page.on .set')===made&&!document.querySelector('#pages pre:not(details pre)')"
+            "[...Object.values(counts),...moods].every(e=>e.disabled)&&folk.every(e=>e.classList.contains('off'))&&$('pages').querySelector('.page.on .set')===made&&!$('pages').querySelector('.page.on :is(pre,details)')"
         ),
     )
     a.js("demo.id='show-them'")

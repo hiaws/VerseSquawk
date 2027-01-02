@@ -26,7 +26,7 @@ import desktop
 
 HERE = Path(__file__).parent
 ROOT = HERE.parents[1]
-MODULES = ("basics", "friends", "squads", "servers", "programs", "hands", "older")
+MODULES = ("basics", "friends", "squads", "servers", "programs", "hands", "older", "tongue")
 # Not a test, though it looks like one: what tests share has a name that ends with "_", or is one of these.
 SHARED = {"pair", "openrisk", "takerisk", "pickone", "join"}
 # Only the desktop that is seen has a taskbar.
@@ -85,7 +85,7 @@ def main():
     ap.add_argument("--old", type=Path, metavar="FOLDER", help="with the three programs of the released 0.9.0: also the tests with these")
     ap.add_argument("--unseen", action="store_true", help="without the two tests at the end that you see")
     ap.add_argument("--visible", action="store_true", help="all on the desktop that you see: for a computer where nobody works")
-    ap.add_argument("--programs", type=Path, metavar="FOLDER", help="test the three programs in there, such as a release, and build none")
+    ap.add_argument("--programs", type=Path, metavar="FOLDER", help="test the four programs in there, such as a release, and build none")
     ap.add_argument("--no-build", action="store_true", help="take the programs as they were built last")
     ap.add_argument("--verbose", action="store_true", help="show all that the tests say")
     options = ap.parse_args()
@@ -114,7 +114,7 @@ def main():
     if desktop.is_admin() and not options.visible:
         ap.error("start it without administrator rights, or with --visible")
     if not options.no_build and not options.programs:
-        for more in (["--bins"], ["--manifest-path", "server/Cargo.toml"]):
+        for more in (["--bins", "--example", "verseband-panel"], ["--manifest-path", "server/Cargo.toml"]):
             if subprocess.run(["cargo", "build", "--locked", *more], cwd=ROOT).returncode:
                 return 1
 

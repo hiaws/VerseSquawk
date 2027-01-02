@@ -4173,7 +4173,7 @@ dependencies = [
 
 [[package]]
 name = "verseband"
-version = "0.10.2"
+version = "1.0.0"
 dependencies = [
  "argon2",
  "axum",

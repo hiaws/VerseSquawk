@@ -354,21 +354,8 @@ pub fn prepare(program: &str, version: &str, cancel: &AtomicBool, say: impl FnMu
     done.map(|()| package)
 }
 
-/// One other file of the client's release, checked in the same way. It waits in the workplace in `folder`, until the
-/// package is forgotten.
-pub(crate) fn bring(folder: &Path, file: &str, version: &str) -> Result<Package, String> {
-    bring_from(&Site::new(), folder, file, version)
-}
-
-fn bring_from(site: &Site, folder: &Path, file: &str, version: &str) -> Result<Package, String> {
-    let package = Package { folder: folder.into(), files: vec![file.into()], version: version.into(), line: Line::Client };
-    let done = package.load(site, &[(file.into(), file.into())], &AtomicBool::new(false), |_| {});
-    if done.is_err() { package.forget() }
-    done.map(|()| package)
-}
-
 impl Package {
-    pub(crate) fn workplace(&self) -> PathBuf {
+    fn workplace(&self) -> PathBuf {
         self.folder.join(WORKPLACE)
     }
 
@@ -508,7 +495,7 @@ impl Package {
 }
 
 /// A virus scanner may still look at a new file.
-pub(crate) fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
+fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
     for _ in 0..15 {
         match std::fs::rename(from, to) {
             Err(e) if e.kind() == ErrorKind::PermissionDenied => std::thread::sleep(Duration::from_millis(200)),
@@ -519,7 +506,7 @@ pub(crate) fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 /// Whether it starts on this computer, and is what it should be.
-pub(crate) fn try_out(program: &Path, version: &str) -> Result<(), String> {
+fn try_out(program: &Path, version: &str) -> Result<(), String> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -830,22 +817,6 @@ mod tests {
             std::fs::remove_dir_all(&package.folder).unwrap();
         }
         assert_eq!((Line::Client.tag("1.2.3"), Line::Server.tag("1.2.3")), ("v1.2.3".into(), "server-v1.2.3".into()));
-    }
-
-    #[test]
-    fn another_file_of_a_release_is_checked_in_the_same_way() {
-        let sums = format!("{}  app.zip\n", sum(b"app")).into_bytes();
-        let proof = |seed| ("SHA256SUMS.sig", signed::pretend::sign(seed, Some(5), "9.0.0", &sums).into_bytes());
-        let list = ("SHA256SUMS", sums.clone());
-        let (package, _) = package("app");
-        let folder = package.folder.clone();
-        let bring = |files| bring_from(&site(files), &folder, "app.zip", "9.0.0").map(|package| std::fs::read(package.workplace().join("app.zip")).unwrap());
-        for (files, problem) in [(vec![list.clone(), proof(2), ("app.zip", b"app".to_vec())], "not signed by"), (vec![list.clone(), proof(1), ("app.zip", b"bad".to_vec())], "is damaged"), (vec![list.clone(), proof(1)], "no app.zip")] {
-            assert!(bring(files).unwrap_err().contains(problem));
-            assert!(!package.workplace().exists(), "{problem}");
-        }
-        assert_eq!(bring(vec![list.clone(), proof(1), ("app.zip", b"app".to_vec())]).unwrap(), b"app");
-        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

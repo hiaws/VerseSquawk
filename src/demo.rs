@@ -160,7 +160,7 @@ impl Demo {
     pub fn new(cast: Cast, now: Instant) -> Demo {
         let cast = Cast { friends: cast.friends.min(MOST), squad: cast.squad.min(MOST), strangers: cast.strangers.min(MOST), ..cast };
         let (board, shard) = (Board::default(), Shard::random());
-        let seats = Net::ALL.map(|net| board.seat(Group { signs: Default::default(), movers: Vec::new(), net, roster: Roster::default(), me: None, server: "https://demo.invalid".into(), connected: true, silent: 0, away: 0, session: None, lead: Some(id(Net::Tacnet, 0, 0)), shard: Some(shard.clone()), place: Some(HOME.into()) }));
+        let seats = Net::ALL.map(|net| board.seat(Group { signs: Default::default(), movers: Vec::new(), rally: Default::default(), needs: Default::default(), net, roster: Roster::default(), me: None, server: "https://demo.invalid".into(), connected: true, silent: 0, away: 0, session: None, lead: Some(id(Net::Tacnet, 0, 0)), shard: Some(shard.clone()), place: Some(HOME.into()) }));
         let demo = Demo { board, seats, began: now, cast, shard };
         demo.play(now);
         demo
